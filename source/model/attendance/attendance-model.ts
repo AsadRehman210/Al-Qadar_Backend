@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AttendanceStatus = "Present" | "Absent" | "Leave" | "Holiday" | "Half-day";
 export type AttendanceShiftType = "Day" | "Night" | "Flexible";
@@ -52,6 +53,8 @@ const attendanceSchema: Schema<IAttendanceModel> = new Schema(
 // One record per employee per day per tenant — marking again upserts instead
 // of duplicating (see attendance-service.ts).
 attendanceSchema.index({ adminId: 1, merchantId: 1, employeeId: 1, date: 1 }, { unique: true });
+
+attendanceSchema.plugin(auditPlugin);
 
 export const AttendanceModel: Model<IAttendanceModel> = model<IAttendanceModel>(
   "Attendance",

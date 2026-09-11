@@ -2,6 +2,9 @@ export interface stockTransferItemDto {
   variantId: string;
   variantName?: string | null;
   sku?: string | null;
+  batchId?: string | null;
+  batchNo?: string | null;
+  expiryDate?: Date | string | null;
   qty: number;
 }
 
@@ -17,6 +20,10 @@ export interface stockTransferDto {
   approvedBy?: string | null;
   notes?: string | null;
   items?: stockTransferItemDto[];
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

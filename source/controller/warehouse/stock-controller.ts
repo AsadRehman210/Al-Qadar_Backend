@@ -36,7 +36,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
-    return res.json(pagination(result.result, result.totalCount, page, limit));
+    return res.json(pagination(result.result, result.totalCount, page, limit, result.summary));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }

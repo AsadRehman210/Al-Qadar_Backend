@@ -1,6 +1,7 @@
 import { pfAccountDto } from "../../dtos/provident-fund/pf-account-dto";
 import { IPFAccountModel } from "../../../model/provident-fund/pf-account-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IPFAccountModel): pfAccountDto => {
   const emp = populatedEmployeeFields(dbModel.employeeId);
@@ -17,7 +18,7 @@ const mapDbToDto = (dbModel: IPFAccountModel): pfAccountDto => {
   status: dbModel.status || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+  ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
   };

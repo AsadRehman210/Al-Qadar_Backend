@@ -1,5 +1,6 @@
 import { journalEntryDto, journalLineDto } from "../../dtos/finance/journal-entry-dto";
 import { IJournalEntryModel } from "../../../model/finance/journal-entry-model";
+import { mapAudit } from "../../helper/audit";
 
 // Lines are populated via "lines.accountId" — each line's accountId comes
 // back as either a populated ChartOfAccount doc or a raw ObjectId depending
@@ -30,7 +31,7 @@ const mapDbToDto = (dbModel: IJournalEntryModel): journalEntryDto => {
     totalCredit: lines.reduce((sum, line) => sum + (line.credit || 0), 0),
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

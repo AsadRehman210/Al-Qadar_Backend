@@ -7,6 +7,11 @@ import { mapDbToDto } from "../../utility/mapper/purchase/supplier-mapper";
 import { mapDbListToDtoList as mapInvoiceList } from "../../utility/mapper/purchase/purchase-invoice-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
+import { money, computeSupplierBalance, sumOpeningPayments } from "../../utility/helper/supplier-balance";
+import {
+  postSupplierOpeningRecognition,
+  postSupplierOpeningPayment,
+} from "../../utility/helper/opening-balance-journals";
 import { getDebitedAmounts, applyReturnFigures } from "./purchase-invoice-service";
 
 export interface SupplierListOptions {
@@ -43,13 +48,21 @@ interface CreateSupplierInput {
 }
 
 interface SupplierResult {
-  errorCode: "success" | "not_found" | "duplicate_phone";
+  errorCode:
+    | "success"
+    | "not_found"
+    | "duplicate_phone"
+    | "opening_balance_locked"
+    | "opening_balance_below_paid"
+    | "exceeds_balance";
   result: supplierDto | null;
 }
 
-// Phone is the supplier's real identity now (supplierCode is gone) — unique
-// per tenant, checked on both create and update (excluding self on update).
-// Mirrors Customer's findDuplicatePhone exactly.
+const hasPurchaseInvoice = async (supplierId: string): Promise<boolean> => {
+  const found = await PurchaseInvoiceModel.exists({ supplierId });
+  return Boolean(found);
+};
+
 const findDuplicatePhone = async (phone: string, scope: TenantScope, excludeId?: string) => {
   return SupplierModel.findOne({
     adminId: scope.adminId,
@@ -69,42 +82,44 @@ const create = async (
     return { errorCode: "duplicate_phone", result: null };
   }
 
+  const openingBalance = money(data.openingBalance);
   const supplier = await SupplierModel.create({
     ...data,
+    openingBalance,
+    openingPaymentHistory: [],
     licenseExpiryDate: data.licenseExpiryDate ? toDateOnly(data.licenseExpiryDate) : null,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
   });
-  return { errorCode: "success", result: mapDbToDto(supplier, supplier.openingBalance || 0) };
+
+  if (openingBalance > 0) {
+    await postSupplierOpeningRecognition({
+      scope,
+      createdBy,
+      partyName: supplier.name || "",
+      delta: openingBalance,
+    });
+  }
+
+  return { errorCode: "success", result: mapDbToDto(supplier, openingBalance, false) };
 };
 
-interface BalanceInvoice {
-  _id?: unknown;
-  total?: number | null;
-  paymentHistory?: { amount?: number | null }[];
-  refundHistory?: { amount?: number | null }[];
-}
-
-// openingBalance + Σ(invoice.total) − Σ(payments) − Σ(applied debit notes)
-// + Σ(refunds received from the supplier). Always computed, never stored.
-// Applied debit notes reduce what is owed; a cash refund from the supplier
-// after an overpayment brings the running position back toward zero.
-const computeBalance = (
-  openingBalance: number,
-  invoices: BalanceInvoice[],
-  debitedByInvoice: Map<string, number>
-) => {
-  return invoices.reduce((bal, inv) => {
-    const paid = (inv.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-    const refunded = (inv.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-    const debited = inv._id ? debitedByInvoice.get(String(inv._id)) || 0 : 0;
-    return bal + (inv.total || 0) - paid - debited + refunded;
-  }, openingBalance);
-};
-
-const loadAppliedDebits = async (invoices: BalanceInvoice[]) =>
+const loadAppliedDebits = async (invoices: { _id?: unknown }[]) =>
   getDebitedAmounts(invoices.map((inv) => String(inv._id)).filter((id) => id && id !== "undefined"));
+
+const balanceFor = (
+  openingBalance: number,
+  invoices: Parameters<typeof computeSupplierBalance>[1],
+  debitedByInvoice: Map<string, number>,
+  openingPaymentHistory?: { amount?: number | null }[] | null
+) =>
+  computeSupplierBalance(
+    openingBalance,
+    invoices,
+    debitedByInvoice,
+    sumOpeningPayments(openingPaymentHistory)
+  );
 
 const getAll = async (
   filter: Record<string, unknown>,
@@ -122,9 +137,6 @@ const getAll = async (
     }),
   };
 
-  // Newest first — matches Sale/Purchase Invoice's own list ordering, so a
-  // just-added supplier shows up on page 1 immediately instead of wherever
-  // its name happens to fall alphabetically.
   const data = await SupplierModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 }).lean();
   const count = await SupplierModel.countDocuments(query);
 
@@ -140,9 +152,14 @@ const getAll = async (
   }
   const debitedByInvoice = await loadAppliedDebits(invoices);
 
-  const result = data.map((s) =>
-    mapDbToDto(s, computeBalance(s.openingBalance || 0, invoicesBySupplier.get(String(s._id)) || [], debitedByInvoice))
-  );
+  const result = data.map((s) => {
+    const supplierInvoices = invoicesBySupplier.get(String(s._id)) || [];
+    return mapDbToDto(
+      s,
+      balanceFor(s.openingBalance || 0, supplierInvoices, debitedByInvoice, s.openingPaymentHistory),
+      supplierInvoices.length > 0
+    );
+  });
 
   return { totalCount: count, result };
 };
@@ -152,7 +169,11 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<supplie
   if (!data) return null;
   const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
-  return mapDbToDto(data, computeBalance(data.openingBalance || 0, invoices, debitedByInvoice));
+  return mapDbToDto(
+    data,
+    balanceFor(data.openingBalance || 0, invoices, debitedByInvoice, data.openingPaymentHistory),
+    invoices.length > 0
+  );
 };
 
 export interface InvoiceListOptions {
@@ -169,8 +190,6 @@ const buildInvoiceDateFilter = (options: InvoiceListOptions) => {
   return Object.keys(dateFilter).length ? { date: dateFilter } : {};
 };
 
-// GET /:id/invoices — paginated, with the same date/amount/invoice-number
-// filters (applied server-side) Customer's own invoice list uses.
 const getInvoices = async (
   supplierId: string,
   filter: Record<string, unknown>,
@@ -204,9 +223,6 @@ const getInvoices = async (
 
 export interface PaymentListOptions extends InvoiceListOptions {}
 
-// GET /:id/payments — flattened paymentHistory across this supplier's
-// invoices, filtered (date/amount/invoice number) and paginated in-memory
-// since these are embedded sub-documents, not their own collection.
 const getPayments = async (
   supplierId: string,
   filter: Record<string, unknown>,
@@ -214,6 +230,13 @@ const getPayments = async (
   limit: number,
   options: PaymentListOptions = {}
 ) => {
+  const supplier = await SupplierModel.findOne({ _id: supplierId, ...filter })
+    .select("openingPaymentHistory")
+    .lean();
+  if (!supplier) {
+    return { totalCount: 0, result: [] };
+  }
+
   const invoiceQuery: Record<string, unknown> = {
     supplierId,
     ...filter,
@@ -223,16 +246,30 @@ const getPayments = async (
   const fromDate = options.fromDate ? new Date(options.fromDate) : null;
   const toDate = options.toDate ? new Date(options.toDate) : null;
 
-  let allPayments = invoices.flatMap((inv) =>
-    (inv.paymentHistory || []).map((p) => ({
-      invoiceId: String(inv._id),
-      invoiceNumber: inv.invoiceNumber,
-      date: p.date,
-      amount: p.amount,
-      method: p.method,
-      reference: p.reference,
-    }))
-  );
+  let allPayments = [
+    ...invoices.flatMap((inv) =>
+      (inv.paymentHistory || []).map((p) => ({
+        invoiceId: String(inv._id),
+        invoiceNumber: inv.invoiceNumber,
+        source: "invoice" as const,
+        date: p.date,
+        amount: p.amount,
+        method: p.method,
+        reference: p.reference,
+      }))
+    ),
+    ...(options.invoiceNumber
+      ? []
+      : (supplier.openingPaymentHistory || []).map((p, idx) => ({
+          invoiceId: null as string | null,
+          invoiceNumber: "Opening balance",
+          source: "opening" as const,
+          date: p.date,
+          amount: p.amount,
+          method: p.method,
+          reference: p.reference || `ob-${idx}`,
+        }))),
+  ];
 
   if (fromDate) allPayments = allPayments.filter((p) => p.date && new Date(p.date) >= fromDate);
   if (toDate) allPayments = allPayments.filter((p) => p.date && new Date(p.date) <= toDate);
@@ -240,7 +277,7 @@ const getPayments = async (
     allPayments = allPayments.filter((p) => Number(p.amount) === options.amount);
   }
 
-  allPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  allPayments.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
   const startIndex = (page - 1) * limit;
   return {
     totalCount: allPayments.length,
@@ -280,10 +317,7 @@ const compareLedgerEntries = (
   const bt = b.date ? new Date(b.date).getTime() : 0;
   return at - bt;
 };
-// GET /:id/ledger — dedicated, paginated statement of every debit (purchase
-// invoice) and credit (payment) for this supplier, oldest first, with a
-// running balance computed once server-side off the full history — mirrors
-// Customer's getLedger exactly.
+
 const getLedger = async (
   supplierId: string,
   filter: Record<string, unknown>,
@@ -295,11 +329,15 @@ const getLedger = async (
     return { totalCount: 0, openingBalance: 0, result: [] };
   }
 
-  const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("invoiceNumber date total paymentHistory refundHistory").lean();
+  const invoices = await PurchaseInvoiceModel.find({ supplierId })
+    .select("invoiceNumber date total paymentHistory refundHistory")
+    .lean();
   const debitNotes = await DebitNoteModel.find({
     supplierId,
     status: "Applied",
-  }).select("dnNumber date total originalInvoiceId").lean();
+  })
+    .select("dnNumber date total originalInvoiceId")
+    .lean();
 
   const invoiceEntries = invoices.map((inv) => ({
     id: `inv-${inv._id}`,
@@ -320,6 +358,15 @@ const getLedger = async (
       credit: Number(pay.amount) || 0,
     }))
   );
+
+  const openingPaymentEntries = (supplier.openingPaymentHistory || []).map((pay, idx) => ({
+    id: `ob-pay-${idx}`,
+    date: pay.date || null,
+    type: "Payment" as const,
+    reference: pay.reference || "Opening balance",
+    debit: 0,
+    credit: Number(pay.amount) || 0,
+  }));
 
   const debitNoteEntries = debitNotes.map((dn) => ({
     id: `dn-${dn._id}`,
@@ -343,7 +390,13 @@ const getLedger = async (
 
   const openingBalance = Number(supplier.openingBalance) || 0;
   let runningBalance = openingBalance;
-  const entries: LedgerEntry[] = [...invoiceEntries, ...paymentEntries, ...debitNoteEntries, ...refundEntries]
+  const entries: LedgerEntry[] = [
+    ...invoiceEntries,
+    ...paymentEntries,
+    ...openingPaymentEntries,
+    ...debitNoteEntries,
+    ...refundEntries,
+  ]
     .sort(compareLedgerEntries)
     .map((e) => {
       runningBalance += e.debit - e.credit;
@@ -358,26 +411,22 @@ const getLedger = async (
   };
 };
 
-// GET /:id/balance
 const getBalance = async (supplierId: string, filter: Record<string, unknown>): Promise<number | null> => {
   const supplier = await SupplierModel.findOne({ _id: supplierId, ...filter }).lean();
   if (!supplier) return null;
   const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
-  return computeBalance(supplier.openingBalance || 0, invoices, debitedByInvoice);
+  return balanceFor(supplier.openingBalance || 0, invoices, debitedByInvoice, supplier.openingPaymentHistory);
 };
 
 export interface DebitCreditSummary {
   openingBalance: number;
+  openingBalancePaid: number;
+  remainingOpeningBalance: number;
   totalPaid: number;
   balanceDue: number;
 }
 
-// GET /:id/debit-credit-balance — the Debit/Credit Balance tab's only real
-// data need (opening balance, total paid, balance due), computed here in
-// one pass over just `total`/`paymentHistory` instead of the tab pulling
-// every full invoice through the invoices list endpoint just to sum three
-// numbers client-side. Mirrors Customer's getDebitCreditSummary exactly.
 const getDebitCreditSummary = async (
   supplierId: string,
   filter: Record<string, unknown>
@@ -386,12 +435,19 @@ const getDebitCreditSummary = async (
   if (!supplier) return null;
   const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory").lean();
   const openingBalance = supplier.openingBalance || 0;
-  const totalPaid = invoices.reduce(
+  const openingBalancePaid = sumOpeningPayments(supplier.openingPaymentHistory);
+  const invoicePaid = invoices.reduce(
     (sum, inv) => sum + (inv.paymentHistory || []).reduce((s, p) => s + (p.amount || 0), 0),
     0
   );
   const debitedByInvoice = await loadAppliedDebits(invoices);
-  return { openingBalance, totalPaid, balanceDue: computeBalance(openingBalance, invoices, debitedByInvoice) };
+  return {
+    openingBalance,
+    openingBalancePaid,
+    remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
+    totalPaid: invoicePaid + openingBalancePaid,
+    balanceDue: balanceFor(openingBalance, invoices, debitedByInvoice, supplier.openingPaymentHistory),
+  };
 };
 
 const getRaw = async (id: string, filter: Record<string, unknown>) => {
@@ -401,7 +457,8 @@ const getRaw = async (id: string, filter: Record<string, unknown>) => {
 const update = async (
   id: string,
   data: Partial<CreateSupplierInput>,
-  filter: Record<string, unknown>
+  filter: Record<string, unknown>,
+  updatedBy?: string
 ): Promise<SupplierResult> => {
   const supplier = await SupplierModel.findOne({ _id: id, ...filter }).lean();
   if (!supplier) {
@@ -418,8 +475,27 @@ const update = async (
     }
   }
 
+  let patch: Partial<CreateSupplierInput> = { ...data };
+  let openingDelta = 0;
+  if (data.openingBalance !== undefined) {
+    const next = money(data.openingBalance);
+    const current = money(supplier.openingBalance);
+    const paid = sumOpeningPayments(supplier.openingPaymentHistory);
+    if (next < paid) {
+      return { errorCode: "opening_balance_below_paid", result: null };
+    }
+    if (next !== current) {
+      const locked = await hasPurchaseInvoice(id);
+      if (locked) {
+        return { errorCode: "opening_balance_locked", result: null };
+      }
+      openingDelta = next - current;
+    }
+    patch = { ...patch, openingBalance: next };
+  }
+
   const updateData = {
-    ...data,
+    ...patch,
     ...(data.licenseExpiryDate !== undefined
       ? { licenseExpiryDate: data.licenseExpiryDate ? toDateOnly(data.licenseExpiryDate) : null }
       : {}),
@@ -429,7 +505,83 @@ const update = async (
   if (!updated) {
     return { errorCode: "not_found", result: null };
   }
-  return { errorCode: "success", result: mapDbToDto(updated) };
+
+  if (openingDelta !== 0 && updatedBy) {
+    const scope: TenantScope = {
+      adminId: updated.adminId ? String(updated.adminId) : null,
+      merchantId: updated.merchantId ? String(updated.merchantId) : null,
+    };
+    await postSupplierOpeningRecognition({
+      scope,
+      createdBy: updatedBy,
+      partyName: updated.name || "",
+      delta: openingDelta,
+    });
+  }
+
+  const locked = await hasPurchaseInvoice(id);
+  return { errorCode: "success", result: mapDbToDto(updated, null, locked) };
+};
+
+const addOpeningPayment = async (
+  id: string,
+  data: { date: string; amount: number; method?: string; reference?: string },
+  filter: Record<string, unknown>,
+  createdBy: string
+): Promise<SupplierResult> => {
+  const supplier = await SupplierModel.findOne({ _id: id, ...filter });
+  if (!supplier) {
+    return { errorCode: "not_found", result: null };
+  }
+
+  const amount = money(data.amount);
+  if (!amount || !data.date) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+
+  const paid = sumOpeningPayments(supplier.openingPaymentHistory);
+  const remaining = money(supplier.openingBalance) - paid;
+  if (amount > remaining) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: supplier.adminId ? String(supplier.adminId) : null,
+    merchantId: supplier.merchantId ? String(supplier.merchantId) : null,
+  };
+
+  await postSupplierOpeningPayment({
+    scope,
+    createdBy,
+    partyName: supplier.name || "",
+    amount,
+    method: data.method,
+    date: new Date(data.date),
+  });
+
+  supplier.openingPaymentHistory = [
+    ...(supplier.openingPaymentHistory || []),
+    {
+      date: toDateOnly(data.date),
+      amount,
+      method: data.method || null,
+      reference: data.reference || null,
+    },
+  ] as any;
+  supplier.updatedAt = new Date();
+  await supplier.save();
+
+  const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory").lean();
+  const debitedByInvoice = await loadAppliedDebits(invoices);
+  const locked = invoices.length > 0;
+  return {
+    errorCode: "success",
+    result: mapDbToDto(
+      supplier,
+      balanceFor(supplier.openingBalance || 0, invoices, debitedByInvoice, supplier.openingPaymentHistory),
+      locked
+    ),
+  };
 };
 
 const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<SupplierResult> => {
@@ -441,4 +593,17 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };
 
-export { create, getAll, get, getRaw, getInvoices, getPayments, getLedger, getBalance, getDebitCreditSummary, update, deleteByID };
+export {
+  create,
+  getAll,
+  get,
+  getRaw,
+  getInvoices,
+  getPayments,
+  getLedger,
+  getBalance,
+  getDebitCreditSummary,
+  update,
+  addOpeningPayment,
+  deleteByID,
+};

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // A lightweight, immediate-post entry for misc revenue that doesn't need a
 // formal Customer Invoice — created once, posted once, never edited
@@ -41,6 +42,8 @@ const incomeEntrySchema: Schema<IIncomeEntryModel> = new Schema(
 
 // Serves income-entry-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 incomeEntrySchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+incomeEntrySchema.plugin(auditPlugin);
 
 export const IncomeEntryModel: Model<IIncomeEntryModel> = model<IIncomeEntryModel>(
   "IncomeEntry",

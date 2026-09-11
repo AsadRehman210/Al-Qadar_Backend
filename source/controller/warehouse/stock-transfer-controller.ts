@@ -10,6 +10,9 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (!req.body.fromWarehouseId || !req.body.toWarehouseId || !req.body.items?.length) {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
+    if (req.body.items.some((it: any) => !it.variantId || !it.batchId || !(Number(it.qty) > 0))) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await stockTransferService.create(req.body, scope, user.id);
@@ -18,6 +21,15 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "warehouse_not_found") {
       return res.json(error(Messages.MSG_TRANSFER_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "insufficient_stock") {
+      return res.json(
+        error(
+          stockTransferService.formatShortageMessage(result.shortages || []),
+          Enums.ErrorCode.failed,
+          result.shortages
+        )
+      );
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
@@ -73,6 +85,63 @@ const get = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const update = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.fromWarehouseId || !req.body.toWarehouseId || !req.body.items?.length) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    if (req.body.items.some((it: any) => !it.variantId || !it.batchId || !(Number(it.qty) > 0))) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await stockTransferService.update(req.params.id, req.body, filter);
+
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_STOCK_TRANSFER_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "invalid_status") {
+      return res.json(error(Messages.MSG_INVALID_TRANSFER_STATUS, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "same_warehouse") {
+      return res.json(error(Messages.MSG_TRANSFER_SAME_WAREHOUSE, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "warehouse_not_found") {
+      return res.json(error(Messages.MSG_TRANSFER_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "insufficient_stock") {
+      return res.json(
+        error(
+          stockTransferService.formatShortageMessage(result.shortages || []),
+          Enums.ErrorCode.failed,
+          result.shortages
+        )
+      );
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const deleteByID = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await stockTransferService.deleteByID(req.params.id, filter);
+
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_STOCK_TRANSFER_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "invalid_status") {
+      return res.json(error(Messages.MSG_INVALID_TRANSFER_STATUS, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.success));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const approve = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -86,7 +155,13 @@ const approve = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_INVALID_TRANSFER_STATUS, Enums.ErrorCode.failed));
     }
     if (result.errorCode === "insufficient_stock") {
-      return res.json(error(Messages.MSG_INSUFFICIENT_STOCK, Enums.ErrorCode.failed, result.shortages));
+      return res.json(
+        error(
+          stockTransferService.formatShortageMessage(result.shortages || []),
+          Enums.ErrorCode.failed,
+          result.shortages
+        )
+      );
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
@@ -94,4 +169,4 @@ const approve = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, get, approve };
+export { create, getAll, get, update, deleteByID, approve };

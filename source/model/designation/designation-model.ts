@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IDesignationModel extends Document {
   title?: string | null;
@@ -52,6 +53,8 @@ designationSchema.index({ adminId: 1, merchantId: 1, code: 1 }, { unique: true, 
 
 // Serves designation-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 designationSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+designationSchema.plugin(auditPlugin);
 
 export const DesignationModel: Model<IDesignationModel> = model<IDesignationModel>(
   "Designation",

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // One per tenant — enforced via upsert in pf-policy-service.ts rather than a
 // pre-save guard, since "create-or-update the tenant's single policy" is
@@ -62,5 +63,7 @@ const pfPolicySchema: Schema<IPFPolicyModel> = new Schema(
 );
 
 pfPolicySchema.index({ adminId: 1, merchantId: 1 }, { unique: true });
+
+pfPolicySchema.plugin(auditPlugin);
 
 export const PFPolicyModel: Model<IPFPolicyModel> = model<IPFPolicyModel>("PFPolicy", pfPolicySchema);

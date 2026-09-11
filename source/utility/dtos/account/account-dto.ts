@@ -1,5 +1,24 @@
 import { AccountRole, AccountStatus } from "../../helper/constants/enum";
 
+// Letterhead / branding for the tenant Account (Admin or Merchant), never
+// the logged-in sub-user. Set on login and GET /auth/me.
+export interface tenantDto {
+  id: string;
+  companyName?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  country?: string | null;
+  taxNumber?: string | null;
+  website?: string | null;
+  currency?: string | null;
+  businessCategory?: string | null;
+  themeColor?: string | null;
+  logoUrl?: string | null;
+}
+
 // Note: password is intentionally NOT part of this DTO — it must never be
 // sent back to the client.
 export interface accountDto {
@@ -19,7 +38,11 @@ export interface accountDto {
   website?: string | null;
   currency?: string | null;
   themeColor?: string | null;
+  logoUrl?: string | null;
   createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   adminId?: string | null;
   isLocked?: boolean;
   last_login?: Date | null;
@@ -38,4 +61,5 @@ export interface accountDto {
   permissions?: string[];
   roleName?: string | null;
   userId?: string | null;
+  tenant?: tenantDto | null;
 }

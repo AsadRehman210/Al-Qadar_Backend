@@ -5,6 +5,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { quotationDto } from "../../utility/dtos/sales/quotation-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/quotation-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { formatDateOnly } from "../../utility/helper/date-only";
 
 const POPULATE: [string, string][] = [
   ["customerId", "name"],
@@ -45,11 +46,13 @@ const effectiveLineTaxPercent = (line: { taxPercent?: number | null }, invoiceTa
 
 interface CreateQuotationInput {
   customerId: string;
-  date: string;
   validUntil?: string;
   warehouseId: string;
   lines: QuoteLineInput[];
   taxPercent?: number;
+  // Recoverable (true, default) vs non-recoverable (false) — same flag as
+  // Sale Invoice. Copied onto the invoice at conversion time.
+  taxRecoverable?: boolean;
   notes?: string;
   currency?: string;
 }
@@ -121,13 +124,13 @@ const create = async (
   const quotation = await QuotationModel.create({
     quoteNumber,
     customerId: data.customerId,
-    date: new Date(data.date),
-    validUntil: data.validUntil ? new Date(data.validUntil) : null,
+    validUntil: formatDateOnly(data.validUntil),
     warehouseId: data.warehouseId,
     lines,
     subtotal,
     taxPercent: data.taxPercent || 0,
     taxAmount,
+    taxRecoverable: data.taxRecoverable !== false,
     total,
     currency: data.currency || "SAR",
     status: "Draft",
@@ -182,10 +185,10 @@ const update = async (
   }
 
   if (data.customerId !== undefined) quotation.customerId = data.customerId as any;
-  if (data.date !== undefined) quotation.date = new Date(data.date);
-  if (data.validUntil !== undefined) quotation.validUntil = data.validUntil ? new Date(data.validUntil) : null;
+  if (data.validUntil !== undefined) quotation.validUntil = formatDateOnly(data.validUntil);
   if (data.warehouseId !== undefined) quotation.warehouseId = data.warehouseId as any;
   if (data.notes !== undefined) quotation.notes = data.notes;
+  if (data.taxRecoverable !== undefined) quotation.taxRecoverable = data.taxRecoverable !== false;
   if (data.lines !== undefined) {
     const effectiveTaxPercent = data.taxPercent ?? quotation.taxPercent ?? 0;
     const lines = await buildLines(data.lines, effectiveTaxPercent);

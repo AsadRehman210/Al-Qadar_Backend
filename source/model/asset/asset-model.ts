@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AssetStatus = "In use" | "In storage" | "Maintenance" | "Disposed";
 export type DepreciationMethod = "straight_line" | "declining";
@@ -80,6 +81,11 @@ export interface IAssetModel extends Document {
   locationHistory: ILocationHistoryEntry[];
   documents: IAssetDocument[];
   acquisitionJournalEntryId?: mongoose.Types.ObjectId | null;
+  purchaseInvoiceId?: mongoose.Types.ObjectId | null;
+  assetPurchaseId?: mongoose.Types.ObjectId | null;
+  postedDepreciationAmount?: number | null;
+  lastDepreciationMonth?: string | null;
+  lastAuditStatus?: string | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -183,6 +189,11 @@ const assetSchema: Schema<IAssetModel> = new Schema(
     locationHistory: { type: [locationHistorySchema], default: [] },
     documents: { type: [assetDocumentSchema], default: [] },
     acquisitionJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    purchaseInvoiceId: { type: Schema.Types.ObjectId, ref: "PurchaseInvoice", default: null },
+    assetPurchaseId: { type: Schema.Types.ObjectId, ref: "AssetPurchase", default: null },
+    postedDepreciationAmount: { type: Number, default: 0 },
+    lastDepreciationMonth: { type: String, default: null },
+    lastAuditStatus: { type: String, default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -195,5 +206,7 @@ const assetSchema: Schema<IAssetModel> = new Schema(
 
 // Serves asset-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 assetSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+assetSchema.plugin(auditPlugin);
 
 export const AssetModel: Model<IAssetModel> = model<IAssetModel>("Asset", assetSchema);

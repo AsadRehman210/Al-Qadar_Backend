@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // A lightweight, immediate-post entry for a business expense paid straight
 // from Bank/Cash that doesn't need a formal Vendor Bill — distinct from the
@@ -43,6 +44,8 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
 
 // Serves business-expense-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 businessExpenseSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+businessExpenseSchema.plugin(auditPlugin);
 
 export const BusinessExpenseModel: Model<IBusinessExpenseModel> = model<IBusinessExpenseModel>(
   "BusinessExpense",

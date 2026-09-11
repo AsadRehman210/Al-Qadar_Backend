@@ -4,6 +4,8 @@
   "main": "app.ts",
   "scripts": {
     "test": "yarn start",
+    "test:supplier-ob": "ts-node scripts/test-supplier-opening-balance.ts",
+    "test:opening-payments": "ts-node scripts/test-opening-balance-payments.ts",
     "start": "nodemon app.ts",
     "seed:super-admin": "ts-node source/utility/seed/seed-super-admin.ts"
   },

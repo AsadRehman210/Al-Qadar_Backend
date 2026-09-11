@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AppliedVia = "employee" | "hr";
 export type LeaveApprovalStepStatus = "Pending" | "Approved" | "Rejected" | "Skipped";
@@ -91,5 +92,7 @@ leaveSchema.index({ adminId: 1, merchantId: 1, leaveNumber: 1 }, { unique: true 
 leaveSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves leave-service.ts's getByEmployee (employeeId, sorted _id:-1).
 leaveSchema.index({ employeeId: 1, _id: -1 });
+
+leaveSchema.plugin(auditPlugin);
 
 export const LeaveModel: Model<ILeaveModel> = model<ILeaveModel>("Leave", leaveSchema);

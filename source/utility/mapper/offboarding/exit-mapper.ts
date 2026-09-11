@@ -1,6 +1,7 @@
 import { exitDto } from "../../dtos/offboarding/exit-dto";
 import { IExitModel } from "../../../model/offboarding/exit-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const populatedName = (value: unknown, nameField: string): string | null => {
   const doc = value as Record<string, unknown> | null;
@@ -29,7 +30,7 @@ const mapDbToDto = (dbModel: IExitModel): exitDto => {
     exitInterview: dbModel.exitInterview || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

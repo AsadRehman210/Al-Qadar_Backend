@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // A Role is a named permission set owned by one tenant (Admin / Merchant /
 // Super Admin). Sub-users (see user-model.ts) are assigned exactly one Role;
@@ -39,5 +40,7 @@ const roleSchema: Schema<IRoleModel> = new Schema(
 
 // Serves role-service.ts's tenant-scoped list (action_type != delete, _id:-1).
 roleSchema.index({ adminId: 1, merchantId: 1, action_type: 1, _id: -1 });
+
+roleSchema.plugin(auditPlugin);
 
 export const roleModel: Model<IRoleModel> = model<IRoleModel>("Role", roleSchema);

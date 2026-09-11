@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AppliedVia = "employee" | "hr";
 export type ManagerApprovalStatus = "Pending" | "Approved" | "Rejected" | "Skipped";
@@ -120,5 +121,7 @@ const expenseSchema: Schema<IExpenseModel> = new Schema(
 );
 
 expenseSchema.index({ adminId: 1, merchantId: 1, expenseNumber: 1 }, { unique: true });
+
+expenseSchema.plugin(auditPlugin);
 
 export const ExpenseModel: Model<IExpenseModel> = model<IExpenseModel>("Expense", expenseSchema);

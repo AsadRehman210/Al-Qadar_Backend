@@ -1,0 +1,113 @@
+import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
+
+export type AssetPurchaseStatus = "Draft" | "Posted";
+export type AssetPurchasePaymentStatus = "Pending" | "Partial" | "Cleared";
+
+export interface IAssetPurchaseLine {
+  name?: string | null;
+  categoryId?: mongoose.Types.ObjectId | null;
+  qty?: number | null;
+  price?: number | null;
+  taxPercent?: number | null;
+  taxAmount?: number | null;
+  unitCost?: number | null;
+  serialNumber?: string | null;
+  location?: string | null;
+  usefulLifeYears?: number | null;
+}
+
+export interface IAssetPurchasePayment {
+  date?: Date | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+}
+
+export interface IAssetPurchaseModel extends Document {
+  purchaseNumber?: string | null;
+  supplierId?: mongoose.Types.ObjectId | null;
+  date?: Date | null;
+  lines: IAssetPurchaseLine[];
+  subtotal?: number | null;
+  taxPercent?: number | null;
+  taxAmount?: number | null;
+  taxRecoverable?: boolean | null;
+  total?: number | null;
+  status?: AssetPurchaseStatus | null;
+  posted?: boolean | null;
+  paymentStatus?: AssetPurchasePaymentStatus | null;
+  paymentHistory?: IAssetPurchasePayment[];
+  notes?: string | null;
+  currency?: string | null;
+  journalEntryId?: mongoose.Types.ObjectId | null;
+  adminId?: mongoose.Types.ObjectId | null;
+  merchantId?: mongoose.Types.ObjectId | null;
+  createdBy?: mongoose.Types.ObjectId | null;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+}
+
+const lineSchema = new Schema<IAssetPurchaseLine>(
+  {
+    name: { type: String, required: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: "AssetCategory", required: true },
+    qty: { type: Number, required: true },
+    price: { type: Number, required: true },
+    taxPercent: { type: Number, default: null },
+    taxAmount: { type: Number, default: 0 },
+    unitCost: { type: Number, default: 0 },
+    serialNumber: { type: String, default: null },
+    location: { type: String, default: null },
+    usefulLifeYears: { type: Number, default: null },
+  },
+  { _id: false }
+);
+
+const paymentSchema = new Schema<IAssetPurchasePayment>(
+  {
+    date: { type: Date, default: Date.now },
+    amount: { type: Number, required: true },
+    method: { type: String, default: null },
+    reference: { type: String, default: null },
+  },
+  { _id: false }
+);
+
+const assetPurchaseSchema: Schema<IAssetPurchaseModel> = new Schema(
+  {
+    purchaseNumber: { type: String, required: true },
+    supplierId: { type: Schema.Types.ObjectId, ref: "Supplier", required: true },
+    date: { type: Date, required: true },
+    lines: { type: [lineSchema], default: [] },
+    subtotal: { type: Number, default: 0 },
+    taxPercent: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
+    taxRecoverable: { type: Boolean, default: true },
+    total: { type: Number, default: 0 },
+    status: { type: String, enum: ["Draft", "Posted"], default: "Draft" },
+    posted: { type: Boolean, default: false },
+    paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared"], default: "Pending" },
+    paymentHistory: { type: [paymentSchema], default: [] },
+    notes: { type: String, default: null },
+    currency: { type: String, default: "SAR" },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+  },
+  {
+    timestamps: true,
+    collection: "asset_purchase",
+  }
+);
+
+assetPurchaseSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+assetPurchaseSchema.index({ adminId: 1, merchantId: 1, supplierId: 1, date: 1 });
+
+assetPurchaseSchema.plugin(auditPlugin);
+
+export const AssetPurchaseModel: Model<IAssetPurchaseModel> = model<IAssetPurchaseModel>(
+  "AssetPurchase",
+  assetPurchaseSchema
+);

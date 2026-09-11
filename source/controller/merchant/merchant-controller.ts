@@ -17,6 +17,7 @@ import {
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -29,7 +30,15 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       id: req.user?.id as string,
       role: req.user?.role as Enums.AccountRole,
     };
-    const result = await createMerchant(req.body, creator);
+    const logoUrl = req.file ? publicLogoPath(req.file) : undefined;
+    const result = await createMerchant(
+      logoUrl ? { ...req.body, logoUrl } : req.body,
+      creator
+    );
+
+    if (result.errorCode !== Enums.ErrorCode.success && logoUrl) {
+      removeStoredLogo(logoUrl);
+    }
 
     if (result.errorCode === Enums.ErrorCode.duplicate_entry) {
       return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
@@ -52,7 +61,15 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       id: req.user?.id as string,
       role: req.user?.role as Enums.AccountRole,
     };
-    const result = await updateMerchant(req.params.id, req.body, requester);
+    const logoUrl = req.file ? publicLogoPath(req.file) : undefined;
+    const result = await updateMerchant(
+      req.params.id,
+      logoUrl ? { ...req.body, logoUrl } : req.body,
+      requester
+    );
+    if (result.errorCode !== Enums.ErrorCode.success && logoUrl) {
+      removeStoredLogo(logoUrl);
+    }
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_MERCHANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }

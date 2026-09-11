@@ -1,5 +1,6 @@
 import { warehouseDto } from "../../dtos/warehouse/warehouse-dto";
 import { IWarehouseModel } from "../../../model/warehouse/warehouse-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IWarehouseModel): warehouseDto => {
   return {
@@ -14,7 +15,7 @@ const mapDbToDto = (dbModel: IWarehouseModel): warehouseDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

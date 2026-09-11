@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type LoanType = "Advance Salary" | "EMI Loan";
 export type LoanPurpose = "House" | "Vehicle" | "Personal" | "Education" | "Medical";
@@ -169,5 +170,7 @@ loanSchema.index({ adminId: 1, merchantId: 1, loanNumber: 1 }, { unique: true })
 loanSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves loan-service.ts's getByEmployee (employeeId, sorted _id:-1).
 loanSchema.index({ employeeId: 1, _id: -1 });
+
+loanSchema.plugin(auditPlugin);
 
 export const LoanModel: Model<ILoanModel> = model<ILoanModel>("Loan", loanSchema);

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface ICategoryModel extends Document {
   name?: string | null;
@@ -30,5 +31,7 @@ const categorySchema: Schema<ICategoryModel> = new Schema(
 
 // Serves category-service.ts's getAll list (tenant-scoped, sorted name:1).
 categorySchema.index({ adminId: 1, merchantId: 1, name: 1 });
+
+categorySchema.plugin(auditPlugin);
 
 export const CategoryModel: Model<ICategoryModel> = model<ICategoryModel>("Category", categorySchema);

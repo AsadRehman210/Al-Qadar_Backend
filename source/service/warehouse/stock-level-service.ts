@@ -202,7 +202,12 @@ const computeStockStatus = (totalQty: number, lowStockQty: number): StockStatus 
 const getStockView = async (
   filter: Record<string, unknown>,
   options: StockViewOptions = {}
-): Promise<{ totalCount: number; result: StockRow[] }> => {
+): Promise<{
+  totalCount: number;
+  result: StockRow[];
+  summary: { totalSkus: number; totalUnits: number; lowStockCount: number; outOfStockCount: number };
+}> => {
+  const emptySummary = { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
   const page = options.page || 1;
   const limit = options.limit || 10;
   const startIndex = (page - 1) * limit;
@@ -218,7 +223,7 @@ const getStockView = async (
 
   const variants = await VariantModel.find(variantMatch).populate("productId", "productName productType").lean();
   if (!variants.length) {
-    return { totalCount: 0, result: [] };
+    return { totalCount: 0, result: [], summary: emptySummary };
   }
   const variantIds = variants.map((v) => v._id);
 
@@ -277,8 +282,17 @@ const getStockView = async (
     rows = rows.filter((r) => r.status && statuses.includes(r.status));
   }
 
+  // Filter-aware KPI cards — same search/warehouse/status set as the page
+  // (returned as pagination misc_data so the FE does not need a second call).
+  const summary = {
+    totalSkus: rows.length,
+    totalUnits: rows.reduce((sum, r) => sum + (r.totalQty || 0), 0),
+    lowStockCount: rows.filter((r) => r.status === "low_stock").length,
+    outOfStockCount: rows.filter((r) => r.status === "out_of_stock").length,
+  };
+
   const totalCount = rows.length;
-  return { totalCount, result: rows.slice(startIndex, startIndex + limit) };
+  return { totalCount, result: rows.slice(startIndex, startIndex + limit), summary };
 };
 
 // Aggregate stat cards (total SKUs, total units, low/out-of-stock counts) —

@@ -1,5 +1,6 @@
 import { quarantineLotDto } from "../../dtos/inventory/quarantine-lot-dto";
 import { IQuarantineLotModel } from "../../../model/inventory/quarantine-lot-model";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null; extra?: Record<string, unknown> } => {
   const doc = value as Record<string, unknown> | null;
@@ -48,6 +49,7 @@ const mapDbToDto = (dbModel: IQuarantineLotModel): quarantineLotDto => {
     productionOrderNumber: production.name,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

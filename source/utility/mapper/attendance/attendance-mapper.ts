@@ -1,6 +1,7 @@
 import { attendanceDto } from "../../dtos/attendance/attendance-dto";
 import { IAttendanceModel } from "../../../model/attendance/attendance-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IAttendanceModel): attendanceDto => {
   const emp = populatedEmployeeFields(dbModel.employeeId);
@@ -20,7 +21,7 @@ const mapDbToDto = (dbModel: IAttendanceModel): attendanceDto => {
     notes: dbModel.notes || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

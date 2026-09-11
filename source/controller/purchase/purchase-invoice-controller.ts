@@ -3,7 +3,7 @@ import * as purchaseInvoiceService from "../../service/purchase/purchase-invoice
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,7 +12,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await purchaseInvoiceService.create(req.body, scope, user.id);
+    const result = await purchaseInvoiceService.create(req.body, scope, resolveActorId(user));
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
@@ -165,10 +165,13 @@ const updateStatus = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await purchaseInvoiceService.updateStatus(req.params.id, req.body.status, filter, user.id);
+    const result = await purchaseInvoiceService.updateStatus(req.params.id, req.body.status, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_PURCHASE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "invalid_status") {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
@@ -183,7 +186,7 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await purchaseInvoiceService.addPayment(req.params.id, req.body, filter, user.id);
+    const result = await purchaseInvoiceService.addPayment(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_PURCHASE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -204,7 +207,7 @@ const addRefund = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await purchaseInvoiceService.addRefund(req.params.id, req.body, filter, user.id);
+    const result = await purchaseInvoiceService.addRefund(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_PURCHASE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));

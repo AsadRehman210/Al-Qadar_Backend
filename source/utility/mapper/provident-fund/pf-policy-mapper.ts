@@ -1,5 +1,6 @@
 import { pfPolicyDto } from "../../dtos/provident-fund/pf-policy-dto";
 import { IPFPolicyModel } from "../../../model/provident-fund/pf-policy-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IPFPolicyModel): pfPolicyDto => ({
   id: dbModel._id ? String(dbModel._id) : "",
@@ -20,7 +21,7 @@ const mapDbToDto = (dbModel: IPFPolicyModel): pfPolicyDto => ({
   })),
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+  ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
 });

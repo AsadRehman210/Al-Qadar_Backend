@@ -1,6 +1,7 @@
 import { leaveDto, leaveApprovalStepDto } from "../../dtos/leave/leave-dto";
 import { ILeaveModel, ILeaveApprovalStep } from "../../../model/leave/leave-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const mapStep = (step?: ILeaveApprovalStep | null): leaveApprovalStepDto | null =>
   step
@@ -52,7 +53,7 @@ const mapDbToDto = (dbModel: ILeaveModel): leaveDto => {
   hrApproval: mapStep(dbModel.hrApproval),
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
   };

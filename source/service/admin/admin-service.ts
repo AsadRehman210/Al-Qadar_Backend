@@ -10,6 +10,7 @@ import * as Enums from "../../utility/helper/constants/enum";
 import { seedDefaultChartOfAccounts } from "../finance/chart-of-account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
+import { removeStoredLogo } from "../../utility/helper/logo-upload";
 
 export interface AdminListOptions {
   search?: string;
@@ -50,6 +51,7 @@ interface CreateAdminInput {
   // Optional tenant brand color (hex). Left unset (null), this Admin's
   // portal uses the platform default (#3643AB) — see getTenantThemeColor.
   themeColor?: string;
+  logoUrl?: string;
   // Portal Expiry — set at creation, then only ever moved forward via
   // recordPayment below. Not in UpdateAdminInput on purpose: editing it
   // directly would bypass the payment ledger it's meant to reflect.
@@ -94,6 +96,7 @@ const createAdmin = async (
     website: data.website || null,
     currency: data.currency || "SAR",
     themeColor: data.themeColor || null,
+    logoUrl: data.logoUrl || null,
     portalExpiryDate: data.portalExpiryDate ? new Date(data.portalExpiryDate) : null,
     createdBy: createdById,
     adminId: null,
@@ -199,6 +202,7 @@ interface UpdateAdminInput {
   website?: string;
   password?: string;
   themeColor?: string;
+  logoUrl?: string;
 }
 
 type AdminResult = { errorCode: Enums.ErrorCode; result: accountDto | null };
@@ -223,6 +227,10 @@ const update = async (id: string, data: UpdateAdminInput): Promise<AdminResult> 
   if (data.taxNumber !== undefined) admin.taxNumber = data.taxNumber || null;
   if (data.website !== undefined) admin.website = data.website || null;
   if (data.themeColor !== undefined) admin.themeColor = data.themeColor || null;
+  if (data.logoUrl) {
+    if (admin.logoUrl && admin.logoUrl !== data.logoUrl) removeStoredLogo(admin.logoUrl);
+    admin.logoUrl = data.logoUrl;
+  }
   if (data.password) admin.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
 
   await admin.save();

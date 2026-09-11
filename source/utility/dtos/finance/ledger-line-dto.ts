@@ -13,5 +13,9 @@ export interface ledgerLineDto {
   journalEntryId?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
 }

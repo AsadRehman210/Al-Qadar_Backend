@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AssetRequestStatus = "Pending" | "Approved" | "Rejected" | "Fulfilled";
 export type AssetRequestPriority = "Low" | "Normal" | "High" | "Urgent";
@@ -52,6 +53,8 @@ const assetRequestSchema: Schema<IAssetRequestModel> = new Schema(
 
 // Serves asset-request-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 assetRequestSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+assetRequestSchema.plugin(auditPlugin);
 
 export const AssetRequestModel: Model<IAssetRequestModel> = model<IAssetRequestModel>(
   "AssetRequest",

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from 'mongoose';
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IUserModel extends Document {
   user_name?: string | null;
@@ -143,6 +144,8 @@ const userSchema: Schema<IUserModel> = new Schema({
 
 // Serves user-service.ts's getAll list (tenant-scoped, action_type != delete, sorted _id:-1).
 userSchema.index({ adminId: 1, merchantId: 1, action_type: 1, _id: -1 });
+
+userSchema.plugin(auditPlugin);
 
 export const userModel: Model<IUserModel> = model<IUserModel>(
   "User",

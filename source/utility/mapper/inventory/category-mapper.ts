@@ -1,5 +1,6 @@
 import { categoryDto } from "../../dtos/inventory/category-dto";
 import { ICategoryModel } from "../../../model/inventory/category-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: ICategoryModel): categoryDto => {
   return {
@@ -9,7 +10,7 @@ const mapDbToDto = (dbModel: ICategoryModel): categoryDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

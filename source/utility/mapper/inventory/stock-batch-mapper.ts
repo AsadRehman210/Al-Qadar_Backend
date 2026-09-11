@@ -1,6 +1,7 @@
 import { stockBatchDto } from "../../dtos/inventory/stock-batch-dto";
 import { IStockBatchModel } from "../../../model/inventory/stock-batch-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -27,6 +28,7 @@ const mapDbToDto = (dbModel: IStockBatchModel): stockBatchDto => {
     receivedDate: formatDateOnly(dbModel.receivedDate),
     sourceType: dbModel.sourceType || null,
     sourceRef: dbModel.sourceRef || null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

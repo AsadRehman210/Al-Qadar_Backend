@@ -3,7 +3,7 @@ import * as assetService from "../../service/asset/asset-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const ERROR_MESSAGE: Record<string, string> = {
   not_found: Messages.MSG_ASSET_NOT_EXIST,
@@ -13,6 +13,7 @@ const ERROR_MESSAGE: Record<string, string> = {
   already_assigned: Messages.MSG_ASSET_ALREADY_ASSIGNED,
   not_assigned: Messages.MSG_ASSET_NOT_ASSIGNED,
   maintenance_record_not_found: Messages.MSG_NO_RECORD,
+  cost_locked: Messages.MSG_ASSET_COST_LOCKED,
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {
@@ -22,7 +23,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await assetService.create(req.body, scope, user.id);
+    const result = await assetService.create(req.body, scope, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
@@ -38,7 +39,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const query = req.query as {
       page?: string; limit?: string; adminId?: string; merchantId?: string;
-      search?: string; status?: string; categoryId?: string; assignedToId?: string; location?: string;
+      search?: string; status?: string; categoryId?: string;       assignedToId?: string; location?: string; historyEmployeeId?: string; unassignedOnly?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
@@ -50,6 +51,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       categoryId: query.categoryId,
       assignedToId: query.assignedToId,
       location: query.location,
+      historyEmployeeId: query.historyEmployeeId,
+      unassignedOnly: query.unassignedOnly === "true" || query.unassignedOnly === "1",
     });
 
     if (!result.result.length) {
@@ -98,7 +101,7 @@ const assign = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await assetService.assign(req.params.id, req.body, filter, user.id);
+    const result = await assetService.assign(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -176,7 +179,7 @@ const transferLocation = async (req: Request, res: Response): Promise<Response> 
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await assetService.transferLocation(req.params.id, req.body, filter, user.id);
+    const result = await assetService.transferLocation(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -194,7 +197,7 @@ const addDocument = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await assetService.addDocument(req.params.id, req.body, filter, user.id);
+    const result = await assetService.addDocument(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -224,7 +227,7 @@ const dispose = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await assetService.dispose(req.params.id, req.body, filter, user.id);
+    const result = await assetService.dispose(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));

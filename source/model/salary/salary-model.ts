@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface ISalaryAllowances {
   hra?: number | null;
@@ -111,5 +112,7 @@ const salarySchema: Schema<ISalaryModel> = new Schema(
 );
 
 salarySchema.index({ employeeId: 1, effective_from: -1 });
+
+salarySchema.plugin(auditPlugin);
 
 export const SalaryModel: Model<ISalaryModel> = model<ISalaryModel>("Salary", salarySchema);

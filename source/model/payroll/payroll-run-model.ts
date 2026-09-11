@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type PayrollRunStatus = "Draft" | "Pending Approval" | "Approved" | "Processing" | "Paid" | "Cancelled";
 
@@ -129,5 +130,7 @@ payrollRunSchema.index({ adminId: 1, merchantId: 1, runNumber: 1 }, { unique: tr
 // Serves payroll-run-service.ts's getAll list (tenant-scoped, sorted _id:-1)
 // and its salary-history-style queries (tenant + status, sorted month:-1).
 payrollRunSchema.index({ adminId: 1, merchantId: 1, status: 1, month: -1 });
+
+payrollRunSchema.plugin(auditPlugin);
 
 export const PayrollRunModel: Model<IPayrollRunModel> = model<IPayrollRunModel>("PayrollRun", payrollRunSchema);

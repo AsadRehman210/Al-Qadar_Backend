@@ -1,6 +1,7 @@
 import { saleInvoiceDto } from "../../dtos/sales/sale-invoice-dto";
 import { ISaleInvoiceModel } from "../../../model/sales/sale-invoice-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -43,6 +44,7 @@ const mapDbToDto = (dbModel: ISaleInvoiceModel): saleInvoiceDto => {
     subtotal: dbModel.subtotal ?? 0,
     taxPercent: dbModel.taxPercent ?? 0,
     taxAmount: dbModel.taxAmount ?? 0,
+    taxRecoverable: dbModel.taxRecoverable !== false,
     total: dbModel.total ?? 0,
     shippingAddress: dbModel.shippingAddress || null,
     deliveryDate: formatDateOnly(dbModel.deliveryDate),
@@ -69,6 +71,7 @@ const mapDbToDto = (dbModel: ISaleInvoiceModel): saleInvoiceDto => {
     currency: dbModel.currency || "SAR",
     convertedFromQuotationId: dbModel.convertedFromQuotationId ? String(dbModel.convertedFromQuotationId) : null,
     convertedFromQuoteNumber: dbModel.convertedFromQuoteNumber || null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

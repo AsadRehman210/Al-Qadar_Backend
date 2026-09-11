@@ -1,11 +1,15 @@
 import { customerDto } from "../../dtos/sales/customer-dto";
 import { ICustomerModel } from "../../../model/sales/customer-model";
+import { sumOpeningPayments } from "../../helper/customer-balance";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (
   dbModel: ICustomerModel,
   currentBalance: number | null = null,
   openingBalanceLocked = false
 ): customerDto => {
+  const openingBalance = dbModel.openingBalance ?? 0;
+  const openingBalancePaid = sumOpeningPayments(dbModel.openingPaymentHistory);
   return {
     id: dbModel._id ? String(dbModel._id) : "",
     name: dbModel.name || null,
@@ -20,12 +24,15 @@ const mapDbToDto = (
     customerSegment: dbModel.customerSegment || null,
     taxNumber: dbModel.taxNumber || null,
     registrationNumber: dbModel.registrationNumber || null,
-    openingBalance: dbModel.openingBalance ?? 0,
+    openingBalance,
+    openingBalancePaid,
+    remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
     creditLimit: dbModel.creditLimit ?? 0,
     creditDays: dbModel.creditDays ?? 30,
     status: dbModel.status || null,
     currentBalance,
     openingBalanceLocked,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

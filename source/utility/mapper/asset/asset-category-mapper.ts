@@ -1,5 +1,6 @@
 import { assetCategoryDto } from "../../dtos/asset/asset-category-dto";
 import { IAssetCategoryModel } from "../../../model/asset/asset-category-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IAssetCategoryModel): assetCategoryDto => ({
   id: dbModel._id ? String(dbModel._id) : "",
@@ -9,7 +10,7 @@ const mapDbToDto = (dbModel: IAssetCategoryModel): assetCategoryDto => ({
   status: dbModel.status || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
 });

@@ -1,6 +1,7 @@
 import { purchaseInvoiceDto } from "../../dtos/purchase/purchase-invoice-dto";
 import { IPurchaseInvoiceModel } from "../../../model/purchase/purchase-invoice-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -32,7 +33,7 @@ const mapDbToDto = (dbModel: IPurchaseInvoiceModel): purchaseInvoiceDto => {
         variantId: v.id || "",
         variantName: v.name,
         sku: line.variantId?.sku || null,
-        productName: line.productName || null,
+        productName: line.productName || v.name || null,
         qty: line.qty,
         price: line.price,
         unit: line.unit || "pcs",
@@ -68,6 +69,7 @@ const mapDbToDto = (dbModel: IPurchaseInvoiceModel): purchaseInvoiceDto => {
     balanceDue: (dbModel.total || 0) - paid,
     notes: dbModel.notes || null,
     currency: dbModel.currency || "SAR",
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

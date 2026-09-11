@@ -61,6 +61,7 @@ export interface saleInvoiceDto {
   subtotal?: number | null;
   taxPercent?: number | null;
   taxAmount?: number | null;
+  taxRecoverable?: boolean | null;
   total?: number | null;
   shippingAddress?: string | null;
   deliveryDate?: string | null;
@@ -87,8 +88,14 @@ export interface saleInvoiceDto {
   returnedItems?: saleReturnedItemDto[];
   notes?: string | null;
   currency?: string | null;
+  // "opening" = synthetic row for uncollected customer opening balance (Receivable list).
+  source?: "invoice" | "opening" | null;
   convertedFromQuotationId?: string | null;
   convertedFromQuoteNumber?: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

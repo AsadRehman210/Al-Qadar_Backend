@@ -1,10 +1,12 @@
 import { Request, Response } from "express";
 import {
   login as loginService,
+  getSession as getSessionService,
   requestPasswordResetOtp,
   verifyPasswordResetOtp,
   resetPasswordWithOtp,
 } from "../../service/auth/auth-service";
+import { RequestUser } from "../../utility/helper/tenant-scope";
 import { success, error } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
@@ -22,6 +24,18 @@ const login = async (req: Request, res: Response): Promise<Response> => {
 
     const result = await loginService(email, password, requestedPortal);
 
+    if (result.errorCode === Enums.ErrorCode.success) {
+      return res.json(success(result.message, result.errorCode, result.result));
+    }
+    return res.json(error(result.message, result.errorCode));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const me = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const result = await getSessionService(req.user as RequestUser);
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(result.message, result.errorCode, result.result));
     }
@@ -87,4 +101,4 @@ const resetPassword = async (req: Request, res: Response): Promise<Response> => 
   }
 };
 
-export { login, logout, forgotPassword, verifyOtp, resetPassword };
+export { login, me, logout, forgotPassword, verifyOtp, resetPassword };

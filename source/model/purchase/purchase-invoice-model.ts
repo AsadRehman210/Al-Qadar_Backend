@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type PurchaseStatus = "Draft" | "Ordered" | "Transit" | "Received";
 export type PurchasePaymentStatus = "Pending" | "Partial" | "Cleared";
@@ -139,6 +140,8 @@ const purchaseInvoiceSchema: Schema<IPurchaseInvoiceModel> = new Schema(
 purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
 // Serves purchase-invoice-service.ts's supplier-statement query (tenant + supplierId, sorted date:1).
 purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, supplierId: 1, date: 1 });
+
+purchaseInvoiceSchema.plugin(auditPlugin);
 
 export const PurchaseInvoiceModel: Model<IPurchaseInvoiceModel> = model<IPurchaseInvoiceModel>(
   "PurchaseInvoice",

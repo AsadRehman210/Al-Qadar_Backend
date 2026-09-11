@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IAssetCategoryModel extends Document {
   code?: string | null;
@@ -31,6 +32,8 @@ const assetCategorySchema: Schema<IAssetCategoryModel> = new Schema(
 
 // Serves asset-category-service.ts's getAll list (tenant-scoped, sorted name:1).
 assetCategorySchema.index({ adminId: 1, merchantId: 1, name: 1 });
+
+assetCategorySchema.plugin(auditPlugin);
 
 export const AssetCategoryModel: Model<IAssetCategoryModel> = model<IAssetCategoryModel>(
   "AssetCategory",

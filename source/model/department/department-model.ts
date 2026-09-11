@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IDepartmentModel extends Document {
   name?: string | null;
@@ -43,6 +44,8 @@ departmentSchema.index(
 
 // Serves department-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 departmentSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+departmentSchema.plugin(auditPlugin);
 
 export const DepartmentModel: Model<IDepartmentModel> = model<IDepartmentModel>(
   "Department",

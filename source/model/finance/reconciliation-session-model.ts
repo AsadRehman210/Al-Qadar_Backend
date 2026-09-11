@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type ReconciliationSessionStatus = "Open" | "Reconciled";
 
@@ -37,6 +38,8 @@ const reconciliationSessionSchema: Schema<IReconciliationSessionModel> = new Sch
 
 // Serves reconciliation-session-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 reconciliationSessionSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+reconciliationSessionSchema.plugin(auditPlugin);
 
 export const ReconciliationSessionModel: Model<IReconciliationSessionModel> = model<IReconciliationSessionModel>(
   "ReconciliationSession",

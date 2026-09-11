@@ -1,5 +1,6 @@
 import { vendorBillDto, vendorBillLineDto } from "../../dtos/finance/vendor-bill-dto";
 import { IVendorBillModel } from "../../../model/finance/vendor-bill-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapLine = (line: unknown): vendorBillLineDto => {
   const raw = line as Record<string, unknown>;
@@ -35,7 +36,7 @@ const mapDbToDto = (dbModel: IVendorBillModel): vendorBillDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

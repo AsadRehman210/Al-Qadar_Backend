@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Expired" | "Converted";
 
@@ -28,13 +29,18 @@ export interface IQuotationLine {
 export interface IQuotationModel extends Document {
   quoteNumber?: string | null;
   customerId?: mongoose.Types.ObjectId | null;
-  date?: Date | null;
-  validUntil?: Date | null;
+  // Plain calendar date "YYYY-MM-DD" — never a Date/time. Stored as a
+  // string so Mongo does not attach midnight (T00:00:00.000Z).
+  validUntil?: string | null;
   warehouseId?: mongoose.Types.ObjectId | null;
   lines?: IQuotationLine[];
   subtotal?: number | null;
   taxPercent?: number | null;
   taxAmount?: number | null;
+  // Recoverable (true, default) vs non-recoverable (false) — same flag as
+  // Sale Invoice. Quotations don't post journals; this is copied onto the
+  // invoice when the quote is converted.
+  taxRecoverable?: boolean | null;
   total?: number | null;
   currency?: string | null;
   status?: QuotationStatus | null;
@@ -67,13 +73,13 @@ const quotationSchema: Schema<IQuotationModel> = new Schema(
   {
     quoteNumber: { type: String, required: true },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
-    date: { type: Date, required: true },
-    validUntil: { type: Date, default: null },
+    validUntil: { type: String, default: null },
     warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse", required: true },
     lines: { type: [lineSchema], default: [] },
     subtotal: { type: Number, default: 0 },
     taxPercent: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
+    taxRecoverable: { type: Boolean, default: true },
     total: { type: Number, default: 0 },
     currency: { type: String, default: "SAR" },
     status: { type: String, enum: ["Draft", "Sent", "Accepted", "Rejected", "Expired", "Converted"], default: "Draft" },
@@ -91,5 +97,7 @@ const quotationSchema: Schema<IQuotationModel> = new Schema(
 
 // Serves quotation-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 quotationSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+quotationSchema.plugin(auditPlugin);
 
 export const QuotationModel: Model<IQuotationModel> = model<IQuotationModel>("Quotation", quotationSchema);

@@ -1,5 +1,6 @@
 import { bankAccountDto } from "../../dtos/finance/bank-account-dto";
 import { IBankAccountModel } from "../../../model/finance/bank-account-model";
+import { mapAudit } from "../../helper/audit";
 
 // `currentBalance` is always supplied by the service (derived from summing
 // ledger_line for this account's chartAccountId) — never read off the model
@@ -21,7 +22,7 @@ const mapDbToDto = (dbModel: IBankAccountModel, currentBalance = 0): bankAccount
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

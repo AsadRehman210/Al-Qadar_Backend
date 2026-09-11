@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IWarehouseModel extends Document {
   code?: string | null;
@@ -40,5 +41,7 @@ warehouseSchema.index({ adminId: 1, merchantId: 1, code: 1 }, { unique: true });
 
 // Serves warehouse-service.ts's getAll list (tenant-scoped, sorted name:1).
 warehouseSchema.index({ adminId: 1, merchantId: 1, name: 1 });
+
+warehouseSchema.plugin(auditPlugin);
 
 export const WarehouseModel: Model<IWarehouseModel> = model<IWarehouseModel>("Warehouse", warehouseSchema);

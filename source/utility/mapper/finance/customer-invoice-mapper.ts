@@ -1,5 +1,6 @@
 import { customerInvoiceDto, customerInvoiceLineDto } from "../../dtos/finance/customer-invoice-dto";
 import { ICustomerInvoiceModel } from "../../../model/finance/customer-invoice-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapLine = (line: unknown): customerInvoiceLineDto => {
   const raw = line as Record<string, unknown>;
@@ -35,7 +36,7 @@ const mapDbToDto = (dbModel: ICustomerInvoiceModel): customerInvoiceDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

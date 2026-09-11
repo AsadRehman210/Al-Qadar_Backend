@@ -7,7 +7,7 @@ import { stockIssueDto } from "../../utility/dtos/warehouse/stock-issue-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/stock-issue-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { adjustStock, getStockMapForWarehouse } from "./stock-level-service";
-import { consumeBatch } from "../inventory/stock-batch-service";
+import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
 import { createJournalEntry } from "../finance/journal-service";
 import {
@@ -30,6 +30,7 @@ const ISSUE_TYPE_EXPENSE_ACCOUNT: Record<string, typeof ensureInventoryLossExpen
 const POPULATE: [string, string][] = [
   ["warehouseId", "name"],
   ["items.variantId", "variantName sku"],
+  ["items.batchId", "batchNo expiryDate remainingQty unitCost"],
 ];
 
 const populateAll = async (doc: any) => {
@@ -41,10 +42,12 @@ export interface StockIssueListOptions {
   search?: string;
   warehouseId?: string;
   issueType?: string;
+  status?: string;
 }
 
 interface IssueItemInput {
   variantId: string;
+  batchId: string;
   qty: number;
 }
 
@@ -62,10 +65,22 @@ export interface IssueShortage {
   variantId: string;
   available: number;
   requested: number;
+  batchId?: string | null;
+  batchNo?: string | null;
+  expiryDate?: string | null;
+  sku?: string | null;
+  variantName?: string | null;
+  productName?: string | null;
 }
 
 export interface StockIssueResult {
-  errorCode: "success" | "warehouse_not_found" | "insufficient_stock";
+  errorCode:
+    | "success"
+    | "warehouse_not_found"
+    | "insufficient_stock"
+    | "not_found"
+    | "invalid_status"
+    | "missing_batch";
   result: stockIssueDto | null;
   shortages?: IssueShortage[];
 }
@@ -75,49 +90,114 @@ const generateIssueNo = async (tenant: TenantScope): Promise<string> => {
   return `ISS-${String(count + 1).padStart(6, "0")}`;
 };
 
-// FEFO-consumes qty out of whatever batches this variant/warehouse actually
-// has, so batch history stays in sync with the aggregate StockLevel this
-// same call is about to subtract from (see Stock Transfer's identical
-// helper for the same reasoning — the class of bug fixed on Credit/Debit
-// Note this session).
-const consumeFefo = async (variantId: string, warehouseId: string, qty: number): Promise<void> => {
-  const batches = await StockBatchModel.find({ variantId, warehouseId, remainingQty: { $gt: 0 } }).sort({ expiryDate: 1 }).lean();
-  let remaining = qty;
-  for (const batch of batches) {
-    if (remaining <= 0) break;
-    const take = Math.min(Number(batch.remainingQty) || 0, remaining);
-    if (take <= 0) continue;
-    await consumeBatch(String(batch._id), take);
-    remaining -= take;
+const enrichShortageVariants = async (shortages: IssueShortage[]): Promise<void> => {
+  const ids = [...new Set(shortages.map((s) => s.variantId).filter(Boolean))];
+  if (!ids.length) return;
+  const variants = await VariantModel.find({ _id: { $in: ids } })
+    .populate("productId", "productName")
+    .lean();
+  const byId = new Map(variants.map((v) => [String(v._id), v]));
+  for (const s of shortages) {
+    const v = byId.get(String(s.variantId));
+    if (!v) continue;
+    s.sku = v.sku || null;
+    s.variantName = v.variantName || null;
+    s.productName = (v.productId as any)?.productName || null;
   }
 };
 
+/**
+ * Warehouse-level + per-batch shortage checks. Every line must pin a batch
+ * in the issue warehouse; qty is validated against that batch's remainingQty
+ * (sibling lines sharing a batch are summed).
+ */
+const findShortages = async (
+  scope: TenantScope,
+  warehouseId: string,
+  items: IssueItemInput[]
+): Promise<IssueShortage[]> => {
+  const availableMap = await getStockMapForWarehouse(
+    { adminId: scope.adminId, merchantId: scope.merchantId },
+    String(warehouseId)
+  );
+  const requestedByVariant = new Map<string, number>();
+  for (const item of items || []) {
+    const variantId = String(item.variantId);
+    const qty = Number(item.qty) || 0;
+    requestedByVariant.set(variantId, (requestedByVariant.get(variantId) || 0) + qty);
+  }
+  const shortages: IssueShortage[] = [];
+  for (const [variantId, requested] of requestedByVariant) {
+    const available = availableMap.get(variantId) || 0;
+    if (requested > available) {
+      shortages.push({ variantId, available, requested });
+    }
+  }
+
+  const requestedByBatch = new Map<string, number>();
+  for (const item of items || []) {
+    if (!item.batchId) {
+      shortages.push({
+        variantId: String(item.variantId),
+        available: 0,
+        requested: Number(item.qty) || 0,
+        batchId: null,
+      });
+      continue;
+    }
+    const batchId = String(item.batchId);
+    requestedByBatch.set(batchId, (requestedByBatch.get(batchId) || 0) + (Number(item.qty) || 0));
+  }
+
+  if (requestedByBatch.size) {
+    const batches = await StockBatchModel.find({ _id: { $in: Array.from(requestedByBatch.keys()) } }).lean();
+    const batchById = new Map(batches.map((b) => [String(b._id), b]));
+    for (const [batchId, requested] of requestedByBatch) {
+      const batch = batchById.get(batchId);
+      const sameWarehouse = batch && String(batch.warehouseId) === String(warehouseId);
+      const sameVariantOk = !batch
+        ? false
+        : items.some(
+            (it) =>
+              String(it.batchId) === batchId &&
+              String(it.variantId) === String(batch.variantId)
+          );
+      const available = batch && sameWarehouse && sameVariantOk ? Number(batch.remainingQty) || 0 : 0;
+      if (requested > available) {
+        shortages.push({
+          variantId: batch?.variantId ? String(batch.variantId) : "",
+          available,
+          requested,
+          batchId,
+          batchNo: batch?.batchNo || null,
+          expiryDate: batch?.expiryDate ? String(batch.expiryDate).slice(0, 10) : null,
+        });
+      }
+    }
+  }
+
+  await enrichShortageVariants(shortages);
+  return shortages;
+};
+
 // Dispatch-and-done — no approval stage, stock is subtracted immediately on
-// create, matching the frontend's existing createStockIssue behavior. Stock
-// sufficiency is checked first — previously this silently floored at 0 with
-// no error, so issuing more than available just quietly under-issued with
-// no signal to the user that anything was short.
+// create. Lines must include batchId so the issue records which batch left
+// the warehouse (same rule as Stock Transfer).
 const create = async (
   data: CreateStockIssueInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<StockIssueResult> => {
-  const warehouse = await WarehouseModel.findOne({ _id: data.warehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
+  const warehouse = await WarehouseModel.findOne({
+    _id: data.warehouseId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+  }).lean();
   if (!warehouse) {
     return { errorCode: "warehouse_not_found", result: null };
   }
 
-  const availableMap = await getStockMapForWarehouse(
-    { adminId: scope.adminId, merchantId: scope.merchantId },
-    data.warehouseId
-  );
-  const shortages: IssueShortage[] = [];
-  for (const item of data.items) {
-    const available = availableMap.get(String(item.variantId)) || 0;
-    if (item.qty > available) {
-      shortages.push({ variantId: String(item.variantId), available, requested: item.qty });
-    }
-  }
+  const shortages = await findShortages(scope, data.warehouseId, data.items || []);
   if (shortages.length) {
     return { errorCode: "insufficient_stock", result: null, shortages };
   }
@@ -128,6 +208,7 @@ const create = async (
     warehouseId: data.warehouseId,
     date: toDateOnly(data.date),
     issueType: data.issueType || "Internal Use",
+    status: "Issued",
     issuedTo: data.issuedTo || null,
     reference: data.reference || null,
     notes: data.notes || null,
@@ -140,8 +221,11 @@ const create = async (
 
   let issuedValue = 0;
   for (const item of data.items) {
+    const batchId = String(item.batchId);
+    const batch = await StockBatchModel.findById(batchId).lean();
     const variant = await VariantModel.findById(item.variantId).lean();
-    issuedValue += item.qty * (variant?.costPrice || 0);
+    const unitCost = Number(batch?.unitCost) || Number(variant?.costPrice) || 0;
+    issuedValue += item.qty * unitCost;
 
     await adjustStock(
       scope,
@@ -152,11 +236,12 @@ const create = async (
       `Stock Issue ${issueNo} — ${data.issueType || "Internal Use"}`,
       createdBy
     );
-    await consumeFefo(item.variantId, data.warehouseId, item.qty);
+    await consumeBatch(batchId, item.qty);
   }
 
   if (issuedValue > 0) {
-    const ensureExpenseAccount = ISSUE_TYPE_EXPENSE_ACCOUNT[data.issueType || "Internal Use"] || ensureOtherOperatingExpense;
+    const ensureExpenseAccount =
+      ISSUE_TYPE_EXPENSE_ACCOUNT[data.issueType || "Internal Use"] || ensureOtherOperatingExpense;
     const expenseAccount = await ensureExpenseAccount(scope, createdBy);
     const inventoryAccount = await ensureInventory(scope, createdBy);
     await createJournalEntry({
@@ -185,7 +270,11 @@ const getAll = async (
   const query = {
     ...filter,
     ...buildSearchCondition(options.search, ["issueNo"]),
-    ...buildExactFilters(options as Record<string, unknown>, { warehouseId: "warehouseId", issueType: "issueType" }),
+    ...buildExactFilters(options as Record<string, unknown>, {
+      warehouseId: "warehouseId",
+      issueType: "issueType",
+      status: "status",
+    }),
   };
 
   let cursor = StockIssueModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
@@ -203,4 +292,83 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<stockIs
   return data ? mapDbToDto(data) : null;
 };
 
-export { create, getAll, get };
+// Full undo of an Issued stock issue: restore warehouse stock, release the
+// same batches that were consumed, and reverse the expense/inventory journal.
+// Only once — status becomes Reversed.
+const reverse = async (
+  id: string,
+  filter: Record<string, unknown>,
+  actor: string
+): Promise<StockIssueResult> => {
+  const issue = await StockIssueModel.findOne({ _id: id, ...filter });
+  if (!issue) {
+    return { errorCode: "not_found", result: null };
+  }
+
+  const status = issue.status || "Issued";
+  if (status !== "Issued") {
+    return { errorCode: "invalid_status", result: null };
+  }
+
+  const items = issue.items || [];
+  if (items.some((it) => !it.batchId)) {
+    return { errorCode: "missing_batch", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: issue.adminId ? String(issue.adminId) : null,
+    merchantId: issue.merchantId ? String(issue.merchantId) : null,
+  };
+  const warehouseId = String(issue.warehouseId);
+  const issueType = issue.issueType || "Internal Use";
+  const issueNo = issue.issueNo || id;
+
+  let issuedValue = 0;
+  for (const item of items) {
+    const qty = Number(item.qty) || 0;
+    if (qty <= 0) continue;
+    const batchId = String(item.batchId);
+    const batch = await StockBatchModel.findById(batchId).lean();
+    const variant = await VariantModel.findById(item.variantId).lean();
+    const unitCost = Number(batch?.unitCost) || Number(variant?.costPrice) || 0;
+    issuedValue += qty * unitCost;
+
+    await adjustStock(
+      scope,
+      String(item.variantId),
+      warehouseId,
+      "add",
+      qty,
+      `Stock Issue ${issueNo} — reverse`,
+      actor
+    );
+    await releaseBatch(batchId, qty);
+  }
+
+  if (issuedValue > 0) {
+    const ensureExpenseAccount =
+      ISSUE_TYPE_EXPENSE_ACCOUNT[issueType] || ensureOtherOperatingExpense;
+    const expenseAccount = await ensureExpenseAccount(scope, actor);
+    const inventoryAccount = await ensureInventory(scope, actor);
+    await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: toDateOnly(new Date()),
+      memo: `Stock Issue ${issueNo} — reverse`,
+      lines: [
+        { accountId: String(inventoryAccount._id), debit: issuedValue, credit: 0 },
+        { accountId: String(expenseAccount._id), debit: 0, credit: issuedValue },
+      ],
+    });
+  }
+
+  issue.status = "Reversed";
+  issue.reversedAt = new Date();
+  issue.reversedBy = actor as any;
+  await issue.save();
+
+  await populateAll(issue);
+  return { errorCode: "success", result: mapDbToDto(issue) };
+};
+
+export { create, getAll, get, reverse };

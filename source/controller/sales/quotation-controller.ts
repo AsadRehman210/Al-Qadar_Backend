@@ -3,7 +3,7 @@ import * as quotationService from "../../service/sales/quotation-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,7 +12,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await quotationService.create(req.body, scope, user.id);
+    const result = await quotationService.create(req.body, scope, resolveActorId(user));
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

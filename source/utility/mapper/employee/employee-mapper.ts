@@ -1,5 +1,6 @@
 import { employeeDto } from "../../dtos/employee/employee-dto";
 import { IEmployeeModel } from "../../../model/employee/employee-model";
+import { mapAudit } from "../../helper/audit";
 
 // When departmentId/designationId were `.populate()`d by the caller, Mongoose
 // swaps the bare ObjectId for the populated subdocument — pull the name out
@@ -59,7 +60,7 @@ const mapDbToDto = (dbModel: IEmployeeModel): employeeDto => {
 
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

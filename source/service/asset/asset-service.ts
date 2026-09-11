@@ -15,6 +15,7 @@ import {
   ensureLossOnDisposal,
   ensureGainOnDisposal,
   ensureCashOnHand,
+  ensureDepreciationExpense,
 } from "../../utility/helper/finance-accounts";
 
 const POPULATE: [string, string][] = [
@@ -38,6 +39,8 @@ export interface AssetListOptions {
   categoryId?: string;
   assignedToId?: string;
   location?: string;
+  historyEmployeeId?: string;
+  unassignedOnly?: boolean;
 }
 
 interface CreateAssetInput {
@@ -55,6 +58,12 @@ interface CreateAssetInput {
   depreciationMethod?: DepreciationMethod;
   usefulLifeYears?: number;
   salvageValue?: number;
+  // When the asset is capitalized from a purchase invoice, AP/Fixed Assets
+  // already posted on Received — skip the second acquisition journal.
+  skipAcquisitionJournal?: boolean;
+  purchaseInvoiceId?: string;
+  assetPurchaseId?: string;
+  acquisitionJournalEntryId?: string;
 }
 
 type AssetErrorCode =
@@ -65,7 +74,8 @@ type AssetErrorCode =
   | "already_disposed"
   | "already_assigned"
   | "not_assigned"
-  | "maintenance_record_not_found";
+  | "maintenance_record_not_found"
+  | "cost_locked";
 
 interface AssetResult {
   errorCode: AssetErrorCode;
@@ -149,6 +159,10 @@ const create = async (
     locationHistory: data.location
       ? [{ location: data.location, date: new Date(), notes: "Initial placement on purchase", movedBy: createdBy }]
       : [],
+    purchaseInvoiceId: data.purchaseInvoiceId || null,
+    assetPurchaseId: data.assetPurchaseId || null,
+    postedDepreciationAmount: 0,
+    lastDepreciationMonth: null,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -156,8 +170,12 @@ const create = async (
 
   // Capitalize acquisition cost — mirrors Production's own accrual
   // convention (Dr Expense/Asset / Cr Accounts Payable), treated as owed
-  // rather than instantly cash-paid.
-  if (purchaseCost > 0) {
+  // rather than instantly cash-paid. Purchases that already posted Fixed
+  // Assets / AP pass skipAcquisitionJournal and the invoice journal id.
+  if (data.acquisitionJournalEntryId) {
+    asset.acquisitionJournalEntryId = data.acquisitionJournalEntryId as any;
+    await asset.save({ timestamps: false });
+  } else if (purchaseCost > 0 && !data.skipAcquisitionJournal) {
     const fixedAssets = await ensureFixedAssetsAccount(scope, createdBy);
     const accountsPayable = await ensureAccountsPayable(scope, createdBy);
     const journal = await createJournalEntry({
@@ -199,6 +217,8 @@ const getAll = async (
       assignedToId: "assignedToId",
       location: "location",
     }),
+    ...(options.historyEmployeeId ? { "assignmentHistory.employeeId": options.historyEmployeeId } : {}),
+    ...(options.unassignedOnly ? { assignedToId: null, status: { $ne: "Disposed" } } : {}),
   };
 
   let cursor = AssetModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
@@ -242,6 +262,13 @@ const update = async (
   }
   if (asset.status === "Disposed") {
     return { errorCode: "already_disposed", result: null };
+  }
+  if (
+    (asset.acquisitionJournalEntryId || asset.purchaseInvoiceId || asset.assetPurchaseId) &&
+    data.purchaseCost !== undefined &&
+    Number(data.purchaseCost) !== Number(asset.purchaseCost || 0)
+  ) {
+    return { errorCode: "cost_locked", result: null };
   }
   if (data.categoryId !== undefined) {
     const category = await AssetCategoryModel.findOne({ _id: data.categoryId, adminId: asset.adminId, merchantId: asset.merchantId }).lean();
@@ -377,9 +404,20 @@ const addMaintenance = async (
   if (data.type === "Breakdown" || data.status === "In Progress") {
     asset.status = "Maintenance";
   }
+  restoreStatusAfterMaintenance(asset);
   await asset.save();
   await populateAll(asset);
   return { errorCode: "success", result: mapDbToDto(asset) };
+};
+
+const restoreStatusAfterMaintenance = (asset: { status?: AssetStatus | null; assignedToId?: unknown; maintenanceHistory: { status?: string | null }[] }) => {
+  if (asset.status === "Disposed") return;
+  const stillOpen = (asset.maintenanceHistory || []).some((r) => r.status === "In Progress");
+  if (stillOpen) {
+    asset.status = "Maintenance";
+    return;
+  }
+  asset.status = asset.assignedToId ? "In use" : "In storage";
 };
 
 const updateMaintenance = async (
@@ -405,6 +443,7 @@ const updateMaintenance = async (
   if (data.nextMaintenanceDate !== undefined) {
     record.nextMaintenanceDate = data.nextMaintenanceDate ? toDateOnly(data.nextMaintenanceDate) : null;
   }
+  restoreStatusAfterMaintenance(asset);
   await asset.save();
   await populateAll(asset);
   return { errorCode: "success", result: mapDbToDto(asset) };
@@ -555,7 +594,8 @@ const dispose = async (
   const disposalDate = data.date ? toDateOnly(data.date) : new Date();
   const cost = asset.purchaseCost || 0;
   const salePrice = round2(data.salePrice || 0);
-  const bookValue = calcBookValueAt(asset, disposalDate);
+  const postedDep = round2(asset.postedDepreciationAmount || 0);
+  const bookValue = postedDep > 0 ? round2(Math.max(asset.salvageValue || 0, cost - postedDep)) : calcBookValueAt(asset, disposalDate);
   const accDep = round2(cost - bookValue);
   const gain = round2(salePrice - bookValue);
 
@@ -601,6 +641,9 @@ const dispose = async (
   };
   asset.assignedToId = null;
   asset.assignedDate = null;
+  for (const entry of asset.assignmentHistory || []) {
+    if (!entry.returnDate) entry.returnDate = disposalDate;
+  }
   await asset.save();
   await populateAll(asset);
   return { errorCode: "success", result: mapDbToDto(asset) };
@@ -657,6 +700,175 @@ const getDistinctLocations = async (filter: Record<string, unknown>): Promise<st
   return (locations as string[]).filter(Boolean).sort();
 };
 
+const monthlyDepreciationAmount = (asset: {
+  purchaseCost?: number | null;
+  salvageValue?: number | null;
+  usefulLifeYears?: number | null;
+  depreciationMethod?: string | null;
+  postedDepreciationAmount?: number | null;
+}): number => {
+  const cost = asset.purchaseCost || 0;
+  const salvage = asset.salvageValue || 0;
+  const years = asset.usefulLifeYears || 5;
+  const posted = asset.postedDepreciationAmount || 0;
+  const remaining = Math.max(0, round2(cost - salvage - posted));
+  if (remaining <= 0 || cost <= 0) return 0;
+  const annual =
+    asset.depreciationMethod === "declining"
+      ? round2(Math.max(0, (cost - posted) * (2 / years)))
+      : round2((cost - salvage) / years);
+  return Math.min(remaining, round2(annual / 12));
+};
+
+export const createFromAssetPurchase = async (
+  invoice: { id: string; purchaseNumber?: string | null; date?: Date | string | null },
+  lines: {
+    name: string;
+    categoryId: string;
+    qty: number;
+    unitCost: number;
+    serialNumber?: string;
+    location?: string;
+    usefulLifeYears?: number;
+  }[],
+  scope: TenantScope,
+  createdBy: string,
+  journalEntryId?: string
+): Promise<void> => {
+  const purchaseDate = invoice.date ? String(invoice.date).slice(0, 10) : undefined;
+  for (const line of lines) {
+    const units = Math.max(1, Math.round(Number(line.qty) || 1));
+    const unitCost = round2(line.unitCost || 0);
+    for (let i = 0; i < units; i++) {
+      const suffix = units > 1 ? ` (${i + 1}/${units})` : "";
+      await create(
+        {
+          name: `${line.name || "Asset"}${suffix}`,
+          categoryId: line.categoryId,
+          serialNumber: units === 1 ? line.serialNumber : undefined,
+          location: line.location,
+          purchaseDate,
+          purchaseCost: unitCost,
+          usefulLifeYears: line.usefulLifeYears,
+          notes: `Capitalized from ${invoice.purchaseNumber || "asset purchase"}`,
+          skipAcquisitionJournal: true,
+          assetPurchaseId: invoice.id,
+          acquisitionJournalEntryId: journalEntryId,
+        },
+        scope,
+        createdBy
+      );
+    }
+  }
+};
+
+export const applyAuditResults = async (
+  results: { assetId: unknown; status?: string | null; notes?: string | null }[],
+  filter: Record<string, unknown>
+): Promise<void> => {
+  const nowLabel = moment().format("YYYY-MM-DD");
+  for (const row of results) {
+    if (row.status !== "Missing" && row.status !== "Damaged") continue;
+    const asset = await AssetModel.findOne({ _id: row.assetId, ...filter });
+    if (!asset || asset.status === "Disposed") continue;
+    asset.lastAuditStatus = row.status;
+    const note = `Audit ${nowLabel}: ${row.status}${row.notes ? ` — ${row.notes}` : ""}`;
+    asset.notes = asset.notes ? `${asset.notes}\n${note}` : note;
+    if (row.status === "Damaged" && !asset.assignedToId) {
+      asset.status = "Maintenance";
+    } else if (row.status === "Damaged") {
+      asset.status = "Maintenance";
+    }
+    await asset.save();
+  }
+};
+
+const postMonthlyDepreciation = async (
+  scope: TenantScope,
+  createdBy: string
+): Promise<{ postedCount: number; totalAmount: number }> => {
+  const currentMonth = moment().format("YYYY-MM");
+  const assets = await AssetModel.find({
+    ...inTenant(scope),
+    status: { $ne: "Disposed" },
+    purchaseCost: { $gt: 0 },
+  });
+  const depExpense = await ensureDepreciationExpense(scope, createdBy);
+  const accumulatedDep = await ensureAccumulatedDepreciation(scope, createdBy);
+  let postedCount = 0;
+  let totalAmount = 0;
+
+  for (const asset of assets) {
+    if (asset.lastDepreciationMonth === currentMonth) continue;
+    const start = asset.lastDepreciationMonth
+      ? moment(asset.lastDepreciationMonth, "YYYY-MM").add(1, "month")
+      : moment(asset.purchaseDate || asset.createdAt || undefined).add(1, "month").startOf("month");
+    if (start.isAfter(moment(), "month")) continue;
+
+    let catchUp = 0;
+    let cursor = start.clone().startOf("month");
+    let lastMonth = asset.lastDepreciationMonth || null;
+    while (!cursor.isAfter(moment(), "month")) {
+      const slice = monthlyDepreciationAmount({
+        ...asset.toObject(),
+        postedDepreciationAmount: (asset.postedDepreciationAmount || 0) + catchUp,
+      });
+      if (slice <= 0) break;
+      catchUp = round2(catchUp + slice);
+      lastMonth = cursor.format("YYYY-MM");
+      cursor.add(1, "month");
+    }
+    if (catchUp <= 0) continue;
+
+    await createJournalEntry({
+      tenant: scope,
+      createdBy,
+      date: toDateOnly(new Date()),
+      memo: `Depreciation ${asset.assetTag} through ${lastMonth}`,
+      lines: [
+        { accountId: String(depExpense._id), debit: catchUp, credit: 0 },
+        { accountId: String(accumulatedDep._id), debit: 0, credit: catchUp },
+      ],
+    });
+    asset.postedDepreciationAmount = round2((asset.postedDepreciationAmount || 0) + catchUp);
+    asset.lastDepreciationMonth = lastMonth;
+    asset.currentValue = round2(Math.max(asset.salvageValue || 0, (asset.purchaseCost || 0) - (asset.postedDepreciationAmount || 0)));
+    await asset.save();
+    postedCount += 1;
+    totalAmount = round2(totalAmount + catchUp);
+  }
+
+  return { postedCount, totalAmount };
+};
+
+// Nightly auto-run: one pass per tenant that actually has depreciable
+// assets. createdBy is the tenant owner (merchant, else admin) so the
+// journal still has a real actor without inventing a system user.
+const postMonthlyDepreciationForAllTenants = async (): Promise<{
+  tenants: number;
+  postedCount: number;
+  totalAmount: number;
+}> => {
+  const groups = await AssetModel.aggregate<{ _id: { adminId?: unknown; merchantId?: unknown } }>([
+    { $match: { status: { $ne: "Disposed" }, purchaseCost: { $gt: 0 } } },
+    { $group: { _id: { adminId: "$adminId", merchantId: "$merchantId" } } },
+  ]);
+
+  let postedCount = 0;
+  let totalAmount = 0;
+  for (const group of groups) {
+    const adminId = group._id.adminId ? String(group._id.adminId) : null;
+    const merchantId = group._id.merchantId ? String(group._id.merchantId) : null;
+    const createdBy = merchantId || adminId;
+    if (!createdBy) continue;
+    const result = await postMonthlyDepreciation({ adminId, merchantId }, createdBy);
+    postedCount += result.postedCount;
+    totalAmount = round2(totalAmount + result.totalAmount);
+  }
+
+  return { tenants: groups.length, postedCount, totalAmount };
+};
+
 export {
   create,
   getAll,
@@ -673,4 +885,6 @@ export {
   dispose,
   getDistinctLocations,
   getSummary,
+  postMonthlyDepreciation,
+  postMonthlyDepreciationForAllTenants,
 };

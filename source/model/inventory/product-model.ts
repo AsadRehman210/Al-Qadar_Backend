@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type ProductType = "Finished Product" | "Raw Material";
 
@@ -40,5 +41,7 @@ const productSchema: Schema<IProductModel> = new Schema(
 
 // Serves product-service.ts's getAll list (tenant-scoped, sorted productName:1).
 productSchema.index({ adminId: 1, merchantId: 1, productName: 1 });
+
+productSchema.plugin(auditPlugin);
 
 export const ProductModel: Model<IProductModel> = model<IProductModel>("Product", productSchema);

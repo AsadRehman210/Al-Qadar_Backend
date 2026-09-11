@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type CandidateStage = "Applied" | "Screening" | "Interview" | "Offer" | "Hired" | "Rejected";
 
@@ -52,5 +53,7 @@ const candidateSchema: Schema<ICandidateModel> = new Schema(
 candidateSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves candidate-service.ts's getByJob (jobId, sorted _id:-1).
 candidateSchema.index({ jobId: 1, _id: -1 });
+
+candidateSchema.plugin(auditPlugin);
 
 export const CandidateModel: Model<ICandidateModel> = model<ICandidateModel>("Candidate", candidateSchema);

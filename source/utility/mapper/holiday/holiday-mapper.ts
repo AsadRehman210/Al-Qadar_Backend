@@ -1,5 +1,6 @@
 import { holidayDto } from "../../dtos/holiday/holiday-dto";
 import { IHolidayModel } from "../../../model/holiday/holiday-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IHolidayModel): holidayDto => {
   return {
@@ -10,7 +11,7 @@ const mapDbToDto = (dbModel: IHolidayModel): holidayDto => {
     recurring: dbModel.recurring ?? null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

@@ -3,7 +3,7 @@ import * as saleInvoiceService from "../../service/sales/sale-invoice-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 // Every existing frontend thunk in this codebase surfaces `response.message`
 // (never `error_message`) as the toast text — so the actual per-variant
@@ -27,7 +27,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await saleInvoiceService.create(req.body, scope, user.id);
+    const result = await saleInvoiceService.create(req.body, scope, resolveActorId(user));
     if (result.errorCode === "insufficient_stock") {
       return res.json(error(describeShortages(result.shortages), Enums.ErrorCode.failed));
     }
@@ -163,7 +163,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.update(req.params.id, req.body, filter, user.id);
+    const result = await saleInvoiceService.update(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -187,7 +187,7 @@ const updateDeliveryStatus = async (req: Request, res: Response): Promise<Respon
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, user.id);
+    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -211,7 +211,7 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.addPayment(req.params.id, req.body, filter, user.id);
+    const result = await saleInvoiceService.addPayment(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -232,7 +232,7 @@ const addRefund = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.addRefund(req.params.id, req.body, filter, user.id);
+    const result = await saleInvoiceService.addRefund(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -250,7 +250,7 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.deleteByID(req.params.id, filter, user.id);
+    const result = await saleInvoiceService.deleteByID(req.params.id, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));

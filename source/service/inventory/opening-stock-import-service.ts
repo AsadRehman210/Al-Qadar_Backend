@@ -1,29 +1,20 @@
 import { AccountModel } from "../../model/account/account-model";
-import { CategoryModel } from "../../model/inventory/category-model";
 import { ProductModel } from "../../model/inventory/product-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { TenantScope, RequestUser } from "../../utility/helper/tenant-scope";
 import { AccountRole } from "../../utility/helper/constants/enum";
-import * as categoryService from "./category-service";
-import * as productService from "./product-service";
-import * as variantService from "./variant-service";
-import * as supplierService from "../purchase/supplier-service";
 import * as purchaseInvoiceService from "../purchase/purchase-invoice-service";
 
 export interface OpeningStockRowInput {
   sku?: unknown;
-  productName?: unknown;
-  productType?: unknown;
-  category?: unknown;
-  variantName?: unknown;
-  unit?: unknown;
   warehouseCode?: unknown;
   qty?: unknown;
   unitCost?: unknown;
   expiryDate?: unknown;
-  supplierName?: unknown;
+  /** Unique supplier identity (no supplier code in the system). Required. */
+  supplierPhone?: unknown;
 }
 
 export interface OpeningStockRowError {
@@ -41,24 +32,36 @@ type ProductTypeValue = "Finished Product" | "Raw Material";
 interface NormalizedRow {
   excelRow: number;
   sku: string;
-  productName: string;
-  productType: ProductTypeValue;
-  category: string;
-  variantName: string;
-  unit: string;
   warehouseCode: string;
   qty: number;
   unitCost: number;
   expiryDate?: string;
-  supplierName: string;
+  supplierPhone: string;
 }
 
-const DEFAULT_SUPPLIER_NAME = "Opening stock";
 const OPENING_NOTES = "Opening stock import";
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const trimStr = (value: unknown): string => (value === null || value === undefined ? "" : String(value).trim());
+
+/** Digits only — so +923… and 923… (Excel number) match the same supplier. */
+const phoneDigits = (value: string): string => value.replace(/\D/g, "");
+
+/** Recover phone from Excel number / scientific notation; keep leading +. */
+const normalizePhone = (value: unknown): string => {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return `+${String(Math.round(value))}`;
+  }
+  let s = String(value).trim().replace(/^'/, "").replace(/\s+/g, "");
+  if (/e[+-]?\d+$/i.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n)) s = String(Math.round(n));
+  }
+  if (/^\d+$/.test(s)) return `+${s}`;
+  return s;
+};
 
 const nameEquals = (name: string) => ({ $regex: new RegExp(`^${escapeRegex(name)}$`, "i") });
 
@@ -66,15 +69,6 @@ const tenantQuery = (scope: TenantScope) => ({
   adminId: scope.adminId || null,
   merchantId: scope.merchantId || null,
 });
-
-const normalizeProductType = (raw: string): ProductTypeValue | null => {
-  const s = raw.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-  if (["raw material", "raw", "rawmaterial"].includes(s)) return "Raw Material";
-  if (["finished product", "finished", "final product", "finalproduct", "finished good", "finished goods"].includes(s)) {
-    return "Finished Product";
-  }
-  return null;
-};
 
 const toInvoiceProductType = (type: ProductTypeValue): "raw_material" | "final_product" =>
   type === "Raw Material" ? "raw_material" : "final_product";
@@ -144,37 +138,40 @@ const getTenantAccount = async (scope: TenantScope) => {
 const normalizeRows = (rows: OpeningStockRowInput[]): { normalized: NormalizedRow[]; errors: OpeningStockRowError[] } => {
   const errors: OpeningStockRowError[] = [];
   const normalized: NormalizedRow[] = [];
-  const skuOwners = new Map<string, string>();
+  let dataRow = 0;
 
-  rows.forEach((raw, index) => {
-    const excelRow = index + 2;
+  rows.forEach((raw) => {
     const sku = trimStr(raw.sku);
-    const productName = trimStr(raw.productName);
-    const productType = normalizeProductType(trimStr(raw.productType));
-    const category = trimStr(raw.category);
     const warehouseCode = trimStr(raw.warehouseCode);
     const qty = toNumber(raw.qty);
     const unitCost = toNumber(raw.unitCost);
     const expiryRaw = raw.expiryDate;
     const expiryDate = toIsoDate(expiryRaw);
+    const supplierPhone = normalizePhone(raw.supplierPhone);
+
+    const qtyEmpty = raw.qty === "" || raw.qty === null || raw.qty === undefined || !Number.isFinite(qty) || qty === 0;
+    const costEmpty =
+      raw.unitCost === "" || raw.unitCost === null || raw.unitCost === undefined || !Number.isFinite(unitCost) || unitCost === 0;
+    const blank =
+      !sku &&
+      !warehouseCode &&
+      !supplierPhone &&
+      (expiryRaw === "" || expiryRaw === null || expiryRaw === undefined) &&
+      qtyEmpty &&
+      costEmpty;
+    if (blank) return;
+
+    dataRow += 1;
+    const excelRow = dataRow;
 
     const rowErrors: string[] = [];
     if (!sku) rowErrors.push("sku is required.");
-    if (!productName) rowErrors.push("productName is required.");
-    if (!productType) rowErrors.push("productType must be Raw Material or Finished Product.");
-    if (!category) rowErrors.push("category is required.");
     if (!warehouseCode) rowErrors.push("warehouseCode is required.");
+    if (!supplierPhone) rowErrors.push("supplierPhone is required.");
     if (!Number.isFinite(qty) || qty <= 0) rowErrors.push("qty must be a number greater than zero.");
     if (!Number.isFinite(unitCost) || unitCost < 0) rowErrors.push("unitCost must be a number zero or greater.");
     if (expiryRaw !== "" && expiryRaw !== null && expiryRaw !== undefined && expiryDate === "") {
       rowErrors.push("expiryDate is not a valid date.");
-    }
-
-    const skuKey = sku.toLowerCase();
-    if (skuKey && skuOwners.has(skuKey) && skuOwners.get(skuKey) !== productName.toLowerCase()) {
-      rowErrors.push("sku is used with a different productName in this file.");
-    } else if (skuKey && productName) {
-      skuOwners.set(skuKey, productName.toLowerCase());
     }
 
     if (rowErrors.length) {
@@ -185,166 +182,35 @@ const normalizeRows = (rows: OpeningStockRowInput[]): { normalized: NormalizedRo
     normalized.push({
       excelRow,
       sku,
-      productName,
-      productType: productType as ProductTypeValue,
-      category,
-      variantName: trimStr(raw.variantName) || productName,
-      unit: trimStr(raw.unit) || "pcs",
       warehouseCode,
       qty,
       unitCost,
       expiryDate: expiryDate || undefined,
-      supplierName: trimStr(raw.supplierName) || DEFAULT_SUPPLIER_NAME,
+      supplierPhone,
     });
   });
 
   return { normalized, errors };
 };
 
-const uniquePhone = async (scope: TenantScope, name: string): Promise<string> => {
-  const slug = name.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 12) || "OPENING";
-  let phone = `OS-${slug}`;
-  let n = 0;
-  while (
-    await SupplierModel.findOne({
-      ...tenantQuery(scope),
-      phone,
-    }).select("_id").lean()
-  ) {
-    n += 1;
-    phone = `OS-${slug}-${n}`;
-  }
-  return phone;
-};
-
-const ensureCategory = async (
+const resolveSupplierByPhone = (
+  byDigits: Map<string, string>,
   cache: Map<string, string>,
-  name: string,
-  scope: TenantScope,
-  actor: string
-): Promise<string> => {
-  const key = name.toLowerCase();
+  phone: string
+): { id: string | null; error?: string } => {
+  const digits = phoneDigits(phone);
+  const key = digits || phone.toLowerCase();
   const cached = cache.get(key);
-  if (cached) return cached;
-  const existing = await CategoryModel.findOne({ ...tenantQuery(scope), name: nameEquals(name) }).select("_id").lean();
-  if (existing) {
-    const id = String(existing._id);
-    cache.set(key, id);
-    return id;
-  }
-  const created = await categoryService.create({ name, status: "Active" }, scope, actor);
-  const id = created.result?.id as string;
-  cache.set(key, id);
-  return id;
-};
-
-const ensureProduct = async (
-  cache: Map<string, { id: string; productType: ProductTypeValue }>,
-  name: string,
-  categoryId: string,
-  productType: ProductTypeValue,
-  scope: TenantScope,
-  actor: string
-): Promise<{ id: string; productType: ProductTypeValue }> => {
-  const key = name.toLowerCase();
-  const cached = cache.get(key);
-  if (cached) return cached;
-  const existing = await ProductModel.findOne({
-    ...tenantQuery(scope),
-    productName: nameEquals(name),
-  }).select("_id productType").lean();
-  if (existing) {
-    const value = {
-      id: String(existing._id),
-      productType: (existing.productType as ProductTypeValue) || "Finished Product",
+  if (cached) return { id: cached };
+  const id = digits ? byDigits.get(digits) : undefined;
+  if (!id) {
+    return {
+      id: null,
+      error: `Supplier phone "${phone}" was not found. Create the supplier first.`,
     };
-    cache.set(key, value);
-    return value;
   }
-  const created = await productService.create(
-    { productName: name, categoryId, productType, status: "Active" },
-    scope,
-    actor
-  );
-  const value = { id: created.result?.id as string, productType };
-  cache.set(key, value);
-  return value;
-};
-
-const ensureVariant = async (
-  bySku: Map<string, string>,
-  data: { sku: string; productId: string; variantName: string; unit: string; unitCost: number },
-  scope: TenantScope,
-  actor: string
-): Promise<string> => {
-  const key = data.sku.toLowerCase();
-  const cached = bySku.get(key);
-  if (cached) return cached;
-  const existing = await VariantModel.findOne({
-    ...tenantQuery(scope),
-    sku: nameEquals(data.sku),
-  }).select("_id").lean();
-  if (existing) {
-    const id = String(existing._id);
-    bySku.set(key, id);
-    return id;
-  }
-  const created = await variantService.create(
-    {
-      productId: data.productId,
-      variantName: data.variantName,
-      sku: data.sku,
-      unit: data.unit,
-      costPrice: data.unitCost,
-      salePrice: 0,
-    },
-    scope,
-    actor
-  );
-  if (created.errorCode === "duplicate_sku") {
-    const again = await VariantModel.findOne({ ...tenantQuery(scope), sku: nameEquals(data.sku) }).select("_id").lean();
-    const id = String(again?._id);
-    bySku.set(key, id);
-    return id;
-  }
-  const id = created.result?.id as string;
-  bySku.set(key, id);
-  return id;
-};
-
-const ensureSupplier = async (
-  cache: Map<string, string>,
-  name: string,
-  scope: TenantScope,
-  actor: string
-): Promise<string> => {
-  const key = name.toLowerCase();
-  const cached = cache.get(key);
-  if (cached) return cached;
-  const existing = await SupplierModel.findOne({ ...tenantQuery(scope), name: nameEquals(name) }).select("_id").lean();
-  if (existing) {
-    const id = String(existing._id);
-    cache.set(key, id);
-    return id;
-  }
-  const created = await supplierService.create(
-    { name, phone: await uniquePhone(scope, name), status: "Active" },
-    scope,
-    actor
-  );
-  if (created.errorCode === "duplicate_phone") {
-    const retry = await supplierService.create(
-      { name, phone: await uniquePhone(scope, `${name}-X`), status: "Active" },
-      scope,
-      actor
-    );
-    const id = retry.result?.id as string;
-    cache.set(key, id);
-    return id;
-  }
-  const id = created.result?.id as string;
   cache.set(key, id);
-  return id;
+  return { id };
 };
 
 const getStatus = async (
@@ -403,17 +269,63 @@ const importRows = async (
 
   const warehouses = await WarehouseModel.find(tenantQuery(scope)).select("_id code").lean();
   const warehouseByCode = new Map(warehouses.map((w) => [String(w.code || "").toLowerCase(), String(w._id)]));
-  const missingWarehouse: OpeningStockRowError[] = [];
+
+  const skuList = [...new Set(normalized.map((r) => r.sku))];
+  const variants = await VariantModel.find({
+    ...tenantQuery(scope),
+    $or: skuList.map((s) => ({ sku: nameEquals(s) })),
+  })
+    .select("_id sku unit productId variantName")
+    .lean();
+  const variantBySku = new Map(
+    variants.map((v) => [String(v.sku || "").toLowerCase(), v])
+  );
+
+  const productIds = [...new Set(variants.map((v) => String(v.productId)).filter(Boolean))];
+  const products = await ProductModel.find({
+    _id: { $in: productIds },
+    ...tenantQuery(scope),
+  })
+    .select("_id productType productName")
+    .lean();
+  const productById = new Map(products.map((p) => [String(p._id), p]));
+
+  const lookupErrors: OpeningStockRowError[] = [];
   for (const row of normalized) {
     if (!warehouseByCode.has(row.warehouseCode.toLowerCase())) {
-      missingWarehouse.push({
+      lookupErrors.push({
         row: row.excelRow,
         message: `Warehouse code "${row.warehouseCode}" was not found. Create the warehouse first.`,
       });
     }
+    if (!variantBySku.has(row.sku.toLowerCase())) {
+      lookupErrors.push({
+        row: row.excelRow,
+        message: `SKU "${row.sku}" was not found. Create the product/variant first.`,
+      });
+    }
   }
-  if (missingWarehouse.length) {
-    return { errorCode: "invalid", result: empty, errors: missingWarehouse };
+
+  const suppliers = await SupplierModel.find(tenantQuery(scope)).select("_id phone").lean();
+  const supplierByDigits = new Map<string, string>();
+  for (const s of suppliers) {
+    const digits = phoneDigits(String(s.phone || ""));
+    if (digits && !supplierByDigits.has(digits)) {
+      supplierByDigits.set(digits, String(s._id));
+    }
+  }
+  for (const row of normalized) {
+    const digits = phoneDigits(row.supplierPhone);
+    if (!digits || !supplierByDigits.has(digits)) {
+      lookupErrors.push({
+        row: row.excelRow,
+        message: `Supplier phone "${row.supplierPhone}" was not found. Create the supplier first.`,
+      });
+    }
+  }
+
+  if (lookupErrors.length) {
+    return { errorCode: "invalid", result: empty, errors: lookupErrors };
   }
 
   const invoiceDate = body.date && /^\d{4}-\d{2}-\d{2}/.test(body.date)
@@ -421,39 +333,49 @@ const importRows = async (
     : new Date().toISOString().slice(0, 10);
   const currency = account.currency || "SAR";
 
-  const categoryCache = new Map<string, string>();
-  const productCache = new Map<string, { id: string; productType: ProductTypeValue }>();
-  const variantBySku = new Map<string, string>();
   const supplierCache = new Map<string, string>();
 
   type PreparedLine = NormalizedRow & {
     warehouseId: string;
     supplierId: string;
     variantId: string;
+    unit: string;
+    productType: ProductTypeValue;
+    productName: string;
   };
   const prepared: PreparedLine[] = [];
 
   for (const row of normalized) {
-    const categoryId = await ensureCategory(categoryCache, row.category, scope, actor);
-    const product = await ensureProduct(productCache, row.productName, categoryId, row.productType, scope, actor);
-    const variantId = await ensureVariant(
-      variantBySku,
-      {
-        sku: row.sku,
-        productId: product.id,
-        variantName: row.variantName,
-        unit: row.unit,
-        unitCost: row.unitCost,
-      },
-      scope,
-      actor
-    );
-    const supplierId = await ensureSupplier(supplierCache, row.supplierName, scope, actor);
+    const variant = variantBySku.get(row.sku.toLowerCase())!;
+    const product = productById.get(String(variant.productId));
+    if (!product) {
+      return {
+        errorCode: "invalid",
+        result: empty,
+        errors: [{ row: row.excelRow, message: `SKU "${row.sku}" has no linked product.` }],
+      };
+    }
+    const supplier = resolveSupplierByPhone(supplierByDigits, supplierCache, row.supplierPhone);
+    if (!supplier.id) {
+      return {
+        errorCode: "invalid",
+        result: empty,
+        errors: [{ row: row.excelRow, message: supplier.error || "Supplier not found." }],
+      };
+    }
+    const productLabel = String(product.productName || "").trim();
+    const variantLabel = String(variant.variantName || "").trim();
+    const skuLabel = String(variant.sku || row.sku).trim();
+    const productName = [productLabel, variantLabel].filter(Boolean).join(" · ")
+      + (skuLabel ? ` (${skuLabel})` : "");
     prepared.push({
       ...row,
       warehouseId: warehouseByCode.get(row.warehouseCode.toLowerCase()) as string,
-      supplierId,
-      variantId,
+      supplierId: supplier.id,
+      variantId: String(variant._id),
+      unit: String(variant.unit || "pcs"),
+      productType: (product.productType as ProductTypeValue) || "Finished Product",
+      productName: productName || skuLabel || row.sku,
     });
   }
 
@@ -474,10 +396,12 @@ const importRows = async (
         supplierId: first.supplierId,
         date: invoiceDate,
         warehouseId: first.warehouseId,
-        receiverName: OPENING_NOTES,
+        // Receiver is a person field — opening stock has no receiver; mark via notes.
+        receiverName: undefined,
         productType: toInvoiceProductType(first.productType),
         products: lines.map((line) => ({
           variantId: line.variantId,
+          productName: line.productName,
           qty: line.qty,
           price: line.unitCost,
           unit: line.unit,

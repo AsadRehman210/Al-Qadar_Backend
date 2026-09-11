@@ -1,5 +1,6 @@
 import { variantDto } from "../../dtos/inventory/variant-dto";
 import { IVariantModel } from "../../../model/inventory/variant-model";
+import { mapAudit } from "../../helper/audit";
 
 const populatedProduct = (value: unknown): { id: string | null; name: string | null; type: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -34,7 +35,7 @@ const mapDbToDto = (
     availableQty,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

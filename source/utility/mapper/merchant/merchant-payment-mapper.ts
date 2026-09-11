@@ -1,5 +1,6 @@
 import { merchantPaymentDto } from "../../dtos/merchant/merchant-payment-dto";
 import { IMerchantPaymentModel } from "../../../model/merchant/merchant-payment-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IMerchantPaymentModel): merchantPaymentDto => {
   return {
@@ -13,6 +14,7 @@ const mapDbToDto = (dbModel: IMerchantPaymentModel): merchantPaymentDto => {
     notes: dbModel.notes || null,
     recordedBy: dbModel.recordedBy ? String(dbModel.recordedBy) : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

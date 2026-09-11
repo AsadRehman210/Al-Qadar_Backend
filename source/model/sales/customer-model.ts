@@ -1,4 +1,12 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
+
+export interface IOpeningPaymentEntry {
+  date?: Date | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+}
 
 export interface ICustomerModel extends Document {
   name?: string | null;
@@ -19,6 +27,8 @@ export interface ICustomerModel extends Document {
   taxNumber?: string | null;
   registrationNumber?: string | null;
   openingBalance?: number | null;
+  // Cash collected against openingBalance without a sale invoice.
+  openingPaymentHistory?: IOpeningPaymentEntry[] | null;
   creditLimit?: number | null;
   creditDays?: number | null;
   status?: string | null;
@@ -49,6 +59,14 @@ const customerSchema: Schema<ICustomerModel> = new Schema(
     taxNumber: { type: String, default: null },
     registrationNumber: { type: String, default: null },
     openingBalance: { type: Number, default: 0 },
+    openingPaymentHistory: [
+      {
+        date: { type: Date, default: null },
+        amount: { type: Number, default: 0 },
+        method: { type: String, default: null },
+        reference: { type: String, default: null },
+      },
+    ],
     creditLimit: { type: Number, default: 0 },
     creditDays: { type: Number, default: 30 },
     status: { type: String, default: "Active" },
@@ -76,5 +94,7 @@ customerSchema.index({ adminId: 1, merchantId: 1, phone: 1 }, { unique: true, sp
 
 // Serves customer-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 customerSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+customerSchema.plugin(auditPlugin);
 
 export const CustomerModel: Model<ICustomerModel> = model<ICustomerModel>("Customer", customerSchema);

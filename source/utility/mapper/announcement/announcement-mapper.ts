@@ -1,5 +1,6 @@
 import { announcementDto } from "../../dtos/announcement/announcement-dto";
 import { IAnnouncementModel } from "../../../model/announcement/announcement-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IAnnouncementModel): announcementDto => {
   return {
@@ -10,7 +11,7 @@ const mapDbToDto = (dbModel: IAnnouncementModel): announcementDto => {
     pinned: dbModel.pinned ?? null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

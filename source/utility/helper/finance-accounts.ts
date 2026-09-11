@@ -183,6 +183,7 @@ const ensureOtherOperatingExpense = ensureExpenseAccount("5290", "Other Operatin
 // Production's otherCostLines (labor/overhead) — previously folded silently
 // into the output variant's weighted-average cost with no Finance posting.
 const ensureManufacturingOverheadExpense = ensureExpenseAccount("5340", "Manufacturing Overhead Expense");
+const ensureDepreciationExpense = ensureExpenseAccount("5360", "Depreciation Expense");
 
 // Asset Management — acquisition capitalizes to Fixed Assets; disposal
 // reverses it against Accumulated Depreciation plus a Gain/Loss line
@@ -263,6 +264,7 @@ export {
   ensureManufacturingOverheadExpense,
   ensureFixedAssetsAccount,
   ensureAccumulatedDepreciation,
+  ensureDepreciationExpense,
   ensureLossOnDisposal,
   ensureGainOnDisposal,
   ensureCashOnHand,

@@ -1,5 +1,6 @@
 import { bankStatementLineDto } from "../../dtos/finance/bank-statement-line-dto";
 import { IBankStatementLineModel } from "../../../model/finance/bank-statement-line-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IBankStatementLineModel): bankStatementLineDto => {
   return {
@@ -13,7 +14,7 @@ const mapDbToDto = (dbModel: IBankStatementLineModel): bankStatementLineDto => {
     matchedLedgerLineId: dbModel.matchedLedgerLineId ? String(dbModel.matchedLedgerLineId) : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

@@ -1,5 +1,6 @@
 import { specialPaymentDto, specialPaymentLineDto } from "../../dtos/payroll/special-payment-dto";
 import { ISpecialPaymentModel, ISpecialPaymentLine } from "../../../model/payroll/special-payment-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapLine = (line: ISpecialPaymentLine): specialPaymentLineDto => ({
   employeeId: line.employeeId ? String(line.employeeId) : null,
@@ -32,7 +33,7 @@ const mapDbToDto = (dbModel: ISpecialPaymentModel): specialPaymentDto => ({
   paidOn: dbModel.paidOn || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
 });

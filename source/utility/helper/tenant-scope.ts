@@ -22,6 +22,13 @@ export interface RequestUser {
   permissions?: string[];
 }
 
+/** Who actually clicked save: sub-user User id, otherwise the Account owner. */
+const resolveActorId = (user: RequestUser | null | undefined): string => {
+  if (!user?.id) return "";
+  if (user.isSubUser && user.sub) return String(user.sub);
+  return String(user.id);
+};
+
 interface ScopeBody {
   adminId?: string | null;
   merchantId?: string | null;
@@ -123,4 +130,4 @@ const buildOwnerScopeFilter = (user: RequestUser): Record<string, unknown> => {
   return { adminId: null, merchantId: null };
 };
 
-export { resolveTenantScope, buildScopeFilter, buildOwnerScopeFilter, toAggregateFilter };
+export { resolveTenantScope, buildScopeFilter, buildOwnerScopeFilter, toAggregateFilter, resolveActorId };

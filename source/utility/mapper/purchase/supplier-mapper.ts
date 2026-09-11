@@ -1,8 +1,16 @@
 import { supplierDto } from "../../dtos/purchase/supplier-dto";
 import { ISupplierModel } from "../../../model/purchase/supplier-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { sumOpeningPayments } from "../../helper/supplier-balance";
+import { mapAudit } from "../../helper/audit";
 
-const mapDbToDto = (dbModel: ISupplierModel, currentBalance: number | null = null): supplierDto => {
+const mapDbToDto = (
+  dbModel: ISupplierModel,
+  currentBalance: number | null = null,
+  openingBalanceLocked = false
+): supplierDto => {
+  const openingBalance = dbModel.openingBalance ?? 0;
+  const openingBalancePaid = sumOpeningPayments(dbModel.openingPaymentHistory);
   return {
     id: dbModel._id ? String(dbModel._id) : "",
     name: dbModel.name || null,
@@ -27,9 +35,13 @@ const mapDbToDto = (dbModel: ISupplierModel, currentBalance: number | null = nul
     iban: dbModel.iban || null,
     branchCode: dbModel.branchCode || null,
     swift: dbModel.swift || null,
-    openingBalance: dbModel.openingBalance ?? 0,
+    openingBalance,
+    openingBalancePaid,
+    remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
+    openingBalanceLocked,
     status: dbModel.status || null,
     currentBalance,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

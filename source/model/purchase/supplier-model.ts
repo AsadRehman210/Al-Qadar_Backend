@@ -1,4 +1,12 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
+
+export interface IOpeningPaymentEntry {
+  date?: Date | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+}
 
 export interface ISupplierModel extends Document {
   name?: string | null;
@@ -26,6 +34,8 @@ export interface ISupplierModel extends Document {
   branchCode?: string | null;
   swift?: string | null;
   openingBalance?: number | null;
+  // Cash settled against openingBalance without a purchase invoice.
+  openingPaymentHistory?: IOpeningPaymentEntry[] | null;
   status?: string | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -62,6 +72,14 @@ const supplierSchema: Schema<ISupplierModel> = new Schema(
     branchCode: { type: String, default: null },
     swift: { type: String, default: null },
     openingBalance: { type: Number, default: 0 },
+    openingPaymentHistory: [
+      {
+        date: { type: Date, default: null },
+        amount: { type: Number, default: 0 },
+        method: { type: String, default: null },
+        reference: { type: String, default: null },
+      },
+    ],
     status: { type: String, default: "Active" },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -85,5 +103,7 @@ supplierSchema.index({ adminId: 1, merchantId: 1, phone: 1 }, { unique: true, sp
 
 // Serves supplier-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 supplierSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+supplierSchema.plugin(auditPlugin);
 
 export const SupplierModel: Model<ISupplierModel> = model<ISupplierModel>("Supplier", supplierSchema);

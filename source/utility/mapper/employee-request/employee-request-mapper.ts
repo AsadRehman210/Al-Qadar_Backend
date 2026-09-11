@@ -1,6 +1,7 @@
 import { employeeRequestDto } from "../../dtos/employee-request/employee-request-dto";
 import { IEmployeeRequestModel } from "../../../model/employee-request/employee-request-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const populatedDepartmentName = (employeeId: unknown): string | null => {
   const doc = employeeId as Record<string, unknown> | null;
@@ -38,7 +39,7 @@ const mapDbToDto = (dbModel: IEmployeeRequestModel): employeeRequestDto => {
     hrApproval: dbModel.hrApproval || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

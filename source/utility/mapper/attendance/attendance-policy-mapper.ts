@@ -1,5 +1,6 @@
 import { attendancePolicyDto } from "../../dtos/attendance/attendance-policy-dto";
 import { IAttendancePolicyModel } from "../../../model/attendance/attendance-policy-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IAttendancePolicyModel): attendancePolicyDto => {
   return {
@@ -12,7 +13,7 @@ const mapDbToDto = (dbModel: IAttendancePolicyModel): attendancePolicyDto => {
     rules: dbModel.rules || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

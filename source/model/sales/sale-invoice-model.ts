@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type DeliveryStatus = "Pending" | "InTransit" | "Delivered" | "Cancelled";
 export type SalePaymentStatus = "Pending" | "Partial" | "Paid";
@@ -45,6 +46,10 @@ export interface ISaleInvoiceModel extends Document {
   subtotal?: number | null;
   taxPercent?: number | null;
   taxAmount?: number | null;
+  // Recoverable (true, default) vs non-recoverable (false) — same flag as
+  // Purchase Invoice / Quotation. Stored on the invoice; output-VAT journals
+  // still post taxAmount to VAT Payable either way.
+  taxRecoverable?: boolean | null;
   total?: number | null;
   shippingAddress?: string | null;
   deliveryDate?: Date | null;
@@ -107,6 +112,7 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
     subtotal: { type: Number, default: 0 },
     taxPercent: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
+    taxRecoverable: { type: Boolean, default: true },
     total: { type: Number, default: 0 },
     shippingAddress: { type: String, default: null },
     deliveryDate: { type: Date, default: null },
@@ -136,6 +142,8 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
 // Serves sale-invoice-service.ts's customer-statement query (tenant + customerId).
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, customerId: 1, createdAt: 1 });
+
+saleInvoiceSchema.plugin(auditPlugin);
 
 export const SaleInvoiceModel: Model<ISaleInvoiceModel> = model<ISaleInvoiceModel>(
   "SaleInvoice",

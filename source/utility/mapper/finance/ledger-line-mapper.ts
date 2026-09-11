@@ -1,5 +1,6 @@
 import { ledgerLineDto } from "../../dtos/finance/ledger-line-dto";
 import { ILedgerLineModel } from "../../../model/finance/ledger-line-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: ILedgerLineModel, balance?: number): ledgerLineDto => {
   const account = dbModel.accountId as unknown as Record<string, unknown> | null;
@@ -19,6 +20,7 @@ const mapDbToDto = (dbModel: ILedgerLineModel, balance?: number): ledgerLineDto 
     journalEntryId: dbModel.journalEntryId ? String(dbModel.journalEntryId) : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
   };
 };

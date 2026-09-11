@@ -1,5 +1,7 @@
 import { quotationDto } from "../../dtos/sales/quotation-dto";
 import { IQuotationModel } from "../../../model/sales/quotation-model";
+import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -17,8 +19,7 @@ const mapDbToDto = (dbModel: IQuotationModel): quotationDto => {
     quoteNumber: dbModel.quoteNumber || null,
     customerId: customer.id,
     customerName: customer.name,
-    date: dbModel.date || null,
-    validUntil: dbModel.validUntil || null,
+    validUntil: formatDateOnly(dbModel.validUntil),
     warehouseId: warehouse.id,
     warehouseName: warehouse.name,
     lines: (dbModel.lines || []).map((line: any) => {
@@ -41,11 +42,13 @@ const mapDbToDto = (dbModel: IQuotationModel): quotationDto => {
     subtotal: dbModel.subtotal ?? 0,
     taxPercent: dbModel.taxPercent ?? 0,
     taxAmount: dbModel.taxAmount ?? 0,
+    taxRecoverable: dbModel.taxRecoverable !== false,
     total: dbModel.total ?? 0,
     currency: dbModel.currency || "SAR",
     status: dbModel.status || null,
     notes: dbModel.notes || null,
     convertedInvoiceId: dbModel.convertedInvoiceId ? String(dbModel.convertedInvoiceId) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

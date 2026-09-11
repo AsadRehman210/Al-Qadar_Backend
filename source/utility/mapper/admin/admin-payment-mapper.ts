@@ -1,5 +1,6 @@
 import { adminPaymentDto } from "../../dtos/admin/admin-payment-dto";
 import { IAdminPaymentModel } from "../../../model/admin/admin-payment-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IAdminPaymentModel): adminPaymentDto => {
   return {
@@ -12,6 +13,7 @@ const mapDbToDto = (dbModel: IAdminPaymentModel): adminPaymentDto => {
     reference: dbModel.reference || null,
     notes: dbModel.notes || null,
     recordedBy: dbModel.recordedBy ? String(dbModel.recordedBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

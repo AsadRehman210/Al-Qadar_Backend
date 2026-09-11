@@ -13,6 +13,9 @@ export interface userDto {
     status?: string | null;
     is_default_user?: boolean | null;
     createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
     adminId?: string | null;
     merchantId?: string | null;
     code?: string | null;

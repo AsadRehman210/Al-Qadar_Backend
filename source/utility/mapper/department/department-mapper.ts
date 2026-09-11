@@ -1,5 +1,6 @@
 import { departmentDto } from "../../dtos/department/department-dto";
 import { IDepartmentModel } from "../../../model/department/department-model";
+import { mapAudit } from "../../helper/audit";
 
 // The department's HOD is never stored redundantly — it's always the
 // currently-populated Employee behind `hodEmployeeId`, so a name/email/phone
@@ -28,7 +29,7 @@ const mapDbToDto = (dbModel: IDepartmentModel): departmentDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

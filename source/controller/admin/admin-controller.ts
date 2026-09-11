@@ -15,6 +15,7 @@ import {
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -27,7 +28,15 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const createdById = req.user?.id as string;
-    const result = await createAdmin(req.body, createdById);
+    const logoUrl = req.file ? publicLogoPath(req.file) : undefined;
+    const result = await createAdmin(
+      logoUrl ? { ...req.body, logoUrl } : req.body,
+      createdById
+    );
+
+    if (result.errorCode !== Enums.ErrorCode.success && logoUrl) {
+      removeStoredLogo(logoUrl);
+    }
 
     if (result.errorCode === Enums.ErrorCode.duplicate_entry) {
       return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
@@ -81,7 +90,11 @@ const getAdmin = async (req: Request, res: Response): Promise<Response> => {
 
 const updateAdmin = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const result = await update(req.params.id, req.body);
+    const logoUrl = req.file ? publicLogoPath(req.file) : undefined;
+    const result = await update(req.params.id, logoUrl ? { ...req.body, logoUrl } : req.body);
+    if (result.errorCode !== Enums.ErrorCode.success && logoUrl) {
+      removeStoredLogo(logoUrl);
+    }
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }

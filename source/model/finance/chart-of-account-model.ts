@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type ChartOfAccountType = "Asset" | "Liability" | "Equity" | "Revenue" | "Expense";
 
@@ -40,6 +41,8 @@ const chartOfAccountSchema: Schema<IChartOfAccountModel> = new Schema(
 
 // A tenant can't have two accounts sharing the same code.
 chartOfAccountSchema.index({ adminId: 1, merchantId: 1, code: 1 }, { unique: true });
+
+chartOfAccountSchema.plugin(auditPlugin);
 
 export const ChartOfAccountModel: Model<IChartOfAccountModel> = model<IChartOfAccountModel>(
   "ChartOfAccount",

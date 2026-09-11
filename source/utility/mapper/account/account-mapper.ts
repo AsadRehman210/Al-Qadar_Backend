@@ -1,5 +1,6 @@
 import { accountDto } from "../../dtos/account/account-dto";
 import { IAccountModel } from "../../../model/account/account-model";
+import { mapAudit } from "../../helper/audit";
 
 // password is deliberately excluded — never map it into the client-facing DTO.
 const mapDbToDto = (dbModel: IAccountModel): accountDto => {
@@ -20,7 +21,8 @@ const mapDbToDto = (dbModel: IAccountModel): accountDto => {
     website: dbModel.website || null,
     currency: dbModel.currency || null,
     themeColor: dbModel.themeColor || null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    logoUrl: dbModel.logoUrl || null,
+    ...mapAudit(dbModel),
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     isLocked: Boolean(dbModel.lock_until && dbModel.lock_until.getTime() > Date.now()),
     last_login: dbModel.last_login || null,

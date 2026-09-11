@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // "receipt" = money coming in (customer payment against an invoice, or a
 // standalone misc receipt); "disbursement" = money going out (vendor
@@ -52,5 +53,7 @@ const paymentSchema: Schema<IPaymentModel> = new Schema(
 
 // Serves payment-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 paymentSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+paymentSchema.plugin(auditPlugin);
 
 export const PaymentModel: Model<IPaymentModel> = model<IPaymentModel>("Payment", paymentSchema);

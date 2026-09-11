@@ -7,23 +7,29 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 
 const describeShortages = (shortages: productionService.ProductionShortage[] | undefined): string => {
   const detail = (shortages || [])
-    .map((s) => `${s.variantId}: ${s.available} available, requested ${s.requested}`)
+    .map((s) => `${s.variantId}@${s.warehouseId}: ${s.available} available, requested ${s.requested}`)
     .join("; ");
   return detail ? `${Messages.MSG_INSUFFICIENT_STOCK} ${detail}` : Messages.MSG_INSUFFICIENT_STOCK;
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
-    if (!req.body.outputVariantId || !req.body.outputQuantity || !req.body.warehouseId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
-    }
-    if (!req.body.quarantineLotId && !req.body.rawLines?.length) {
+    const hasOutput =
+      req.body.outputVariantId &&
+      ((Array.isArray(req.body.outputLines) && req.body.outputLines.length > 0) || req.body.outputQuantity);
+    const hasRaw =
+      req.body.quarantineLotId ||
+      (Array.isArray(req.body.rawLines) && req.body.rawLines.length > 0);
+    if (!hasOutput || !hasRaw) {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await productionService.create(req.body, scope, user.id);
+    if (result.errorCode === "invalid") {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "warehouse_not_found") {
       return res.json(error(Messages.MSG_PRODUCTION_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));
     }
@@ -105,6 +111,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "invalid_status") {
       return res.json(error(Messages.MSG_INVALID_PRODUCTION_STATUS, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid") {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     if (result.errorCode === "warehouse_not_found") {
       return res.json(error(Messages.MSG_PRODUCTION_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));

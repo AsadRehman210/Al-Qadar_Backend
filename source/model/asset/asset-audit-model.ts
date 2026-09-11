@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AssetAuditStatus = "In Progress" | "Completed";
 export type AssetAuditResultStatus = "Pending" | "Verified" | "Missing" | "Damaged";
@@ -55,5 +56,7 @@ const assetAuditSchema: Schema<IAssetAuditModel> = new Schema(
 
 // Serves asset-audit-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 assetAuditSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+assetAuditSchema.plugin(auditPlugin);
 
 export const AssetAuditModel: Model<IAssetAuditModel> = model<IAssetAuditModel>("AssetAudit", assetAuditSchema);

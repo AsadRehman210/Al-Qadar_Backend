@@ -6,7 +6,12 @@ import { customerDto } from "../../utility/dtos/sales/customer-dto";
 import { mapDbToDto } from "../../utility/mapper/sales/customer-mapper";
 import { mapDbListToDtoList as mapInvoiceList } from "../../utility/mapper/sales/sale-invoice-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
-import { formatDateOnly } from "../../utility/helper/date-only";
+import { formatDateOnly, toDateOnly } from "../../utility/helper/date-only";
+import { money, computeCustomerBalance, sumOpeningPayments } from "../../utility/helper/customer-balance";
+import {
+  postCustomerOpeningRecognition,
+  postCustomerOpeningPayment,
+} from "../../utility/helper/opening-balance-journals";
 import { getCreditedAmounts, applyReturnFigures } from "./sale-invoice-service";
 
 export interface CustomerListOptions {
@@ -35,7 +40,13 @@ interface CreateCustomerInput {
 }
 
 interface CustomerResult {
-  errorCode: "success" | "not_found" | "duplicate_phone" | "opening_balance_locked";
+  errorCode:
+    | "success"
+    | "not_found"
+    | "duplicate_phone"
+    | "opening_balance_locked"
+    | "opening_balance_below_paid"
+    | "exceeds_balance";
   result: customerDto | null;
 }
 
@@ -50,12 +61,6 @@ const findDuplicatePhone = async (phone: string, scope: TenantScope, excludeId?:
   }).lean();
 };
 
-const money = (value: unknown): number => {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.round(n * 1000) / 1000;
-};
-
 const create = async (
   data: CreateCustomerInput,
   scope: TenantScope,
@@ -66,14 +71,26 @@ const create = async (
     return { errorCode: "duplicate_phone", result: null };
   }
 
+  const openingBalance = money(data.openingBalance);
   const customer = await CustomerModel.create({
     ...data,
-    openingBalance: money(data.openingBalance),
+    openingBalance,
+    openingPaymentHistory: [],
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
   });
-  return { errorCode: "success", result: mapDbToDto(customer, customer.openingBalance || 0, false) };
+
+  if (openingBalance > 0) {
+    await postCustomerOpeningRecognition({
+      scope,
+      createdBy,
+      partyName: customer.name || "",
+      delta: openingBalance,
+    });
+  }
+
+  return { errorCode: "success", result: mapDbToDto(customer, openingBalance, false) };
 };
 
 // Cancelled invoices are reversed on the ledger — they never happened
@@ -86,33 +103,21 @@ const hasNonCancelledSaleInvoice = async (customerId: string): Promise<boolean> 
   return Boolean(found);
 };
 
-interface BalanceInvoice {
-  _id?: unknown;
-  total?: number | null;
-  paymentHistory?: { amount?: number | null }[];
-  refundHistory?: { amount?: number | null }[];
-}
-
-// openingBalance + Σ(invoice.total) − Σ(payments) − Σ(applied credit notes)
-// + Σ(refunds paid back to the customer). Always computed, never stored.
-// Applied credit notes reduce what the customer owes; a cash refund after
-// an overpayment brings the running position back toward zero.
-const computeBalance = (
-  openingBalance: number,
-  invoices: BalanceInvoice[],
-  creditedByInvoice: Map<string, number>
-) => {
-  return invoices.reduce((bal, inv) => {
-    const paid = (inv.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-    const refunded = (inv.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-    const credited = inv._id ? creditedByInvoice.get(String(inv._id)) || 0 : 0;
-    return bal + (inv.total || 0) - paid - credited + refunded;
-  }, openingBalance);
-};
-
-const loadAppliedCredits = async (invoices: BalanceInvoice[]) =>
+const loadAppliedCredits = async (invoices: { _id?: unknown }[]) =>
   getCreditedAmounts(invoices.map((inv) => String(inv._id)).filter((id) => id && id !== "undefined"));
 
+const balanceFor = (
+  openingBalance: number,
+  invoices: Parameters<typeof computeCustomerBalance>[1],
+  creditedByInvoice: Map<string, number>,
+  openingPaymentHistory?: { amount?: number | null }[] | null
+) =>
+  computeCustomerBalance(
+    openingBalance,
+    invoices,
+    creditedByInvoice,
+    sumOpeningPayments(openingPaymentHistory)
+  );
 const getAll = async (
   filter: Record<string, unknown>,
   page: number,
@@ -150,7 +155,12 @@ const getAll = async (
   const result = data.map((c) =>
     mapDbToDto(
       c,
-      computeBalance(c.openingBalance || 0, invoicesByCustomer.get(String(c._id)) || [], creditedByInvoice),
+      balanceFor(
+        c.openingBalance || 0,
+        invoicesByCustomer.get(String(c._id)) || [],
+        creditedByInvoice,
+        c.openingPaymentHistory
+      ),
       (invoicesByCustomer.get(String(c._id)) || []).length > 0
     )
   );
@@ -165,7 +175,7 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<custome
   const creditedByInvoice = await loadAppliedCredits(invoices);
   return mapDbToDto(
     data,
-    computeBalance(data.openingBalance || 0, invoices, creditedByInvoice),
+    balanceFor(data.openingBalance || 0, invoices, creditedByInvoice, data.openingPaymentHistory),
     invoices.length > 0
   );
 };
@@ -238,6 +248,13 @@ const getPayments = async (
   limit: number,
   options: PaymentListOptions = {}
 ) => {
+  const customer = await CustomerModel.findOne({ _id: customerId, ...filter })
+    .select("openingPaymentHistory")
+    .lean();
+  if (!customer) {
+    return { totalCount: 0, result: [] };
+  }
+
   const invoiceQuery: Record<string, unknown> = {
     customerId,
     ...filter,
@@ -248,16 +265,30 @@ const getPayments = async (
   const fromDate = options.fromDate ? new Date(options.fromDate) : null;
   const toDate = options.toDate ? new Date(options.toDate) : null;
 
-  let allPayments = invoices.flatMap((inv) =>
-    (inv.paymentHistory || []).map((p) => ({
-      invoiceId: String(inv._id),
-      invoiceNumber: inv.invoiceNumber,
-      date: p.date,
-      amount: p.amount,
-      method: p.method,
-      reference: p.reference,
-    }))
-  );
+  let allPayments = [
+    ...invoices.flatMap((inv) =>
+      (inv.paymentHistory || []).map((p) => ({
+        invoiceId: String(inv._id),
+        invoiceNumber: inv.invoiceNumber,
+        source: "invoice" as const,
+        date: p.date,
+        amount: p.amount,
+        method: p.method,
+        reference: p.reference,
+      }))
+    ),
+    ...(options.invoiceNumber
+      ? []
+      : (customer.openingPaymentHistory || []).map((p, idx) => ({
+          invoiceId: null as string | null,
+          invoiceNumber: "Opening balance",
+          source: "opening" as const,
+          date: p.date,
+          amount: p.amount,
+          method: p.method,
+          reference: p.reference || `ob-${idx}`,
+        }))),
+  ];
 
   if (fromDate) allPayments = allPayments.filter((p) => p.date && new Date(p.date) >= fromDate);
   if (toDate) allPayments = allPayments.filter((p) => p.date && new Date(p.date) <= toDate);
@@ -265,7 +296,7 @@ const getPayments = async (
     allPayments = allPayments.filter((p) => Number(p.amount) === options.amount);
   }
 
-  allPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  allPayments.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
   const startIndex = (page - 1) * limit;
   return {
     totalCount: allPayments.length,
@@ -354,6 +385,15 @@ const getLedger = async (
     }))
   );
 
+  const openingPaymentEntries = (customer.openingPaymentHistory || []).map((pay, idx) => ({
+    id: `ob-pay-${idx}`,
+    date: pay.date || null,
+    type: "Payment" as const,
+    reference: pay.reference || "Opening balance",
+    debit: 0,
+    credit: Number(pay.amount) || 0,
+  }));
+
   const creditNoteEntries = creditNotes.map((cn) => ({
     id: `cn-${cn._id}`,
     date: cn.date || null,
@@ -376,7 +416,13 @@ const getLedger = async (
 
   const openingBalance = Number(customer.openingBalance) || 0;
   let runningBalance = openingBalance;
-  const entries: LedgerEntry[] = [...invoiceEntries, ...paymentEntries, ...creditNoteEntries, ...refundEntries]
+  const entries: LedgerEntry[] = [
+    ...invoiceEntries,
+    ...paymentEntries,
+    ...openingPaymentEntries,
+    ...creditNoteEntries,
+    ...refundEntries,
+  ]
     .sort(compareLedgerEntries)
     .map((e) => {
       runningBalance += e.debit - e.credit;
@@ -397,11 +443,13 @@ const getBalance = async (customerId: string, filter: Record<string, unknown>): 
   if (!customer) return null;
   const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("total paymentHistory refundHistory").lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);
-  return computeBalance(customer.openingBalance || 0, invoices, creditedByInvoice);
+  return balanceFor(customer.openingBalance || 0, invoices, creditedByInvoice, customer.openingPaymentHistory);
 };
 
 export interface DebitCreditSummary {
   openingBalance: number;
+  openingBalancePaid: number;
+  remainingOpeningBalance: number;
   totalPaid: number;
   totalCredited: number;
   balanceDue: number;
@@ -420,7 +468,8 @@ const getDebitCreditSummary = async (
   if (!customer) return null;
   const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("total paymentHistory refundHistory").lean();
   const openingBalance = customer.openingBalance || 0;
-  const totalPaid = invoices.reduce(
+  const openingBalancePaid = sumOpeningPayments(customer.openingPaymentHistory);
+  const invoicePaid = invoices.reduce(
     (sum, inv) => sum + (inv.paymentHistory || []).reduce((s, p) => s + (p.amount || 0), 0),
     0
   );
@@ -428,9 +477,11 @@ const getDebitCreditSummary = async (
   const totalCredited = [...creditedByInvoice.values()].reduce((sum, n) => sum + n, 0);
   return {
     openingBalance,
-    totalPaid,
+    openingBalancePaid,
+    remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
+    totalPaid: invoicePaid + openingBalancePaid,
     totalCredited,
-    balanceDue: computeBalance(openingBalance, invoices, creditedByInvoice),
+    balanceDue: balanceFor(openingBalance, invoices, creditedByInvoice, customer.openingPaymentHistory),
   };
 };
 
@@ -441,7 +492,8 @@ const getRaw = async (id: string, filter: Record<string, unknown>) => {
 const update = async (
   id: string,
   data: Partial<CreateCustomerInput>,
-  filter: Record<string, unknown>
+  filter: Record<string, unknown>,
+  updatedBy?: string
 ): Promise<CustomerResult> => {
   const customer = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!customer) {
@@ -458,14 +510,20 @@ const update = async (
     }
   }
 
+  let openingDelta = 0;
   if (data.openingBalance !== undefined) {
     const next = money(data.openingBalance);
     const current = money(customer.openingBalance);
+    const paid = sumOpeningPayments(customer.openingPaymentHistory);
+    if (next < paid) {
+      return { errorCode: "opening_balance_below_paid", result: null };
+    }
     if (next !== current) {
       const locked = await hasNonCancelledSaleInvoice(id);
       if (locked) {
         return { errorCode: "opening_balance_locked", result: null };
       }
+      openingDelta = next - current;
     }
     data = { ...data, openingBalance: next };
   }
@@ -478,8 +536,84 @@ const update = async (
   if (!updated) {
     return { errorCode: "not_found", result: null };
   }
+
+  if (openingDelta !== 0 && updatedBy) {
+    const scope: TenantScope = {
+      adminId: updated.adminId ? String(updated.adminId) : null,
+      merchantId: updated.merchantId ? String(updated.merchantId) : null,
+    };
+    await postCustomerOpeningRecognition({
+      scope,
+      createdBy: updatedBy,
+      partyName: updated.name || "",
+      delta: openingDelta,
+    });
+  }
+
   const locked = await hasNonCancelledSaleInvoice(id);
   return { errorCode: "success", result: mapDbToDto(updated, null, locked) };
+};
+
+const addOpeningPayment = async (
+  id: string,
+  data: { date: string; amount: number; method?: string; reference?: string },
+  filter: Record<string, unknown>,
+  createdBy: string
+): Promise<CustomerResult> => {
+  const customer = await CustomerModel.findOne({ _id: id, ...filter });
+  if (!customer) {
+    return { errorCode: "not_found", result: null };
+  }
+
+  const amount = money(data.amount);
+  if (!amount || !data.date) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+
+  const paid = sumOpeningPayments(customer.openingPaymentHistory);
+  const remaining = money(customer.openingBalance) - paid;
+  if (amount > remaining) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: customer.adminId ? String(customer.adminId) : null,
+    merchantId: customer.merchantId ? String(customer.merchantId) : null,
+  };
+
+  await postCustomerOpeningPayment({
+    scope,
+    createdBy,
+    partyName: customer.name || "",
+    amount,
+    method: data.method,
+    date: new Date(data.date),
+  });
+
+  customer.openingPaymentHistory = [
+    ...(customer.openingPaymentHistory || []),
+    {
+      date: toDateOnly(data.date),
+      amount,
+      method: data.method || null,
+      reference: data.reference || null,
+    },
+  ] as any;
+  customer.updatedAt = new Date();
+  await customer.save();
+
+  const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled })
+    .select("total paymentHistory refundHistory")
+    .lean();
+  const creditedByInvoice = await loadAppliedCredits(invoices);
+  return {
+    errorCode: "success",
+    result: mapDbToDto(
+      customer,
+      balanceFor(customer.openingBalance || 0, invoices, creditedByInvoice, customer.openingPaymentHistory),
+      invoices.length > 0
+    ),
+  };
 };
 
 const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<CustomerResult> => {
@@ -491,4 +625,17 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };
 
-export { create, getAll, get, getRaw, getInvoices, getPayments, getLedger, getBalance, getDebitCreditSummary, update, deleteByID };
+export {
+  create,
+  getAll,
+  get,
+  getRaw,
+  getInvoices,
+  getPayments,
+  getLedger,
+  getBalance,
+  getDebitCreditSummary,
+  update,
+  addOpeningPayment,
+  deleteByID,
+};

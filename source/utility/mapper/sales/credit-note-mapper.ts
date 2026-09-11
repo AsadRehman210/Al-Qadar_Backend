@@ -1,6 +1,7 @@
 import { creditNoteDto } from "../../dtos/sales/credit-note-dto";
 import { ICreditNoteModel } from "../../../model/sales/credit-note-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -53,6 +54,7 @@ const mapDbToDto = (dbModel: ICreditNoteModel): creditNoteDto => {
     notes: dbModel.notes || null,
     approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,
     stockApplied: dbModel.stockApplied ?? false,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

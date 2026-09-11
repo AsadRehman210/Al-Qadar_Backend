@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IVariantModel extends Document {
   productId?: mongoose.Types.ObjectId | null;
@@ -51,5 +52,7 @@ variantSchema.index({ adminId: 1, merchantId: 1, sku: 1 }, { unique: true });
 
 // Serves variant-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 variantSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+variantSchema.plugin(auditPlugin);
 
 export const VariantModel: Model<IVariantModel> = model<IVariantModel>("Variant", variantSchema);

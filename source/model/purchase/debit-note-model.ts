@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type DebitNoteStatus = "Draft" | "Approved" | "Applied" | "Voided";
 
@@ -92,5 +93,7 @@ const debitNoteSchema: Schema<IDebitNoteModel> = new Schema(
 
 // Serves debit-note-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 debitNoteSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+debitNoteSchema.plugin(auditPlugin);
 
 export const DebitNoteModel: Model<IDebitNoteModel> = model<IDebitNoteModel>("DebitNote", debitNoteSchema);

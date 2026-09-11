@@ -1,5 +1,6 @@
 import { userDto } from "../../dtos/user/user-dto";
 import { IUserModel } from "../../../model/user/user-model";
+import { mapAudit } from "../../helper/audit";
 
 // When `roleId` is populated the Role's name + permissions ride along on the
 // DTO so the frontend never needs a second request to render a user's access.
@@ -33,7 +34,7 @@ const mapDbToDto = (dbModel: IUserModel): userDto => {
     permissions: role.permissions,
     status: dbModel.status || null,
     is_default_user: Boolean(dbModel.is_default_user),
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     adminId: (dbModel as any).adminId ? String((dbModel as any).adminId) : null,
     merchantId: (dbModel as any).merchantId ? String((dbModel as any).merchantId) : null,
     code: dbModel.code?.toString() || null,

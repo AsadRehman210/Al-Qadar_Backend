@@ -10,6 +10,7 @@ import * as Enums from "../../utility/helper/constants/enum";
 import { seedDefaultChartOfAccounts } from "../finance/chart-of-account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
+import { removeStoredLogo } from "../../utility/helper/logo-upload";
 
 export interface MerchantListOptions {
   search?: string;
@@ -55,6 +56,7 @@ interface CreateMerchantInput {
   // portal falls back to its parent Admin's color, then the platform
   // default — see getTenantThemeColor. Set only at creation, same as Admin's.
   themeColor?: string;
+  logoUrl?: string;
   // Portal Expiry — set at creation, then only ever moved forward via
   // recordPayment below. Not in UpdateMerchantInput on purpose: editing it
   // directly would bypass the payment ledger it's meant to reflect.
@@ -122,6 +124,7 @@ const createMerchant = async (
     website: data.website || null,
     currency: data.currency || "SAR",
     themeColor: data.themeColor || null,
+    logoUrl: data.logoUrl || null,
     portalExpiryDate: data.portalExpiryDate ? new Date(data.portalExpiryDate) : null,
     createdBy: creator.id,
     adminId,
@@ -354,6 +357,7 @@ interface UpdateMerchantInput {
   website?: string;
   password?: string;
   themeColor?: string;
+  logoUrl?: string;
 }
 
 // Email and currency are deliberately not editable here — email is the
@@ -388,6 +392,10 @@ const updateMerchant = async (
   if (data.taxNumber !== undefined) merchant.taxNumber = data.taxNumber || null;
   if (data.website !== undefined) merchant.website = data.website || null;
   if (data.themeColor !== undefined) merchant.themeColor = data.themeColor || null;
+  if (data.logoUrl) {
+    if (merchant.logoUrl && merchant.logoUrl !== data.logoUrl) removeStoredLogo(merchant.logoUrl);
+    merchant.logoUrl = data.logoUrl;
+  }
   if (data.password) merchant.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
 
   await merchant.save();

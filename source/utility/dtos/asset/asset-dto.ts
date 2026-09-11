@@ -83,9 +83,17 @@ export interface assetDto {
   locationHistory: locationHistoryDto[];
   documents: assetDocumentDto[];
   acquisitionJournalEntryId?: string | null;
+  purchaseInvoiceId?: string | null;
+  assetPurchaseId?: string | null;
+  postedDepreciationAmount?: number | null;
+  lastDepreciationMonth?: string | null;
+  lastAuditStatus?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

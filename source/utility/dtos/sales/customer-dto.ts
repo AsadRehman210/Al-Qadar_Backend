@@ -13,11 +13,17 @@ export interface customerDto {
   taxNumber?: string | null;
   registrationNumber?: string | null;
   openingBalance?: number | null;
+  openingBalancePaid?: number | null;
+  remainingOpeningBalance?: number | null;
   creditLimit?: number | null;
   creditDays?: number | null;
   status?: string | null;
   currentBalance?: number | null;
   openingBalanceLocked?: boolean;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

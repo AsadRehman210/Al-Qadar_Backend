@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AppliedVia = "employee" | "hr";
 export type ApprovalStageStatus = "Pending" | "Approved" | "Rejected" | "Skipped";
@@ -78,6 +79,8 @@ employeeRequestSchema.index({ adminId: 1, merchantId: 1, requestNumber: 1 }, { u
 employeeRequestSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves employee-request-service.ts's getByEmployee (employeeId, sorted _id:-1).
 employeeRequestSchema.index({ employeeId: 1, _id: -1 });
+
+employeeRequestSchema.plugin(auditPlugin);
 
 export const EmployeeRequestModel: Model<IEmployeeRequestModel> = model<IEmployeeRequestModel>(
   "EmployeeRequest",

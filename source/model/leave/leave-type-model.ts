@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type ApplicableGender = "all" | "male" | "female";
 
@@ -44,5 +45,7 @@ const leaveTypeSchema: Schema<ILeaveTypeModel> = new Schema(
 
 // Serves leave-type-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 leaveTypeSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+leaveTypeSchema.plugin(auditPlugin);
 
 export const LeaveTypeModel: Model<ILeaveTypeModel> = model<ILeaveTypeModel>("LeaveType", leaveTypeSchema);

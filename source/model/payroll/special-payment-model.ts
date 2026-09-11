@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type SpecialPaymentStatus = "Draft" | "Pending Approval" | "Approved" | "Paid" | "Cancelled";
 export type SpecialPaymentTarget = "all" | "department" | "individual" | "custom";
@@ -72,6 +73,8 @@ const specialPaymentSchema: Schema<ISpecialPaymentModel> = new Schema(
 
 // Serves special-payment-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 specialPaymentSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+specialPaymentSchema.plugin(auditPlugin);
 
 export const SpecialPaymentModel: Model<ISpecialPaymentModel> = model<ISpecialPaymentModel>(
   "SpecialPayment",

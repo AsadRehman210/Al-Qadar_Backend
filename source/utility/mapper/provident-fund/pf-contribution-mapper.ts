@@ -1,5 +1,6 @@
 import { pfContributionDto } from "../../dtos/provident-fund/pf-contribution-dto";
 import { IPFContributionModel } from "../../../model/provident-fund/pf-contribution-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IPFContributionModel): pfContributionDto => ({
   id: dbModel._id ? String(dbModel._id) : "",
@@ -15,7 +16,7 @@ const mapDbToDto = (dbModel: IPFContributionModel): pfContributionDto => ({
   status: dbModel.status || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-  createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+  ...mapAudit(dbModel),
   createdAt: dbModel.createdAt || null,
   updatedAt: dbModel.updatedAt || null,
 });

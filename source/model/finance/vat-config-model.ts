@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // One VatConfig row per tenant — the rate/registration number a Customer
 // Invoice or Vendor Bill uses to compute its VAT amount at creation time.
@@ -27,6 +28,8 @@ const vatConfigSchema: Schema<IVatConfigModel> = new Schema(
 );
 
 vatConfigSchema.index({ adminId: 1, merchantId: 1 }, { unique: true });
+
+vatConfigSchema.plugin(auditPlugin);
 
 export const VatConfigModel: Model<IVatConfigModel> = model<IVatConfigModel>(
   "VatConfig",

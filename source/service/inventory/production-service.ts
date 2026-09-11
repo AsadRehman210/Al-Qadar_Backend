@@ -19,7 +19,10 @@ const POPULATE: [string, string][] = [
   ["warehouseId", "name"],
   ["outputWarehouseId", "name"],
   ["rawLines.variantId", "variantName sku costPrice"],
+  ["rawLines.warehouseId", "name"],
+  ["outputLines.warehouseId", "name"],
   ["consumedBatches.variantId", "variantName sku"],
+  ["consumedBatches.warehouseId", "name"],
   ["quarantineLotId", "lotNumber remainingQty"],
 ];
 
@@ -38,21 +41,35 @@ export interface ProductionListOptions {
 
 interface RawLineInput {
   variantId: string;
+  warehouseId: string;
   quantity: number;
   costPrice?: number;
 }
 
+interface OutputLineInput {
+  warehouseId: string;
+  quantity: number;
+  expiryDate?: string;
+}
+
 interface CreateProductionInput {
+  /** User-entered production date. */
+  completedDate?: string;
+  /** @deprecated Alias for completedDate. */
   scheduledDate?: string;
   outputVariantId: string;
-  outputQuantity: number;
+  outputQuantity?: number;
   actualOutputQuantity?: number;
-  warehouseId: string;
+  /** @deprecated Prefer rawLines[].warehouseId — still accepted as fallback for legacy clients. */
+  warehouseId?: string;
+  /** @deprecated Prefer outputLines[].warehouseId. */
   outputWarehouseId?: string;
+  /** @deprecated Prefer outputLines[].expiryDate. */
   outputExpiryDate?: string;
   outputBatchNo?: string;
   notes?: string;
   rawLines?: RawLineInput[];
+  outputLines?: OutputLineInput[];
   otherCostLines?: { label: string; amount: number }[];
   quarantineLotId?: string;
   quarantineQty?: number;
@@ -60,6 +77,7 @@ interface CreateProductionInput {
 
 interface FefoTake {
   variantId: string;
+  warehouseId: string;
   batchId: string;
   qty: number;
   unitCost: number;
@@ -68,6 +86,7 @@ interface FefoTake {
 
 export interface ProductionShortage {
   variantId: string;
+  warehouseId: string;
   available: number;
   requested: number;
 }
@@ -83,15 +102,12 @@ interface ProductionResult {
     | "lot_not_found"
     | "insufficient_quarantine"
     | "warehouse_mismatch"
-    | "output_consumed";
+    | "output_consumed"
+    | "invalid";
   result: productionOrderDto | null;
   shortages?: ProductionShortage[];
 }
 
-// FEFO-consumes qty out of whatever batches this variant/warehouse actually
-// has — same helper duplicated in Stock Transfer/Issue's own services for
-// the identical reasoning (keeps StockBatch.remainingQty in sync with the
-// aggregate StockLevel a sibling adjustStock call just changed).
 const consumeFefo = async (variantId: string, warehouseId: string, qty: number): Promise<FefoTake[]> => {
   const batches = await StockBatchModel.find({ variantId, warehouseId, remainingQty: { $gt: 0 } }).sort({ expiryDate: 1 }).lean();
   const taken: FefoTake[] = [];
@@ -103,6 +119,7 @@ const consumeFefo = async (variantId: string, warehouseId: string, qty: number):
     await consumeBatch(String(batch._id), take);
     taken.push({
       variantId,
+      warehouseId,
       batchId: String(batch._id),
       qty: take,
       unitCost: Number(batch.unitCost) || 0,
@@ -127,32 +144,119 @@ const snapshotRawLineCosts = async (rawLines: RawLineInput[]): Promise<RawLineIn
   }));
 };
 
+/** Cost totals + batch unit cost — saved on create/update (and refreshed on complete).
+ *  `quarantineCost` is qty×unitCost of the not-for-sale lot being renewed (folded into raw). */
+const computeBatchCosts = (
+  rawLines: { quantity?: number; costPrice?: number }[],
+  otherCostLines: { amount?: number }[],
+  outputQuantity: number,
+  quarantineCost = 0
+): { totalRawCost: number; totalOtherCost: number; totalCost: number; unitCost: number } => {
+  const materialsCost = (rawLines || []).reduce(
+    (s, l) => s + (Number(l.quantity) || 0) * (Number(l.costPrice) || 0),
+    0
+  );
+  const totalRawCost = materialsCost + (Number(quarantineCost) || 0);
+  const totalOtherCost = (otherCostLines || []).reduce((s, l) => s + (Number(l.amount) || 0), 0);
+  const totalCost = totalRawCost + totalOtherCost;
+  const qty = Number(outputQuantity) || 0;
+  return {
+    totalRawCost,
+    totalOtherCost,
+    totalCost,
+    unitCost: qty > 0 ? totalCost / qty : 0,
+  };
+};
+
+const resolveCompletedDateInput = (data: Partial<CreateProductionInput>): string | undefined =>
+  data.completedDate || data.scheduledDate;
+
+/** Group requested qty by variant+warehouse and compare against each warehouse's stock map. */
 const findRawShortages = async (
   scope: TenantScope,
-  warehouseId: string,
-  rawLines: { variantId?: unknown; quantity?: number }[]
+  rawLines: { variantId?: unknown; warehouseId?: unknown; quantity?: number }[],
+  fallbackWarehouseId?: string | null
 ): Promise<ProductionShortage[]> => {
-  const requestedByVariant = new Map<string, number>();
+  const requestedByKey = new Map<string, { variantId: string; warehouseId: string; requested: number }>();
   for (const line of rawLines || []) {
     if (!line?.variantId) continue;
+    const warehouseId = String(line.warehouseId || fallbackWarehouseId || "");
+    if (!warehouseId) continue;
     const qty = Number(line.quantity) || 0;
     const variantId = String(line.variantId);
-    requestedByVariant.set(variantId, (requestedByVariant.get(variantId) || 0) + qty);
+    const key = `${variantId}|${warehouseId}`;
+    const prev = requestedByKey.get(key);
+    if (prev) prev.requested += qty;
+    else requestedByKey.set(key, { variantId, warehouseId, requested: qty });
   }
-  if (!requestedByVariant.size) return [];
+  if (!requestedByKey.size) return [];
 
-  const availableMap = await getStockMapForWarehouse(
-    { adminId: scope.adminId, merchantId: scope.merchantId },
-    warehouseId
-  );
+  const byWarehouse = new Map<string, Map<string, number>>();
+  for (const { warehouseId } of requestedByKey.values()) {
+    if (byWarehouse.has(warehouseId)) continue;
+    byWarehouse.set(
+      warehouseId,
+      await getStockMapForWarehouse({ adminId: scope.adminId, merchantId: scope.merchantId }, warehouseId)
+    );
+  }
+
   const shortages: ProductionShortage[] = [];
-  for (const [variantId, requested] of requestedByVariant) {
-    const available = availableMap.get(variantId) || 0;
+  for (const { variantId, warehouseId, requested } of requestedByKey.values()) {
+    const available = byWarehouse.get(warehouseId)?.get(variantId) || 0;
     if (requested > available) {
-      shortages.push({ variantId, available, requested });
+      shortages.push({ variantId, warehouseId, available, requested });
     }
   }
   return shortages;
+};
+
+const collectWarehouseIds = (rawLines: RawLineInput[], outputLines: OutputLineInput[]): string[] => {
+  const ids = new Set<string>();
+  for (const l of rawLines || []) if (l.warehouseId) ids.add(String(l.warehouseId));
+  for (const l of outputLines || []) if (l.warehouseId) ids.add(String(l.warehouseId));
+  return [...ids];
+};
+
+const normalizeCreatePayload = (
+  data: CreateProductionInput
+): { rawLines: RawLineInput[]; outputLines: OutputLineInput[]; outputQuantity: number; error?: string } => {
+  const fallbackRawWh = data.warehouseId || "";
+  const fallbackOutWh = data.outputWarehouseId || data.warehouseId || "";
+
+  const rawLines: RawLineInput[] = (data.rawLines || [])
+    .filter((l) => l?.variantId)
+    .map((l) => ({
+      variantId: String(l.variantId),
+      warehouseId: String(l.warehouseId || fallbackRawWh),
+      quantity: Number(l.quantity) || 0,
+      costPrice: l.costPrice,
+    }));
+
+  let outputLines: OutputLineInput[] = (data.outputLines || [])
+    .filter((l) => l?.warehouseId && Number(l.quantity) > 0)
+    .map((l) => ({
+      warehouseId: String(l.warehouseId),
+      quantity: Number(l.quantity) || 0,
+      expiryDate: l.expiryDate,
+    }));
+
+  if (!outputLines.length && fallbackOutWh && Number(data.outputQuantity) > 0) {
+    outputLines = [
+      {
+        warehouseId: fallbackOutWh,
+        quantity: Number(data.outputQuantity) || 0,
+        expiryDate: data.outputExpiryDate,
+      },
+    ];
+  }
+
+  if (rawLines.some((l) => !l.warehouseId)) return { rawLines, outputLines, outputQuantity: 0, error: "invalid" };
+  if (!outputLines.length || outputLines.some((l) => !l.warehouseId)) {
+    return { rawLines, outputLines, outputQuantity: 0, error: "invalid" };
+  }
+
+  const outputQuantity = outputLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
+  return { rawLines, outputLines, outputQuantity };
 };
 
 const generateOrderNumber = async (tenant: TenantScope): Promise<string> => {
@@ -165,18 +269,20 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<ProductionResult> => {
-  const warehouse = await findWarehouse(data.warehouseId, scope);
-  if (!warehouse) {
-    return { errorCode: "warehouse_not_found", result: null };
+  const normalized = normalizeCreatePayload(data);
+  if (normalized.error || !normalized.outputQuantity) {
+    return { errorCode: "invalid", result: null };
   }
-  const outputWarehouseId = data.outputWarehouseId || data.warehouseId;
-  if (outputWarehouseId !== data.warehouseId) {
-    const outputWarehouse = await findWarehouse(outputWarehouseId, scope);
-    if (!outputWarehouse) {
+  const { rawLines, outputLines, outputQuantity } = normalized;
+
+  const warehouseIds = collectWarehouseIds(rawLines, outputLines);
+  for (const wid of warehouseIds) {
+    const warehouse = await findWarehouse(wid, scope);
+    if (!warehouse) {
       return { errorCode: "warehouse_not_found", result: null };
     }
   }
-  const rawLines = data.rawLines || [];
+
   const variantIds = [data.outputVariantId, ...rawLines.map((l) => l.variantId)];
   const variantCount = await VariantModel.countDocuments({
     _id: { $in: variantIds },
@@ -187,13 +293,14 @@ const create = async (
     return { errorCode: "variant_not_found", result: null };
   }
 
-  const shortages = await findRawShortages(scope, data.warehouseId, rawLines);
+  const shortages = await findRawShortages(scope, rawLines);
   if (shortages.length) {
     return { errorCode: "insufficient_stock", result: null, shortages };
   }
 
   let quarantineLotId: string | null = null;
   let quarantineQty: number | null = null;
+  let quarantineCostPrice: number | null = null;
   if (data.quarantineLotId) {
     const lot = await getQuarantineLot(data.quarantineLotId, {
       adminId: scope.adminId,
@@ -202,34 +309,58 @@ const create = async (
     if (!lot) {
       return { errorCode: "lot_not_found", result: null };
     }
-    if (lot.warehouseId !== data.warehouseId) {
+    // Renewed finished goods must land in the lot's warehouse (at least one output line).
+    if (!outputLines.some((l) => l.warehouseId === lot.warehouseId)) {
       return { errorCode: "warehouse_mismatch", result: null };
     }
-    const take = Number(data.quarantineQty || data.outputQuantity) || 0;
+    const take = Number(data.quarantineQty || outputQuantity) || 0;
     if (take <= 0 || take > (lot.remainingQty || 0)) {
       return { errorCode: "insufficient_quarantine", result: null };
     }
     quarantineLotId = lot.id;
     quarantineQty = take;
+    quarantineCostPrice = Number(lot.costPrice) || 0;
   }
+
+  const primaryRawWh = rawLines[0]?.warehouseId || data.warehouseId || outputLines[0].warehouseId;
+  const primaryOutWh = outputLines[0].warehouseId;
+  const primaryExpiry = outputLines[0].expiryDate || data.outputExpiryDate || null;
+  const snappedRaw = await snapshotRawLineCosts(rawLines);
+  const otherCostLines = data.otherCostLines || [];
+  const quarantineCost = (quarantineQty || 0) * (quarantineCostPrice || 0);
+  const costs = computeBatchCosts(snappedRaw, otherCostLines, outputQuantity, quarantineCost);
+  const completedDateInput = resolveCompletedDateInput(data);
 
   const orderNumber = await generateOrderNumber(scope);
   const order = await ProductionOrderModel.create({
     orderNumber,
     status: "Draft",
-    scheduledDate: data.scheduledDate ? toDateOnly(data.scheduledDate) : null,
+    completedDate: completedDateInput ? toDateOnly(completedDateInput) : null,
+    finishedAt: null,
+    scheduledDate: null,
     outputVariantId: data.outputVariantId,
-    outputQuantity: data.outputQuantity,
+    outputQuantity,
     actualOutputQuantity: data.actualOutputQuantity ?? null,
-    warehouseId: data.warehouseId,
-    outputWarehouseId,
-    outputExpiryDate: data.outputExpiryDate ? toDateOnly(data.outputExpiryDate) : null,
+    warehouseId: primaryRawWh,
+    outputWarehouseId: primaryOutWh,
+    outputExpiryDate: primaryExpiry ? toDateOnly(primaryExpiry) : null,
     outputBatchNo: data.outputBatchNo || null,
     notes: data.notes || null,
-    rawLines: await snapshotRawLineCosts(rawLines),
-    otherCostLines: data.otherCostLines || [],
+    rawLines: snappedRaw,
+    outputLines: outputLines.map((l) => ({
+      warehouseId: l.warehouseId,
+      quantity: l.quantity,
+      expiryDate: l.expiryDate ? toDateOnly(l.expiryDate) : null,
+      batchId: null,
+    })),
+    otherCostLines,
+    totalRawCost: costs.totalRawCost,
+    totalOtherCost: costs.totalOtherCost,
+    totalCost: costs.totalCost,
+    unitCost: costs.unitCost,
     quarantineLotId,
     quarantineQty,
+    quarantineCostPrice,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -245,11 +376,19 @@ const getAll = async (
   options: ProductionListOptions = {}
 ): Promise<{ totalCount: number; result: productionOrderDto[] }> => {
   const startIndex = (page - 1) * limit;
-  const query = {
+  const query: Record<string, unknown> = {
     ...filter,
     ...buildSearchCondition(options.search, ["orderNumber"]),
-    ...buildExactFilters(options as Record<string, unknown>, { status: "status", warehouseId: "warehouseId" }),
+    ...buildExactFilters(options as Record<string, unknown>, { status: "status" }),
   };
+  if (options.warehouseId) {
+    query.$or = [
+      { warehouseId: options.warehouseId },
+      { outputWarehouseId: options.warehouseId },
+      { "rawLines.warehouseId": options.warehouseId },
+      { "outputLines.warehouseId": options.warehouseId },
+    ];
+  }
 
   let cursor = ProductionOrderModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
@@ -279,67 +418,108 @@ const update = async (
     return { errorCode: "invalid_status", result: null };
   }
 
-  if (data.scheduledDate !== undefined) order.scheduledDate = data.scheduledDate ? toDateOnly(data.scheduledDate) : null;
+  const scope: TenantScope = {
+    adminId: order.adminId ? String(order.adminId) : null,
+    merchantId: order.merchantId ? String(order.merchantId) : null,
+  };
+
+  if (data.scheduledDate !== undefined || data.completedDate !== undefined) {
+    const completedDateInput = resolveCompletedDateInput(data);
+    order.completedDate = completedDateInput ? toDateOnly(completedDateInput) : null;
+    order.scheduledDate = null;
+  }
   if (data.outputVariantId !== undefined) order.outputVariantId = data.outputVariantId as any;
-  if (data.outputQuantity !== undefined) order.outputQuantity = data.outputQuantity;
   if (data.actualOutputQuantity !== undefined) order.actualOutputQuantity = data.actualOutputQuantity ?? null;
-  if (data.warehouseId !== undefined) {
-    const warehouse = await findWarehouse(data.warehouseId, {
-      adminId: order.adminId ? String(order.adminId) : null,
-      merchantId: order.merchantId ? String(order.merchantId) : null,
-    });
-    if (!warehouse) {
-      return { errorCode: "warehouse_not_found", result: null };
-    }
-    order.warehouseId = data.warehouseId as any;
-  }
-  if (data.outputWarehouseId !== undefined) {
-    if (!data.outputWarehouseId) {
-      order.outputWarehouseId = order.warehouseId;
-    } else {
-      const outputWarehouse = await findWarehouse(data.outputWarehouseId, {
-        adminId: order.adminId ? String(order.adminId) : null,
-        merchantId: order.merchantId ? String(order.merchantId) : null,
-      });
-      if (!outputWarehouse) {
-        return { errorCode: "warehouse_not_found", result: null };
-      }
-      order.outputWarehouseId = data.outputWarehouseId as any;
-    }
-  }
-  if (data.outputExpiryDate !== undefined) {
-    order.outputExpiryDate = data.outputExpiryDate ? toDateOnly(data.outputExpiryDate) : null;
-  }
   if (data.outputBatchNo !== undefined) order.outputBatchNo = data.outputBatchNo || null;
   if (data.notes !== undefined) order.notes = data.notes;
 
-  const nextWarehouseId = data.warehouseId !== undefined ? data.warehouseId : String(order.warehouseId);
-  const nextRawLines = data.rawLines !== undefined ? data.rawLines : (order.rawLines as any) || [];
-  const shortages = await findRawShortages(
-    {
-      adminId: order.adminId ? String(order.adminId) : null,
-      merchantId: order.merchantId ? String(order.merchantId) : null,
-    },
-    nextWarehouseId,
-    nextRawLines
-  );
-  if (shortages.length) {
-    return { errorCode: "insufficient_stock", result: null, shortages };
+  const touchingLines =
+    data.rawLines !== undefined ||
+    data.outputLines !== undefined ||
+    data.warehouseId !== undefined ||
+    data.outputWarehouseId !== undefined ||
+    data.outputQuantity !== undefined ||
+    data.outputExpiryDate !== undefined;
+
+  if (touchingLines) {
+    const merged: CreateProductionInput = {
+      outputVariantId: data.outputVariantId || String(order.outputVariantId),
+      warehouseId: data.warehouseId || String(order.warehouseId),
+      outputWarehouseId: data.outputWarehouseId || String(order.outputWarehouseId || order.warehouseId),
+      outputQuantity: (data.outputQuantity ?? Number(order.outputQuantity)) || 0,
+      outputExpiryDate: data.outputExpiryDate ?? (order.outputExpiryDate ? String(order.outputExpiryDate).slice(0, 10) : undefined),
+      rawLines:
+        data.rawLines !== undefined
+          ? data.rawLines
+          : ((order.rawLines || []) as any[]).map((l) => ({
+              variantId: String(l.variantId),
+              warehouseId: String(l.warehouseId || order.warehouseId),
+              quantity: Number(l.quantity) || 0,
+              costPrice: l.costPrice,
+            })),
+      outputLines:
+        data.outputLines !== undefined
+          ? data.outputLines
+          : (order.outputLines || []).length
+            ? ((order.outputLines || []) as any[]).map((l) => ({
+                warehouseId: String(l.warehouseId),
+                quantity: Number(l.quantity) || 0,
+                expiryDate: l.expiryDate ? String(l.expiryDate).slice(0, 10) : undefined,
+              }))
+            : [
+                {
+                  warehouseId: String(order.outputWarehouseId || order.warehouseId),
+                  quantity: Number(order.outputQuantity) || 0,
+                  expiryDate: order.outputExpiryDate ? String(order.outputExpiryDate).slice(0, 10) : undefined,
+                },
+              ],
+    };
+
+    const normalized = normalizeCreatePayload(merged);
+    if (normalized.error || !normalized.outputQuantity) {
+      return { errorCode: "invalid", result: null };
+    }
+
+    for (const wid of collectWarehouseIds(normalized.rawLines, normalized.outputLines)) {
+      const warehouse = await findWarehouse(wid, scope);
+      if (!warehouse) return { errorCode: "warehouse_not_found", result: null };
+    }
+
+    const shortages = await findRawShortages(scope, normalized.rawLines);
+    if (shortages.length) {
+      return { errorCode: "insufficient_stock", result: null, shortages };
+    }
+
+    order.rawLines = (await snapshotRawLineCosts(normalized.rawLines)) as any;
+    order.outputLines = normalized.outputLines.map((l) => ({
+      warehouseId: l.warehouseId as any,
+      quantity: l.quantity,
+      expiryDate: l.expiryDate ? toDateOnly(l.expiryDate) : null,
+      batchId: null,
+    })) as any;
+    order.outputQuantity = normalized.outputQuantity;
+    order.warehouseId = (normalized.rawLines[0]?.warehouseId || order.warehouseId) as any;
+    order.outputWarehouseId = normalized.outputLines[0].warehouseId as any;
+    order.outputExpiryDate = normalized.outputLines[0].expiryDate
+      ? toDateOnly(normalized.outputLines[0].expiryDate)
+      : null;
   }
 
-  if (data.rawLines !== undefined) order.rawLines = (await snapshotRawLineCosts(data.rawLines)) as any;
   if (data.otherCostLines !== undefined) order.otherCostLines = data.otherCostLines as any;
+
   if (data.quarantineLotId !== undefined) {
     if (!data.quarantineLotId) {
       order.quarantineLotId = null;
       order.quarantineQty = null;
+      order.quarantineCostPrice = null;
     } else {
       const lot = await getQuarantineLot(data.quarantineLotId, filter);
       if (!lot) {
         return { errorCode: "lot_not_found", result: null };
       }
-      const nextWarehouse = data.warehouseId !== undefined ? data.warehouseId : String(order.warehouseId);
-      if (lot.warehouseId !== nextWarehouse) {
+      const outWhIds = (order.outputLines || []).map((l) => String(l.warehouseId));
+      if (!outWhIds.length) outWhIds.push(String(order.outputWarehouseId || order.warehouseId));
+      if (!outWhIds.includes(lot.warehouseId || "")) {
         return { errorCode: "warehouse_mismatch", result: null };
       }
       const take = Number(data.quarantineQty ?? order.quarantineQty ?? order.outputQuantity) || 0;
@@ -348,9 +528,30 @@ const update = async (
       }
       order.quarantineLotId = data.quarantineLotId as any;
       order.quarantineQty = take;
+      order.quarantineCostPrice = Number(lot.costPrice) || 0;
     }
   } else if (data.quarantineQty !== undefined) {
     order.quarantineQty = data.quarantineQty;
+  }
+
+  if (
+    touchingLines ||
+    data.otherCostLines !== undefined ||
+    data.quarantineLotId !== undefined ||
+    data.quarantineQty !== undefined
+  ) {
+    const qCost =
+      (Number(order.quarantineQty) || 0) * (Number(order.quarantineCostPrice) || 0);
+    const costs = computeBatchCosts(
+      (order.rawLines || []) as any[],
+      (order.otherCostLines || []) as any[],
+      Number(order.outputQuantity) || 0,
+      qCost
+    );
+    order.totalRawCost = costs.totalRawCost;
+    order.totalOtherCost = costs.totalOtherCost;
+    order.totalCost = costs.totalCost;
+    order.unitCost = costs.unitCost;
   }
 
   await order.save();
@@ -358,12 +559,33 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(order) };
 };
 
-// Consumes raw-material lines (subtract), produces the output variant (add),
-// and recomputes the output's weighted-average cost — all guarded so it can
-// only ever run once per order (status Draft/InProgress -> Completed).
-// Scope for the stock/cost mutations is derived from the order's own
-// adminId/merchantId, not the acting user — correct regardless of which
-// role (admin/merchant/super_admin) triggers completion.
+const resolveOutputLines = (order: any): { warehouseId: string; quantity: number; expiryDate?: Date | null; batchId?: any }[] => {
+  if (order.outputLines?.length) {
+    return order.outputLines.map((l: any) => ({
+      warehouseId: String(l.warehouseId),
+      quantity: Number(l.quantity) || 0,
+      expiryDate: l.expiryDate || null,
+      batchId: l.batchId || null,
+    }));
+  }
+  return [
+    {
+      warehouseId: String(order.outputWarehouseId || order.warehouseId),
+      quantity: Number(order.actualOutputQuantity ?? order.outputQuantity) || 0,
+      expiryDate: order.outputExpiryDate || null,
+      batchId: order.outputBatchId || null,
+    },
+  ];
+};
+
+const resolveRawLines = (order: any): { variantId: string; warehouseId: string; quantity: number; costPrice?: number }[] =>
+  (order.rawLines || []).map((l: any) => ({
+    variantId: String(l.variantId),
+    warehouseId: String(l.warehouseId || order.warehouseId),
+    quantity: Number(l.quantity) || 0,
+    costPrice: l.costPrice,
+  }));
+
 const complete = async (
   id: string,
   filter: Record<string, unknown>,
@@ -381,15 +603,11 @@ const complete = async (
     adminId: order.adminId ? String(order.adminId) : null,
     merchantId: order.merchantId ? String(order.merchantId) : null,
   };
-  const rawWarehouseId = String(order.warehouseId);
-  const outputWarehouseId = String(order.outputWarehouseId || order.warehouseId);
 
-  // Checked up front, across all raw lines, before anything is consumed —
-  // adjustStock's own subtract floors at 0 rather than failing, so without
-  // this a shortage on any line would silently succeed: stock goes to 0,
-  // the output still gets produced and costed as if the full quantity was
-  // really consumed, and nothing tells the user it was short.
-  const shortages = await findRawShortages(scope, rawWarehouseId, order.rawLines || []);
+  const rawLines = resolveRawLines(order);
+  const outputLines = resolveOutputLines(order);
+
+  const shortages = await findRawShortages(scope, rawLines);
   if (shortages.length) {
     return { errorCode: "insufficient_stock", result: null, shortages };
   }
@@ -411,71 +629,96 @@ const complete = async (
   let totalRawCost = 0;
   const consumedBatches: FefoTake[] = [];
 
-  for (const line of order.rawLines || []) {
+  for (const line of rawLines) {
     const variant = await VariantModel.findById(line.variantId).lean();
     const consumedQty = line.quantity;
+    const warehouseId = line.warehouseId;
 
     await adjustStock(
       scope,
-      String(line.variantId),
-      rawWarehouseId,
+      line.variantId,
+      warehouseId,
       "subtract",
       consumedQty,
       `Production ${order.orderNumber} — raw material consumed`,
       actor
     );
-    const taken = await consumeFefo(String(line.variantId), rawWarehouseId, consumedQty);
+    const taken = await consumeFefo(line.variantId, warehouseId, consumedQty);
     consumedBatches.push(...taken);
     const takenQty = taken.reduce((s, t) => s + t.qty, 0);
     const takenCost = taken.reduce((s, t) => s + t.qty * t.unitCost, 0);
-    // Leftover (stock-level qty with no batch row) still costs at the
-    // variant average so the output isn't under-costed.
     totalRawCost += takenCost + Math.max(0, consumedQty - takenQty) * (variant?.costPrice || 0);
   }
 
+  // Not-for-sale lot being renewed — its held cost must enter the finished batch cost.
+  if (order.quarantineLotId) {
+    const take = Number(order.quarantineQty || order.outputQuantity) || 0;
+    let unit = Number(order.quarantineCostPrice);
+    if (!Number.isFinite(unit) || unit < 0) {
+      const lot = await getQuarantineLot(String(order.quarantineLotId), {
+        adminId: scope.adminId,
+        merchantId: scope.merchantId,
+      });
+      unit = Number(lot?.costPrice) || 0;
+      order.quarantineCostPrice = unit;
+    }
+    totalRawCost += take * unit;
+  }
+
   const otherCostTotal = (order.otherCostLines || []).reduce((sum, l) => sum + (l.amount || 0), 0);
-  const outputQty = Number(order.actualOutputQuantity ?? order.outputQuantity) || 0;
+  const outputQty = outputLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
   const unitCostThisBatch = outputQty > 0 ? (totalRawCost + otherCostTotal) / outputQty : 0;
 
   const existingQty = await getStockByVariant(scope, String(order.outputVariantId));
-  const newCost = await updateCostWeightedAverage(
+  await updateCostWeightedAverage(
     String(order.outputVariantId),
     existingQty,
     outputQty,
     unitCostThisBatch
   );
 
-  await adjustStock(
-    scope,
-    String(order.outputVariantId),
-    outputWarehouseId,
-    "add",
-    outputQty,
-    `Production ${order.orderNumber} — output produced`,
-    actor
-  );
-  if (outputQty > 0) {
+  const savedOutputLines: any[] = [];
+  let firstBatchId: string | null = null;
+  for (const line of outputLines) {
+    const qty = Number(line.quantity) || 0;
+    if (qty <= 0) continue;
+    await adjustStock(
+      scope,
+      String(order.outputVariantId),
+      line.warehouseId,
+      "add",
+      qty,
+      `Production ${order.orderNumber} — output produced`,
+      actor
+    );
     const createdBatch = await addStockBatch(
       {
         variantId: String(order.outputVariantId),
-        warehouseId: outputWarehouseId,
-        qty: outputQty,
+        warehouseId: line.warehouseId,
+        qty,
         unitCost: unitCostThisBatch,
-        expiryDate: order.outputExpiryDate ? String(order.outputExpiryDate) : undefined,
+        expiryDate: line.expiryDate ? String(line.expiryDate) : undefined,
         sourceType: "Production",
         sourceRef: order.orderNumber || undefined,
       },
       scope
     );
-    order.outputBatchId = createdBatch.id as any;
+    if (!firstBatchId) firstBatchId = createdBatch.id;
+    savedOutputLines.push({
+      warehouseId: line.warehouseId,
+      quantity: qty,
+      expiryDate: line.expiryDate || null,
+      batchId: createdBatch.id,
+    });
   }
 
   order.consumedBatches = consumedBatches as any;
+  order.outputLines = savedOutputLines as any;
+  order.outputBatchId = firstBatchId as any;
+  order.outputQuantity = outputQty;
+  order.outputWarehouseId = (savedOutputLines[0]?.warehouseId || order.outputWarehouseId) as any;
+  order.outputExpiryDate = savedOutputLines[0]?.expiryDate || order.outputExpiryDate;
 
-  // Raw→finished conversion stays inside Inventory (same asset account),
-  // so only incremental labor/overhead needs a journal: it capitalizes
-  // into Inventory and is owed until paid. Expensing it here would
-  // double-count once the finished goods later hit COGS at sale.
   if (otherCostTotal > 0) {
     const inventoryAccount = await ensureInventory(scope, actor);
     const accountsPayable = await ensureAccountsPayable(scope, actor);
@@ -492,8 +735,11 @@ const complete = async (
   }
 
   order.status = "Completed";
-  order.completedDate = new Date();
-  order.unitCost = newCost;
+  order.finishedAt = new Date();
+  order.totalRawCost = totalRawCost;
+  order.totalOtherCost = otherCostTotal;
+  order.totalCost = totalRawCost + otherCostTotal;
+  order.unitCost = unitCostThisBatch;
   await order.save();
   await populateAll(order);
 
@@ -503,9 +749,6 @@ const complete = async (
 const qtyClose = (a: unknown, b: unknown) =>
   Math.round((Number(a) || 0) * 1000) === Math.round((Number(b) || 0) * 1000);
 
-// Undoes a Completed order only when the finished batch is still fully
-// on hand (remainingQty === produced qty). Sold/transferred/issued output
-// is rejected — partial reverse is not supported.
 const reverse = async (
   id: string,
   filter: Record<string, unknown>,
@@ -523,65 +766,89 @@ const reverse = async (
     adminId: order.adminId ? String(order.adminId) : null,
     merchantId: order.merchantId ? String(order.merchantId) : null,
   };
-  const rawWarehouseId = String(order.warehouseId);
-  const outputWarehouseId = String(order.outputWarehouseId || order.warehouseId);
-  const producedQty = Number(order.actualOutputQuantity ?? order.outputQuantity) || 0;
 
-  let outputBatch = order.outputBatchId ? await StockBatchModel.findById(order.outputBatchId) : null;
-  if (!outputBatch && order.orderNumber) {
-    outputBatch = await StockBatchModel.findOne({
-      adminId: scope.adminId,
-      merchantId: scope.merchantId,
-      variantId: order.outputVariantId,
-      warehouseId: outputWarehouseId,
-      sourceType: "Production",
-      sourceRef: order.orderNumber,
-    });
-  }
+  const outputLines = resolveOutputLines(order);
+  const rawLines = resolveRawLines(order);
+  const producedQty = outputLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
 
-  const remaining = Number(outputBatch?.remainingQty) || 0;
-  if (producedQty > 0 && !qtyClose(remaining, producedQty)) {
-    return { errorCode: "output_consumed", result: null };
-  }
-
-  if (producedQty > 0) {
-    const stockMap = await getStockMapForWarehouse(
-      { adminId: scope.adminId, merchantId: scope.merchantId },
-      outputWarehouseId
-    );
-    const available = stockMap.get(String(order.outputVariantId)) || 0;
-    if (available + 0.0001 < producedQty) {
+  // Every finished batch must still be fully on hand.
+  for (const line of outputLines) {
+    const qty = Number(line.quantity) || 0;
+    if (qty <= 0) continue;
+    let outputBatch = line.batchId ? await StockBatchModel.findById(line.batchId) : null;
+    if (!outputBatch && order.orderNumber) {
+      outputBatch = await StockBatchModel.findOne({
+        adminId: scope.adminId,
+        merchantId: scope.merchantId,
+        variantId: order.outputVariantId,
+        warehouseId: line.warehouseId,
+        sourceType: "Production",
+        sourceRef: order.orderNumber,
+      });
+    }
+    const remaining = Number(outputBatch?.remainingQty) || 0;
+    if (!qtyClose(remaining, qty)) {
       return { errorCode: "output_consumed", result: null };
     }
 
+    const stockMap = await getStockMapForWarehouse(
+      { adminId: scope.adminId, merchantId: scope.merchantId },
+      line.warehouseId
+    );
+    const available = stockMap.get(String(order.outputVariantId)) || 0;
+    if (available + 0.0001 < qty) {
+      return { errorCode: "output_consumed", result: null };
+    }
+  }
+
+  if (producedQty > 0) {
+    // Weighted-average reverse once for the whole produced qty (same unit cost across lines).
+    const firstBatchId = outputLines.find((l) => l.batchId)?.batchId || order.outputBatchId;
+    const firstBatch = firstBatchId ? await StockBatchModel.findById(firstBatchId) : null;
     const existingQty = await getStockByVariant(scope, String(order.outputVariantId));
     await reverseCostWeightedAverage(
       String(order.outputVariantId),
       existingQty,
       producedQty,
-      Number(outputBatch?.unitCost) || 0
+      Number(firstBatch?.unitCost) || 0
     );
-    await adjustStock(
-      scope,
-      String(order.outputVariantId),
-      outputWarehouseId,
-      "subtract",
-      producedQty,
-      `Production ${order.orderNumber} — reverse output`,
-      actor
-    );
-    if (outputBatch) {
-      await consumeBatch(String(outputBatch._id), producedQty);
+
+    for (const line of outputLines) {
+      const qty = Number(line.quantity) || 0;
+      if (qty <= 0) continue;
+      await adjustStock(
+        scope,
+        String(order.outputVariantId),
+        line.warehouseId,
+        "subtract",
+        qty,
+        `Production ${order.orderNumber} — reverse output`,
+        actor
+      );
+      let outputBatch = line.batchId ? await StockBatchModel.findById(line.batchId) : null;
+      if (!outputBatch && order.orderNumber) {
+        outputBatch = await StockBatchModel.findOne({
+          adminId: scope.adminId,
+          merchantId: scope.merchantId,
+          variantId: order.outputVariantId,
+          warehouseId: line.warehouseId,
+          sourceType: "Production",
+          sourceRef: order.orderNumber,
+        });
+      }
+      if (outputBatch) {
+        await consumeBatch(String(outputBatch._id), qty);
+      }
     }
   }
 
-  for (const line of order.rawLines || []) {
+  for (const line of rawLines) {
     const qty = Number(line.quantity) || 0;
     if (qty <= 0) continue;
     await adjustStock(
       scope,
-      String(line.variantId),
-      rawWarehouseId,
+      line.variantId,
+      line.warehouseId,
       "add",
       qty,
       `Production ${order.orderNumber} — reverse raw material`,

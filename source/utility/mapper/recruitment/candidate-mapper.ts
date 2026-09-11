@@ -1,5 +1,6 @@
 import { candidateDto } from "../../dtos/recruitment/candidate-dto";
 import { ICandidateModel } from "../../../model/recruitment/candidate-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: ICandidateModel): candidateDto => {
   return {
@@ -16,7 +17,7 @@ const mapDbToDto = (dbModel: ICandidateModel): candidateDto => {
     rating: dbModel.rating ?? null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IAttendancePolicyRules {
   alwaysPresent?: boolean | null;
@@ -63,6 +64,8 @@ const attendancePolicySchema: Schema<IAttendancePolicyModel> = new Schema(
 
 // Serves attendance-policy-service.ts's getAll list (tenant-scoped, sorted implementedDate:-1).
 attendancePolicySchema.index({ adminId: 1, merchantId: 1, implementedDate: -1 });
+
+attendancePolicySchema.plugin(auditPlugin);
 
 export const AttendancePolicyModel: Model<IAttendancePolicyModel> = model<IAttendancePolicyModel>(
   "AttendancePolicy",

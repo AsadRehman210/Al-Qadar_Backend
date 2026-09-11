@@ -3,7 +3,7 @@ import * as customerService from "../../service/sales/customer-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,7 +12,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await customerService.create(req.body, scope, user.id);
+    const result = await customerService.create(req.body, scope, resolveActorId(user));
 
     if (result.errorCode === "duplicate_phone") {
       return res.json(error(Messages.MSG_DUPLICATE_PHONE, Enums.ErrorCode.duplicate_entry));
@@ -73,7 +73,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await customerService.update(req.params.id, req.body, filter);
+    const result = await customerService.update(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_CUSTOMER_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -83,6 +83,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "opening_balance_locked") {
       return res.json(error(Messages.MSG_CUSTOMER_OPENING_BALANCE_LOCKED, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "opening_balance_below_paid") {
+      return res.json(error(Messages.MSG_OPENING_BALANCE_BELOW_PAID, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
@@ -224,4 +227,37 @@ const getDebitCreditSummary = async (req: Request, res: Response): Promise<Respo
   }
 };
 
-export { create, getAll, get, update, deleteByID, getInvoices, getPayments, getLedger, getBalance, getDebitCreditSummary };
+const addOpeningPayment = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.date || req.body.amount === undefined) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await customerService.addOpeningPayment(req.params.id, req.body, filter, resolveActorId(user));
+
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_CUSTOMER_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "exceeds_balance") {
+      return res.json(error(Messages.MSG_PAYMENT_EXCEEDS_BALANCE, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export {
+  create,
+  getAll,
+  get,
+  update,
+  deleteByID,
+  getInvoices,
+  getPayments,
+  getLedger,
+  getBalance,
+  getDebitCreditSummary,
+  addOpeningPayment,
+};

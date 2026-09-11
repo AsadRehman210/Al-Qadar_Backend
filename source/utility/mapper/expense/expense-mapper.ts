@@ -1,6 +1,7 @@
 import { expenseDto } from "../../dtos/expense/expense-dto";
 import { IExpenseModel } from "../../../model/expense/expense-model";
 import { populatedEmployeeFields } from "../../helper/list-query";
+import { mapAudit } from "../../helper/audit";
 
 const populatedDepartmentName = (employeeId: unknown): string | null => {
   const doc = employeeId as Record<string, unknown> | null;
@@ -35,7 +36,7 @@ const mapDbToDto = (dbModel: IExpenseModel): expenseDto => {
     paymentHistory: dbModel.paymentHistory || [],
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

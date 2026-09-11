@@ -1,5 +1,6 @@
 import { chartOfAccountDto } from "../../dtos/finance/chart-of-account-dto";
 import { IChartOfAccountModel } from "../../../model/finance/chart-of-account-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IChartOfAccountModel): chartOfAccountDto => {
   return {
@@ -12,7 +13,7 @@ const mapDbToDto = (dbModel: IChartOfAccountModel): chartOfAccountDto => {
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

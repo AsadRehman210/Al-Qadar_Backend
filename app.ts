@@ -8,6 +8,7 @@
 // from this entry point, unlike plain `tsc`, which scans the whole project
 // by default and would have picked express.d.ts up regardless.
 import express from "express";
+import path from "path";
 import { Request, Response,NextFunction  } from "express";
 const interceptor = require('express-interceptor');
 require("dotenv").config();
@@ -33,6 +34,7 @@ import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
 import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
+import { registerDepreciationJob, scheduleDepreciationJob } from "./source/utility/helper/asset-depreciation-job";
 
 // Wide-open CORS is fine for local dev but not for a real deployment — make
 // it configurable via env instead of unconditionally allowing every origin.
@@ -91,6 +93,8 @@ const responseHandler = interceptor((req: Request, res: Response) => {
   };
 });
 
+app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
+
 app.use(responseHandler);
 
 // Middleware to prevent caching
@@ -126,7 +130,10 @@ app.listen(port, () => {
 // so a job scheduled the instant Agenda comes up always has a handler.
 HelperFunctions.registerEmailJobs();
 registerArchiveJob();
-startAgenda().catch((err) => console.error("[agenda] failed to start:", err));
+registerDepreciationJob();
+startAgenda()
+  .then(() => scheduleDepreciationJob())
+  .catch((err) => console.error("[agenda] failed to start:", err));
 
 // Let in-flight jobs finish (or at least stop cleanly) instead of the
 // process just vanishing mid-job on a deploy/restart.

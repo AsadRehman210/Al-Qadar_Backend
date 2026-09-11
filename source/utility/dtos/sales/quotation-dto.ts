@@ -18,19 +18,23 @@ export interface quotationDto {
   quoteNumber?: string | null;
   customerId?: string | null;
   customerName?: string | null;
-  date?: Date | null;
-  validUntil?: Date | null;
+  validUntil?: string | null;
   warehouseId?: string | null;
   warehouseName?: string | null;
   lines?: quotationLineDto[];
   subtotal?: number | null;
   taxPercent?: number | null;
   taxAmount?: number | null;
+  taxRecoverable?: boolean | null;
   total?: number | null;
   currency?: string | null;
   status?: string | null;
   notes?: string | null;
   convertedInvoiceId?: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

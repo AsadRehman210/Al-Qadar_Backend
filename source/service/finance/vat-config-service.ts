@@ -1,10 +1,15 @@
 import { VatConfigModel } from "../../model/finance/vat-config-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { mapAudit } from "../../utility/helper/audit";
 
 export interface vatConfigDto {
   id: string | null;
   rate: number;
   registrationNumber: string | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
 }
 
 const mapDbToDto = (dbModel: { _id?: unknown; rate?: number | null; registrationNumber?: string | null } | null): vatConfigDto => {
@@ -13,6 +18,7 @@ const mapDbToDto = (dbModel: { _id?: unknown; rate?: number | null; registration
     id: dbModel._id ? String(dbModel._id) : null,
     rate: dbModel.rate || 0,
     registrationNumber: dbModel.registrationNumber || null,
+    ...mapAudit(dbModel),
   };
 };
 

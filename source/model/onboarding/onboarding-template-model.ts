@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type OnboardingTaskCategory = "documentation" | "it_access" | "workplace" | "payroll" | "orientation";
 
@@ -40,6 +41,8 @@ const onboardingTemplateSchema: Schema<IOnboardingTemplateModel> = new Schema(
 
 // Serves onboarding-template-service.ts's getAll/getActive lists (tenant-scoped, sorted order:1).
 onboardingTemplateSchema.index({ adminId: 1, merchantId: 1, order: 1 });
+
+onboardingTemplateSchema.plugin(auditPlugin);
 
 export const OnboardingTemplateModel: Model<IOnboardingTemplateModel> = model<IOnboardingTemplateModel>(
   "OnboardingTemplate",

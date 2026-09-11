@@ -1,0 +1,371 @@
+import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
+import { AssetCategoryModel } from "../../model/asset/asset-category-model";
+import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
+import { TenantScope } from "../../utility/helper/tenant-scope";
+import { assetPurchaseDto } from "../../utility/dtos/asset/asset-purchase-dto";
+import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-purchase-mapper";
+import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
+import { createJournalEntry } from "../finance/journal-service";
+import {
+  ensureAccountsPayable,
+  ensureVatReceivable,
+  ensureFixedAssetsAccount,
+} from "../../utility/helper/finance-accounts";
+import { createFromAssetPurchase } from "./asset-service";
+
+const POPULATE: [string, string][] = [
+  ["supplierId", "name"],
+  ["lines.categoryId", "name"],
+];
+
+const populateAll = async (doc: any) => {
+  for (const [field, select] of POPULATE) await doc.populate(field, select);
+  return doc;
+};
+
+const inTenant = (scope: TenantScope) => ({ adminId: scope.adminId, merchantId: scope.merchantId });
+
+const round2 = (n: number): number => Math.round((n || 0) * 100) / 100;
+
+const effectiveLineTaxPercent = (line: { taxPercent?: number | null }, invoiceTaxPercent: number): number =>
+  line.taxPercent !== undefined && line.taxPercent !== null ? Number(line.taxPercent) : Number(invoiceTaxPercent) || 0;
+
+interface LineInput {
+  name: string;
+  categoryId: string;
+  qty: number;
+  price: number;
+  taxPercent?: number | null;
+  serialNumber?: string;
+  location?: string;
+  usefulLifeYears?: number;
+}
+
+interface CreateInput {
+  supplierId: string;
+  date: string;
+  lines: LineInput[];
+  taxPercent?: number;
+  taxRecoverable?: boolean;
+  notes?: string;
+  currency?: string;
+  status?: string;
+}
+
+type ErrorCode = "success" | "not_found" | "invalid_status" | "already_posted" | "not_posted" | "category_required" | "exceeds_balance";
+
+interface Result {
+  errorCode: ErrorCode;
+  result: assetPurchaseDto | null;
+}
+
+const generateNumber = async (scope: TenantScope): Promise<string> => {
+  const count = await AssetPurchaseModel.countDocuments(inTenant(scope));
+  return `AP-${String(count + 1).padStart(6, "0")}`;
+};
+
+const computeTotals = (lines: LineInput[], invoiceTaxPercent = 0) => {
+  let subtotal = 0;
+  let taxAmount = 0;
+  for (const line of lines) {
+    const lineSub = (Number(line.qty) || 0) * (Number(line.price) || 0);
+    subtotal += lineSub;
+    taxAmount += lineSub * (effectiveLineTaxPercent(line, invoiceTaxPercent) / 100);
+  }
+  return { subtotal: round2(subtotal), taxAmount: round2(taxAmount), total: round2(subtotal + taxAmount) };
+};
+
+const withLineAmounts = (lines: LineInput[], invoiceTaxPercent: number, taxRecoverable: boolean) =>
+  lines.map((line) => {
+    const lineSub = (Number(line.qty) || 0) * (Number(line.price) || 0);
+    const rate = effectiveLineTaxPercent(line, invoiceTaxPercent);
+    const taxAmount = round2(lineSub * (rate / 100));
+    const unitCost = taxRecoverable ? round2(line.price) : round2((Number(line.price) || 0) * (1 + rate / 100));
+    return { ...line, taxAmount, unitCost };
+  });
+
+const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined) => {
+  const code = method === "Cash" ? "1000" : "1010";
+  const account = await ChartOfAccountModel.findOne({ ...inTenant(scope), code }).lean();
+  if (!account) {
+    throw new Error(`Chart of Accounts is missing code ${code} for this tenant.`);
+  }
+  return account;
+};
+
+const validateCategories = async (lines: LineInput[], scope: TenantScope): Promise<boolean> => {
+  for (const line of lines) {
+    if (!line.categoryId || !line.name || !Number(line.qty) || line.price == null) return false;
+    const category = await AssetCategoryModel.findOne({ _id: line.categoryId, ...inTenant(scope) }).lean();
+    if (!category) return false;
+  }
+  return true;
+};
+
+const create = async (data: CreateInput, scope: TenantScope, createdBy: string): Promise<Result> => {
+  if (!(await validateCategories(data.lines || [], scope))) {
+    return { errorCode: "category_required", result: null };
+  }
+  const taxRecoverable = data.taxRecoverable !== false;
+  const { subtotal, taxAmount, total } = computeTotals(data.lines, data.taxPercent || 0);
+  const doc = await AssetPurchaseModel.create({
+    purchaseNumber: await generateNumber(scope),
+    supplierId: data.supplierId,
+    date: toDateOnly(data.date),
+    lines: withLineAmounts(data.lines, data.taxPercent || 0, taxRecoverable),
+    subtotal,
+    taxPercent: data.taxPercent || 0,
+    taxAmount,
+    taxRecoverable,
+    total,
+    status: "Draft",
+    posted: false,
+    paymentStatus: "Pending",
+    paymentHistory: [],
+    notes: data.notes || null,
+    currency: data.currency || "SAR",
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    createdBy,
+  });
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
+
+const getAll = async (
+  filter: Record<string, unknown>,
+  page: number,
+  limit: number,
+  options: { search?: string; supplierId?: string; status?: string } = {}
+): Promise<{ totalCount: number; result: assetPurchaseDto[] }> => {
+  const query = {
+    ...filter,
+    ...buildSearchCondition(options.search, ["purchaseNumber", "notes"]),
+    ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId", status: "status" }),
+  };
+  let cursor = AssetPurchaseModel.find(query)
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .sort({ createdAt: -1 });
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  const data = await cursor.lean();
+  const totalCount = await AssetPurchaseModel.countDocuments(query);
+  return { totalCount, result: mapDbListToDtoList(data as any) };
+};
+
+const get = async (id: string, filter: Record<string, unknown>): Promise<assetPurchaseDto | null> => {
+  let cursor = AssetPurchaseModel.findOne({ _id: id, ...filter });
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  const data = await cursor.lean();
+  return data ? mapDbToDto(data as any) : null;
+};
+
+const update = async (id: string, data: Partial<CreateInput>, filter: Record<string, unknown>): Promise<Result> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return { errorCode: "not_found", result: null };
+  if (doc.posted) return { errorCode: "already_posted", result: null };
+
+  if (data.supplierId !== undefined) doc.supplierId = data.supplierId as any;
+  if (data.date !== undefined) doc.date = toDateOnly(data.date);
+  if (data.notes !== undefined) doc.notes = data.notes;
+  if (data.taxRecoverable !== undefined) doc.taxRecoverable = data.taxRecoverable;
+
+  if (data.lines !== undefined) {
+    const scope: TenantScope = {
+      adminId: doc.adminId ? String(doc.adminId) : null,
+      merchantId: doc.merchantId ? String(doc.merchantId) : null,
+    };
+    if (!(await validateCategories(data.lines, scope))) {
+      return { errorCode: "category_required", result: null };
+    }
+    const taxPercent = data.taxPercent ?? doc.taxPercent ?? 0;
+    const taxRecoverable = doc.taxRecoverable !== false;
+    const { subtotal, taxAmount, total } = computeTotals(data.lines, taxPercent);
+    doc.lines = withLineAmounts(data.lines, taxPercent, taxRecoverable) as any;
+    doc.taxPercent = taxPercent;
+    doc.subtotal = subtotal;
+    doc.taxAmount = taxAmount;
+    doc.total = total;
+  } else if (data.taxPercent !== undefined) {
+    doc.taxPercent = data.taxPercent;
+  }
+
+  await doc.save();
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
+
+const post = async (id: string, filter: Record<string, unknown>, actor: string): Promise<Result> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return { errorCode: "not_found", result: null };
+  if (doc.posted) return { errorCode: "already_posted", result: null };
+  if (!doc.lines?.length) return { errorCode: "category_required", result: null };
+
+  const scope: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+  const lines = (doc.lines || []).map((line) => ({
+    name: line.name || "Asset",
+    categoryId: String(line.categoryId),
+    qty: line.qty || 1,
+    price: line.price || 0,
+    taxPercent: line.taxPercent,
+    serialNumber: line.serialNumber || undefined,
+    location: line.location || undefined,
+    usefulLifeYears: line.usefulLifeYears || undefined,
+  }));
+  if (!(await validateCategories(lines, scope))) {
+    return { errorCode: "category_required", result: null };
+  }
+
+  const taxRecoverable = doc.taxRecoverable !== false;
+  const accountsPayable = await ensureAccountsPayable(scope, actor);
+  const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
+  const vatLines = [];
+  let assetDebit = doc.subtotal || 0;
+  if (doc.taxAmount) {
+    if (taxRecoverable) {
+      const vatReceivable = await ensureVatReceivable(scope, actor);
+      vatLines.push({ accountId: String(vatReceivable._id), debit: doc.taxAmount, credit: 0 });
+    } else {
+      assetDebit = round2(assetDebit + (doc.taxAmount || 0));
+    }
+  }
+
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: new Date(),
+    memo: `Asset Purchase ${doc.purchaseNumber}`,
+    lines: [
+      { accountId: String(fixedAssets._id), debit: assetDebit, credit: 0 },
+      ...vatLines,
+      { accountId: String(accountsPayable._id), debit: 0, credit: doc.total || 0 },
+    ],
+  });
+
+  await createFromAssetPurchase(
+    { id: String(doc._id), purchaseNumber: doc.purchaseNumber, date: doc.date },
+    (doc.lines || []).map((line) => ({
+      name: line.name || "Asset",
+      categoryId: String(line.categoryId),
+      qty: line.qty || 1,
+      unitCost: taxRecoverable ? (line.price || 0) : (line.unitCost || line.price || 0),
+      serialNumber: line.serialNumber || undefined,
+      location: line.location || undefined,
+      usefulLifeYears: line.usefulLifeYears || undefined,
+    })),
+    scope,
+    actor,
+    journal?._id ? String(journal._id) : undefined
+  );
+
+  doc.status = "Posted";
+  doc.posted = true;
+  doc.journalEntryId = journal._id as any;
+  await doc.save();
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
+
+const addPayment = async (
+  id: string,
+  data: { date: string; amount: number; method?: string; reference?: string },
+  filter: Record<string, unknown>,
+  createdBy: string
+): Promise<Result> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return { errorCode: "not_found", result: null };
+  if (!doc.posted) return { errorCode: "not_posted", result: null };
+
+  const paidToDate = (doc.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+  const balanceDue = (doc.total || 0) - paidToDate;
+  if (data.amount > balanceDue) return { errorCode: "exceeds_balance", result: null };
+
+  const scope: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+  const accountsPayable = await ensureAccountsPayable(scope, createdBy);
+  const cashOrBank = await getCashOrBankAccount(scope, data.method);
+  await createJournalEntry({
+    tenant: scope,
+    createdBy,
+    date: new Date(data.date),
+    memo: `Payment sent — Asset Purchase ${doc.purchaseNumber}`,
+    lines: [
+      { accountId: String(accountsPayable._id), debit: data.amount, credit: 0 },
+      { accountId: String(cashOrBank._id), debit: 0, credit: data.amount },
+    ],
+  });
+
+  doc.paymentHistory = [
+    ...(doc.paymentHistory || []),
+    { date: toDateOnly(data.date), amount: data.amount, method: data.method || null, reference: data.reference || null },
+  ] as any;
+  const newPaid = paidToDate + data.amount;
+  doc.paymentStatus = newPaid >= (doc.total || 0) ? "Cleared" : "Partial";
+  await doc.save();
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
+
+const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<ErrorCode> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return "not_found";
+  if (doc.posted) return "already_posted";
+  await doc.deleteOne();
+  return "success";
+};
+
+const listOpenPayables = async (
+  filter: Record<string, unknown>,
+  options: { search?: string; supplierId?: string } = {}
+): Promise<
+  {
+    id: string;
+    invoiceNumber: string | null;
+    supplierId: string | null;
+    supplierName: string | null;
+    date: string | null;
+    balanceDue: number;
+    refundDue: number;
+    currency: string;
+    source: "asset_purchase";
+    total: number;
+    paymentStatus: string | null;
+  }[]
+> => {
+  const query = {
+    ...filter,
+    posted: true,
+    ...buildSearchCondition(options.search, ["purchaseNumber"]),
+    ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
+  };
+  let cursor = AssetPurchaseModel.find(query).sort({ date: -1 });
+  cursor = cursor.populate("supplierId", "name") as any;
+  const data = await cursor.lean();
+  const rows = [];
+  for (const raw of data) {
+    const dto = mapDbToDto(raw as any);
+    if ((dto.balanceDue || 0) <= 0) continue;
+    rows.push({
+      id: dto.id,
+      invoiceNumber: dto.purchaseNumber || null,
+      supplierId: dto.supplierId || null,
+      supplierName: dto.supplierName || null,
+      date: dto.date || formatDateOnly(raw.date),
+      balanceDue: dto.balanceDue || 0,
+      refundDue: 0,
+      currency: dto.currency || "SAR",
+      source: "asset_purchase" as const,
+      total: dto.total || 0,
+      paymentStatus: dto.paymentStatus || null,
+    });
+  }
+  return rows;
+};
+
+export { create, getAll, get, update, post, addPayment, deleteByID, listOpenPayables };

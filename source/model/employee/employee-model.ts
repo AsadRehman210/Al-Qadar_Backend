@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IEducation {
   degree_name?: string | null;
@@ -271,5 +272,7 @@ employeeSchema.index({ adminId: 1, merchantId: 1, employeeCode: 1 }, { unique: t
 
 // Serves employee-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 employeeSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+employeeSchema.plugin(auditPlugin);
 
 export const EmployeeModel: Model<IEmployeeModel> = model<IEmployeeModel>("Employee", employeeSchema);

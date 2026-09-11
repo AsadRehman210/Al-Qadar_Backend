@@ -1,5 +1,6 @@
 import { productDto } from "../../dtos/inventory/product-dto";
 import { IProductModel } from "../../../model/inventory/product-model";
+import { mapAudit } from "../../helper/audit";
 
 const populatedCategory = (value: unknown): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -26,7 +27,7 @@ const mapDbToDto = (dbModel: IProductModel, stockInfo?: StockInfo): productDto =
     variantCount: stockInfo?.variantCount ?? null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

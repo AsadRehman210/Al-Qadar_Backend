@@ -1,5 +1,6 @@
 import { budgetDto } from "../../dtos/finance/budget-dto";
 import { IBudgetModel } from "../../../model/finance/budget-model";
+import { mapAudit } from "../../helper/audit";
 
 const populatedField = <T extends Record<string, unknown>>(value: unknown): T | null => {
   return value && typeof value === "object" && "_id" in (value as Record<string, unknown>) ? (value as T) : null;
@@ -18,7 +19,7 @@ const mapDbToDto = (dbModel: IBudgetModel): budgetDto => {
     budgetAmount: dbModel.budgetAmount || 0,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

@@ -107,6 +107,7 @@ export const PERMISSIONS = {
   asset: { ...crud("asset"), import: "asset.import" },
   assetRequest: { ...crud("asset-request"), approve: "asset-request.approve" },
   assetAudit: crud("asset-audit"),
+  assetPurchase: { ...crud("asset-purchase"), status: "asset-purchase.status" },
 
   // Analytics
   hrAnalytics: viewOnly("analytics-hr"),
@@ -227,6 +228,7 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/asset-request": { base: "assetRequest" },
   "/asset-audit": { base: "assetAudit" },
   "/asset": { base: "asset" },
+  "/asset-purchase": { base: "assetPurchase" },
 
   "/analytics/hr": { base: "hrAnalytics", viewOnly: true },
   "/analytics/inventory": { base: "inventoryAnalytics", viewOnly: true },

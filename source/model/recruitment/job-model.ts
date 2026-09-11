@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type JobStatus = "Open" | "On Hold" | "Closed";
 
@@ -54,5 +55,7 @@ jobSchema.index({ adminId: 1, merchantId: 1, jobCode: 1 }, { unique: true });
 
 // Serves job-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 jobSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+jobSchema.plugin(auditPlugin);
 
 export const JobModel: Model<IJobModel> = model<IJobModel>("Job", jobSchema);

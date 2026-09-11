@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type AmountMode = "fixed" | "pct_basic" | "pct_gross";
 
@@ -36,6 +37,8 @@ const specialPaymentTypeSchema: Schema<ISpecialPaymentTypeModel> = new Schema(
 
 // Serves special-payment-type-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 specialPaymentTypeSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+specialPaymentTypeSchema.plugin(auditPlugin);
 
 export const SpecialPaymentTypeModel: Model<ISpecialPaymentTypeModel> = model<ISpecialPaymentTypeModel>(
   "SpecialPaymentType",

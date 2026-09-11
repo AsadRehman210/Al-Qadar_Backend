@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { create, getAll, get } from "../../controller/warehouse/stock-issue-controller";
+import { create, getAll, get, reverse } from "../../controller/warehouse/stock-issue-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -12,6 +12,7 @@ const canRead = requireRole(AccountRole.super_admin, AccountRole.admin, AccountR
 stockIssueRoute
   .post("/", verifyToken, canWrite, create)
   .get("/", verifyToken, canRead, getAll)
+  .post("/:id/reverse", verifyToken, canWrite, reverse)
   .get("/:id", verifyToken, canRead, get);
 
 export default stockIssueRoute;

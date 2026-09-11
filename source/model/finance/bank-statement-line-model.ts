@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 // A line the user entered/imported from the bank's own statement — matched
 // by hand against that account's real Ledger lines (see ledger-service's
@@ -40,6 +41,8 @@ const bankStatementLineSchema: Schema<IBankStatementLineModel> = new Schema(
 
 // Serves bank-statement-line-service.ts's getAll list (tenant-scoped, sorted date:-1,_id:-1).
 bankStatementLineSchema.index({ adminId: 1, merchantId: 1, date: -1, _id: -1 });
+
+bankStatementLineSchema.plugin(auditPlugin);
 
 export const BankStatementLineModel: Model<IBankStatementLineModel> = model<IBankStatementLineModel>(
   "BankStatementLine",

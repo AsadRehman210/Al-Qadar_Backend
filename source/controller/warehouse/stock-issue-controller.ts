@@ -36,6 +36,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search?: string;
       warehouseId?: string;
       issueType?: string;
+      status?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
@@ -45,6 +46,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search: query.search,
       warehouseId: query.warehouseId,
       issueType: query.issueType,
+      status: query.status,
     });
 
     if (!result.result.length) {
@@ -71,4 +73,25 @@ const get = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, get };
+const reverse = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await stockIssueService.reverse(req.params.id, filter, user.id);
+
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_STOCK_ISSUE_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "invalid_status") {
+      return res.json(error(Messages.MSG_INVALID_STOCK_ISSUE_STATUS, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "missing_batch") {
+      return res.json(error(Messages.MSG_STOCK_ISSUE_MISSING_BATCH, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { create, getAll, get, reverse };

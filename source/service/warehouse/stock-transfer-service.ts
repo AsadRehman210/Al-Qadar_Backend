@@ -1,6 +1,7 @@
 import { StockTransferModel } from "../../model/warehouse/stock-transfer-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
+import { VariantModel } from "../../model/inventory/variant-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { stockTransferDto } from "../../utility/dtos/warehouse/stock-transfer-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/stock-transfer-mapper";
@@ -13,6 +14,7 @@ const POPULATE: [string, string][] = [
   ["fromWarehouseId", "name"],
   ["toWarehouseId", "name"],
   ["items.variantId", "variantName sku"],
+  ["items.batchId", "batchNo expiryDate remainingQty unitCost"],
 ];
 
 const populateAll = async (doc: any) => {
@@ -29,6 +31,7 @@ export interface StockTransferListOptions {
 
 interface TransferItemInput {
   variantId: string;
+  batchId: string;
   qty: number;
 }
 
@@ -44,6 +47,12 @@ export interface TransferShortage {
   variantId: string;
   available: number;
   requested: number;
+  sku?: string | null;
+  variantName?: string | null;
+  productName?: string | null;
+  batchId?: string | null;
+  batchNo?: string | null;
+  expiryDate?: string | null;
 }
 
 interface StockTransferResult {
@@ -52,12 +61,125 @@ interface StockTransferResult {
   shortages?: TransferShortage[];
 }
 
+type UpdateStockTransferInput = CreateStockTransferInput;
+
 const generateTransferNo = async (tenant: TenantScope): Promise<string> => {
   const count = await StockTransferModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
   return `TRF-${String(count + 1).padStart(6, "0")}`;
 };
 
+const shortageLabel = (s: TransferShortage): string => {
+  const name = [s.productName, s.variantName].filter(Boolean).join(" — ") || s.sku || s.variantId;
+  const skuPart = s.sku ? ` (${s.sku})` : "";
+  const batchPart = s.batchId
+    ? ` [batch ${s.batchNo || s.expiryDate || s.batchId}${s.expiryDate && s.batchNo ? ` · exp ${s.expiryDate}` : ""}]`
+    : "";
+  return `${name}${skuPart}${batchPart}`;
+};
+
+/** Human-readable insufficient-stock message naming each short product/batch. */
+const formatShortageMessage = (shortages: TransferShortage[]): string => {
+  if (!shortages?.length) return "Insufficient stock available for this action.";
+  const details = shortages
+    .map((s) => `${shortageLabel(s)} — available ${s.available}, requested ${s.requested}`)
+    .join("; ");
+  return `Insufficient stock available: ${details}`;
+};
+
+const enrichShortageVariants = async (shortages: TransferShortage[]): Promise<void> => {
+  if (!shortages.length) return;
+  const variantIds = [...new Set(shortages.map((s) => s.variantId).filter(Boolean))];
+  if (!variantIds.length) return;
+  const variants = await VariantModel.find({ _id: { $in: variantIds } })
+    .populate("productId", "productName")
+    .select("sku variantName productId")
+    .lean();
+  const byId = new Map(variants.map((v: any) => [String(v._id), v]));
+  for (const s of shortages) {
+    const v = byId.get(s.variantId);
+    if (!v) continue;
+    s.sku = v.sku || null;
+    s.variantName = v.variantName || null;
+    s.productName = (v.productId as any)?.productName || null;
+  }
+};
+
+/**
+ * Warehouse-level + per-batch shortage checks. Every line must pin a batch
+ * in the source warehouse; qty is validated against that batch's remainingQty
+ * (sibling lines sharing a batch are summed).
+ */
+const findShortages = async (
+  scope: TenantScope,
+  fromWarehouseId: string,
+  items: TransferItemInput[]
+): Promise<TransferShortage[]> => {
+  const availableMap = await getStockMapForWarehouse(
+    { adminId: scope.adminId, merchantId: scope.merchantId },
+    String(fromWarehouseId)
+  );
+  const requestedByVariant = new Map<string, number>();
+  for (const item of items || []) {
+    const variantId = String(item.variantId);
+    const qty = Number(item.qty) || 0;
+    requestedByVariant.set(variantId, (requestedByVariant.get(variantId) || 0) + qty);
+  }
+  const shortages: TransferShortage[] = [];
+  for (const [variantId, requested] of requestedByVariant) {
+    const available = availableMap.get(variantId) || 0;
+    if (requested > available) {
+      shortages.push({ variantId, available, requested });
+    }
+  }
+
+  const requestedByBatch = new Map<string, number>();
+  for (const item of items || []) {
+    if (!item.batchId) {
+      shortages.push({
+        variantId: String(item.variantId),
+        available: 0,
+        requested: Number(item.qty) || 0,
+        batchId: null,
+      });
+      continue;
+    }
+    const batchId = String(item.batchId);
+    requestedByBatch.set(batchId, (requestedByBatch.get(batchId) || 0) + (Number(item.qty) || 0));
+  }
+
+  if (requestedByBatch.size) {
+    const batches = await StockBatchModel.find({ _id: { $in: Array.from(requestedByBatch.keys()) } }).lean();
+    const batchById = new Map(batches.map((b) => [String(b._id), b]));
+    for (const [batchId, requested] of requestedByBatch) {
+      const batch = batchById.get(batchId);
+      const sameWarehouse = batch && String(batch.warehouseId) === String(fromWarehouseId);
+      const sameVariantOk = !batch
+        ? false
+        : items.some(
+            (it) =>
+              String(it.batchId) === batchId &&
+              String(it.variantId) === String(batch.variantId)
+          );
+      const available = batch && sameWarehouse && sameVariantOk ? Number(batch.remainingQty) || 0 : 0;
+      if (requested > available) {
+        shortages.push({
+          variantId: batch?.variantId ? String(batch.variantId) : "",
+          available,
+          requested,
+          batchId,
+          batchNo: batch?.batchNo || null,
+          expiryDate: batch?.expiryDate ? String(batch.expiryDate).slice(0, 10) : null,
+        });
+      }
+    }
+  }
+
+  await enrichShortageVariants(shortages);
+  return shortages;
+};
+
 // Creating a transfer has no stock effect yet — it only moves once approved.
+// Still reject if source warehouse cannot cover requested qty (same rule as approve).
 const create = async (
   data: CreateStockTransferInput,
   scope: TenantScope,
@@ -73,6 +195,11 @@ const create = async (
   ]);
   if (!fromWarehouse || !toWarehouse) {
     return { errorCode: "warehouse_not_found", result: null };
+  }
+
+  const shortages = await findShortages(scope, data.fromWarehouseId, data.items || []);
+  if (shortages.length) {
+    return { errorCode: "insufficient_stock", result: null, shortages };
   }
 
   const transferNo = await generateTransferNo(scope);
@@ -124,41 +251,69 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<stockTr
   return data ? mapDbToDto(data) : null;
 };
 
-// FEFO-consumes qty out of whatever batches this variant/warehouse actually
-// has (earliest expiry first), so the batch total always agrees with the
-// aggregate StockLevel this same approve() call is about to subtract from —
-// the exact desync class of bug fixed on Credit/Debit Note this session.
-// Returns what it could actually pull, for the caller to build the
-// destination batch from (weighted-average cost, earliest expiry carried over).
-const consumeFefo = async (
-  variantId: string,
-  warehouseId: string,
-  qty: number
-): Promise<{ consumedQty: number; avgUnitCost: number; earliestExpiry: Date | null }> => {
-  const batches = await StockBatchModel.find({ variantId, warehouseId, remainingQty: { $gt: 0 } }).sort({ expiryDate: 1 }).lean();
-  let remaining = qty;
-  let totalCost = 0;
-  let earliestExpiry: Date | null = null;
-  for (const batch of batches) {
-    if (remaining <= 0) break;
-    const take = Math.min(Number(batch.remainingQty) || 0, remaining);
-    if (take <= 0) continue;
-    await consumeBatch(String(batch._id), take);
-    totalCost += take * (Number(batch.unitCost) || 0);
-    if (batch.expiryDate && (!earliestExpiry || batch.expiryDate < earliestExpiry)) earliestExpiry = batch.expiryDate;
-    remaining -= take;
+// Pending transfers only — once approved, stock has already moved.
+const update = async (
+  id: string,
+  data: UpdateStockTransferInput,
+  filter: Record<string, unknown>
+): Promise<StockTransferResult> => {
+  const transfer = await StockTransferModel.findOne({ _id: id, ...filter });
+  if (!transfer) return { errorCode: "not_found", result: null };
+  if (transfer.status !== "Pending") return { errorCode: "invalid_status", result: null };
+
+  if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
+    return { errorCode: "same_warehouse", result: null };
   }
-  const consumedQty = qty - remaining;
-  return { consumedQty, avgUnitCost: consumedQty > 0 ? totalCost / consumedQty : 0, earliestExpiry };
+
+  const [fromWarehouse, toWarehouse] = await Promise.all([
+    WarehouseModel.findOne({
+      _id: data.fromWarehouseId,
+      adminId: transfer.adminId,
+      merchantId: transfer.merchantId,
+    }).lean(),
+    WarehouseModel.findOne({
+      _id: data.toWarehouseId,
+      adminId: transfer.adminId,
+      merchantId: transfer.merchantId,
+    }).lean(),
+  ]);
+  if (!fromWarehouse || !toWarehouse) {
+    return { errorCode: "warehouse_not_found", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: transfer.adminId ? String(transfer.adminId) : null,
+    merchantId: transfer.merchantId ? String(transfer.merchantId) : null,
+  };
+  const shortages = await findShortages(scope, data.fromWarehouseId, data.items || []);
+  if (shortages.length) {
+    return { errorCode: "insufficient_stock", result: null, shortages };
+  }
+
+  transfer.fromWarehouseId = data.fromWarehouseId as any;
+  transfer.toWarehouseId = data.toWarehouseId as any;
+  transfer.date = toDateOnly(data.date) as any;
+  transfer.notes = data.notes || null;
+  transfer.items = data.items as any;
+  await transfer.save();
+  await populateAll(transfer);
+  return { errorCode: "success", result: mapDbToDto(transfer) };
 };
 
-// Approve: subtract from source, add to destination — via the one adjustStock
-// choke point, so both legs write their own audit trail. Guarded to only
-// ever run once (Pending -> Completed). Stock sufficiency is checked against
-// the source warehouse first — previously this fabricated stock system-wide
-// (destination always got the full requested qty even when the source only
-// had a fraction of it, since adjustStock's subtract silently floors at 0
-// instead of failing).
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<{ errorCode: "success" | "not_found" | "invalid_status" }> => {
+  const transfer = await StockTransferModel.findOne({ _id: id, ...filter });
+  if (!transfer) return { errorCode: "not_found" };
+  if (transfer.status !== "Pending") return { errorCode: "invalid_status" };
+  await StockTransferModel.deleteOne({ _id: id, ...filter });
+  return { errorCode: "success" };
+};
+
+// Approve: subtract from source, add to destination — via adjustStock for
+// warehouse totals, and consumeBatch for the user-selected source batch so
+// the destination inherits that batch's cost/expiry (not a silent FEFO pick).
 const approve = async (
   id: string,
   filter: Record<string, unknown>,
@@ -177,22 +332,23 @@ const approve = async (
     merchantId: transfer.merchantId ? String(transfer.merchantId) : null,
   };
 
-  const availableMap = await getStockMapForWarehouse(
-    { adminId: scope.adminId, merchantId: scope.merchantId },
-    String(transfer.fromWarehouseId)
+  const shortages = await findShortages(
+    scope,
+    String(transfer.fromWarehouseId),
+    (transfer.items || []).map((item: any) => ({
+      variantId: String(item.variantId),
+      batchId: item.batchId ? String(item.batchId) : "",
+      qty: Number(item.qty) || 0,
+    }))
   );
-  const shortages: TransferShortage[] = [];
-  for (const item of transfer.items || []) {
-    const available = availableMap.get(String(item.variantId)) || 0;
-    if (item.qty > available) {
-      shortages.push({ variantId: String(item.variantId), available, requested: item.qty });
-    }
-  }
   if (shortages.length) {
     return { errorCode: "insufficient_stock", result: null, shortages };
   }
 
   for (const item of transfer.items || []) {
+    const batchId = item.batchId ? String(item.batchId) : "";
+    const batch = batchId ? await StockBatchModel.findById(batchId).lean() : null;
+
     await adjustStock(
       scope,
       String(item.variantId),
@@ -212,22 +368,15 @@ const approve = async (
       approvedBy
     );
 
-    const { consumedQty, avgUnitCost, earliestExpiry } = await consumeFefo(
-      String(item.variantId),
-      String(transfer.fromWarehouseId),
-      item.qty
-    );
-    // A new batch at the destination for whatever was actually traceable to
-    // a source batch — carries the blended cost/earliest expiry forward
-    // instead of losing FEFO tracking for transferred stock entirely.
-    if (consumedQty > 0) {
+    if (batchId) {
+      await consumeBatch(batchId, item.qty);
       await addStockBatch(
         {
           variantId: String(item.variantId),
           warehouseId: String(transfer.toWarehouseId),
-          qty: consumedQty,
-          unitCost: avgUnitCost,
-          expiryDate: earliestExpiry ? earliestExpiry.toISOString() : undefined,
+          qty: item.qty,
+          unitCost: Number(batch?.unitCost) || 0,
+          expiryDate: batch?.expiryDate ? new Date(batch.expiryDate).toISOString() : undefined,
           sourceType: "Stock Transfer",
           sourceRef: transfer.transferNo || undefined,
         },
@@ -244,4 +393,4 @@ const approve = async (
   return { errorCode: "success", result: mapDbToDto(transfer) };
 };
 
-export { create, getAll, get, approve };
+export { create, getAll, get, update, deleteByID, approve, formatShortageMessage };

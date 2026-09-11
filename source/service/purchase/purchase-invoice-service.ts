@@ -1,16 +1,19 @@
 import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
+import { SupplierModel } from "../../model/purchase/supplier-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { purchaseInvoiceDto } from "../../utility/dtos/purchase/purchase-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/purchase/purchase-invoice-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { sumOpeningPayments } from "../../utility/helper/supplier-balance";
 import { adjustStock, getStockByVariant } from "../warehouse/stock-level-service";
 import { updateCostWeightedAverage } from "../inventory/variant-service";
 import { addStockBatch, updateBatchExpiryBySource } from "../inventory/stock-batch-service";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsPayable, ensureVatReceivable, ensureInventory } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
+import { listOpenPayables as listAssetPurchasePayables } from "../asset/asset-purchase-service";
 
 const POPULATE: [string, string][] = [
   ["supplierId", "name"],
@@ -317,10 +320,9 @@ const getRecoverableTaxReport = async (
 
 // The real Accounts Payable view — every Purchase Invoice actually still
 // owed to the supplier (balanceDue > 0) or owing a refund back from them
-// (refundDue > 0), computed fresh off the same balanceDue/refundDue this
-// session already built for the Detail page and list — not a separate
-// manually-entered "Vendor Bill" record type. Mirrors Sale Invoice's own
-// getReceivables exactly.
+// (refundDue > 0), plus any unpaid supplier opening balance, computed fresh
+// — not a separate manually-entered "Vendor Bill" record type. Mirrors Sale
+// Invoice's own getReceivables exactly.
 const getPayables = async (
   filter: Record<string, unknown>,
   page: number,
@@ -333,24 +335,72 @@ const getPayables = async (
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
 
-  let cursor = PurchaseInvoiceModel.find(query).sort({ date: 1 });
+  let cursor = PurchaseInvoiceModel.find(query).sort({ date: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
   const data = await cursor.lean();
 
   const mapped = mapDbListToDtoList(data);
   const debitedByInvoice = await getDebitedAmounts(mapped.map((r) => r.id));
-  for (const dto of mapped) applyReturnFigures(dto, debitedByInvoice.get(dto.id) || 0);
+  for (const dto of mapped) {
+    applyReturnFigures(dto, debitedByInvoice.get(dto.id) || 0);
+    dto.source = "invoice";
+  }
 
   const open = mapped.filter((d) => (d.balanceDue || 0) > 0 || (d.refundDue || 0) > 0);
-  // Summing already-rounded per-invoice values can still drift a hair off —
-  // rounded again after the sum, same reasoning as Sale Invoice's identical fix.
-  const totalBalanceDue = round2(open.reduce((sum, d) => sum + (d.balanceDue || 0), 0));
-  const totalRefundDue = round2(open.reduce((sum, d) => sum + (d.refundDue || 0), 0));
+
+  // Opening-balance AP that has no purchase invoice to hang on.
+  const supplierQuery: Record<string, unknown> = {
+    ...filter,
+    openingBalance: { $gt: 0 },
+    ...buildExactFilters(options as Record<string, unknown>, { supplierId: "_id" }),
+  };
+  if (options.search) {
+    Object.assign(supplierQuery, buildSearchCondition(options.search, ["name", "phone"]));
+  }
+  // When search looks like an invoice number only, skip opening rows unless
+  // the term also matches a supplier (handled by name/phone search above).
+  // If search was only for invoiceNumber on PIs, still include opening when
+  // supplier name matches OR when there is no search / supplierId filter.
+  const suppliers = await SupplierModel.find(supplierQuery)
+    .select("name openingBalance openingPaymentHistory createdAt")
+    .lean();
+
+  const openingRows: purchaseInvoiceDto[] = [];
+  for (const s of suppliers) {
+    const remaining = round2((Number(s.openingBalance) || 0) - sumOpeningPayments(s.openingPaymentHistory));
+    if (remaining <= 0) continue;
+    if (options.supplierId && String(s._id) !== String(options.supplierId)) continue;
+    openingRows.push({
+      id: `opening-${s._id}`,
+      invoiceNumber: "Opening balance",
+      supplierId: String(s._id),
+      supplierName: s.name || null,
+      date: formatDateOnly(s.createdAt),
+      balanceDue: remaining,
+      refundDue: 0,
+      currency: "SAR",
+      source: "opening",
+      total: remaining,
+      paymentStatus: "Pending",
+    });
+  }
+
+  const assetRows = await listAssetPurchasePayables(filter, options);
+
+  // Newest first — latest payable (invoice, asset purchase or opening) on top.
+  const merged = [...openingRows, ...open, ...assetRows].sort((a, b) => {
+    const ad = a.date || "";
+    const bd = b.date || "";
+    return String(bd).localeCompare(String(ad));
+  });
+
+  const totalBalanceDue = round2(merged.reduce((sum, d) => sum + (d.balanceDue || 0), 0));
+  const totalRefundDue = round2(merged.reduce((sum, d) => sum + (d.refundDue || 0), 0));
 
   const startIndex = (page - 1) * limit;
-  const result = open.slice(startIndex, startIndex + limit);
+  const result = merged.slice(startIndex, startIndex + limit);
 
-  return { totalCount: open.length, totalBalanceDue, totalRefundDue, result };
+  return { totalCount: merged.length, totalBalanceDue, totalRefundDue, result };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<purchaseInvoiceDto | null> => {

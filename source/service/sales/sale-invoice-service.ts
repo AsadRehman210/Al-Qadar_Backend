@@ -1,5 +1,6 @@
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
+import { CustomerModel } from "../../model/sales/customer-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -7,6 +8,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { saleInvoiceDto } from "../../utility/dtos/sales/sale-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/sale-invoice-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { sumOpeningPayments } from "../../utility/helper/customer-balance";
 import { adjustStock, getStockMapForWarehouse } from "../warehouse/stock-level-service";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { createJournalEntry } from "../finance/journal-service";
@@ -126,6 +128,9 @@ interface CreateSaleInvoiceInput {
   receiverName?: string;
   products: SaleLineInput[];
   taxPercent?: number;
+  // Recoverable (true, default) vs non-recoverable (false) — same flag as
+  // Quotation / Purchase Invoice.
+  taxRecoverable?: boolean;
   shippingAddress?: string;
   deliveryDate: string;
   notes?: string;
@@ -366,6 +371,7 @@ const create = async (
     subtotal,
     taxPercent: data.taxPercent || 0,
     taxAmount,
+    taxRecoverable: data.taxRecoverable !== false,
     total,
     shippingAddress: data.shippingAddress || null,
     deliveryDate: toDateOnly(data.deliveryDate),
@@ -481,12 +487,10 @@ const getCollectedTaxReport = async (
 };
 
 // The real Accounts Receivable view — every Sale Invoice actually still
-// owed on (balanceDue > 0) or owing a refund back (refundDue > 0), computed
-// fresh off the same balanceDue/refundDue this session already built for
-// the Detail page and list, not a separate manually-entered "Customer
-// Invoice" record type. Filtering happens after the return-figures pass
-// since balanceDue/refundDue only exist once credits are factored in — not
-// expressible as a single Mongo query condition.
+// owed on (balanceDue > 0) or owing a refund back (refundDue > 0), plus any
+// uncollected customer opening balance — not a separate manually-entered
+// "Customer Invoice" record type. Filtering happens after the return-figures
+// pass since balanceDue/refundDue only exist once credits are factored in.
 const getReceivables = async (
   filter: Record<string, unknown>,
   page: number,
@@ -500,25 +504,65 @@ const getReceivables = async (
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
   };
 
-  let cursor = SaleInvoiceModel.find(query).sort({ createdAt: 1 });
+  let cursor = SaleInvoiceModel.find(query).sort({ createdAt: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
   const data = await cursor.lean();
 
   const mapped = mapDbListToDtoList(data);
   const creditedByInvoice = await getCreditedAmounts(mapped.map((r) => r.id));
-  for (const dto of mapped) applyReturnFigures(dto, creditedByInvoice.get(dto.id) || 0);
+  for (const dto of mapped) {
+    applyReturnFigures(dto, creditedByInvoice.get(dto.id) || 0);
+    dto.source = "invoice";
+  }
 
   const open = mapped.filter((d) => (d.balanceDue || 0) > 0 || (d.refundDue || 0) > 0);
-  // Summing already-rounded per-invoice values can still drift a hair off
-  // (binary float addition, same class as round2 fixes elsewhere) — rounded
-  // again after the sum so the summary cards never show e.g. 3533.7000000000003.
-  const totalBalanceDue = round2(open.reduce((sum, d) => sum + (d.balanceDue || 0), 0));
-  const totalRefundDue = round2(open.reduce((sum, d) => sum + (d.refundDue || 0), 0));
+
+  const customerQuery: Record<string, unknown> = {
+    ...filter,
+    openingBalance: { $gt: 0 },
+    ...buildExactFilters(options as Record<string, unknown>, { customerId: "_id" }),
+  };
+  if (options.search) {
+    Object.assign(customerQuery, buildSearchCondition(options.search, ["name", "phone"]));
+  }
+  const customers = await CustomerModel.find(customerQuery)
+    .select("name openingBalance openingPaymentHistory createdAt")
+    .lean();
+
+  const openingRows: saleInvoiceDto[] = [];
+  for (const c of customers) {
+    const remaining = round2((Number(c.openingBalance) || 0) - sumOpeningPayments(c.openingPaymentHistory));
+    if (remaining <= 0) continue;
+    if (options.customerId && String(c._id) !== String(options.customerId)) continue;
+    openingRows.push({
+      id: `opening-${c._id}`,
+      invoiceNumber: "Opening balance",
+      customerId: String(c._id),
+      customerName: c.name || null,
+      date: formatDateOnly(c.createdAt),
+      balanceDue: remaining,
+      refundDue: 0,
+      currency: "SAR",
+      source: "opening",
+      total: remaining,
+      paymentStatus: "Pending",
+    });
+  }
+
+  // Newest first — latest receivable (invoice or opening balance) on top.
+  const merged = [...openingRows, ...open].sort((a, b) => {
+    const ad = a.date || "";
+    const bd = b.date || "";
+    return String(bd).localeCompare(String(ad));
+  });
+
+  const totalBalanceDue = round2(merged.reduce((sum, d) => sum + (d.balanceDue || 0), 0));
+  const totalRefundDue = round2(merged.reduce((sum, d) => sum + (d.refundDue || 0), 0));
 
   const startIndex = (page - 1) * limit;
-  const result = open.slice(startIndex, startIndex + limit);
+  const result = merged.slice(startIndex, startIndex + limit);
 
-  return { totalCount: open.length, totalBalanceDue, totalRefundDue, result };
+  return { totalCount: merged.length, totalBalanceDue, totalRefundDue, result };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<saleInvoiceDto | null> => {
@@ -607,6 +651,7 @@ const update = async (
   if (data.shippingAddress !== undefined) invoice.shippingAddress = data.shippingAddress;
   if (data.deliveryDate !== undefined) invoice.deliveryDate = data.deliveryDate ? toDateOnly(data.deliveryDate) : null;
   if (data.notes !== undefined) invoice.notes = data.notes;
+  if (data.taxRecoverable !== undefined) invoice.taxRecoverable = data.taxRecoverable !== false;
   if (data.products !== undefined) {
     const effectiveTaxPercent = data.taxPercent ?? invoice.taxPercent ?? 0;
     const products = await buildProducts(data.products, effectiveTaxPercent);

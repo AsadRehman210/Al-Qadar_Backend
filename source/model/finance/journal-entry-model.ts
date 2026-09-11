@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IJournalLine {
   accountId: mongoose.Types.ObjectId;
@@ -49,6 +50,8 @@ const journalEntrySchema: Schema<IJournalEntryModel> = new Schema(
 
 // Serves journal-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 journalEntrySchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+journalEntrySchema.plugin(auditPlugin);
 
 export const JournalEntryModel: Model<IJournalEntryModel> = model<IJournalEntryModel>(
   "JournalEntry",

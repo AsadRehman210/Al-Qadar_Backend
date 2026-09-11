@@ -1,5 +1,6 @@
 import { roleDto } from "../../dtos/role/role-dto";
 import { IRoleModel } from "../../../model/role/role-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IRoleModel & { userCount?: number }): roleDto => {
   return {
@@ -10,7 +11,7 @@ const mapDbToDto = (dbModel: IRoleModel & { userCount?: number }): roleDto => {
     userCount: typeof dbModel.userCount === "number" ? dbModel.userCount : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

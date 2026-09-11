@@ -1,5 +1,6 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { AccountRole, AccountStatus } from "../../utility/helper/constants/enum";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IAccountModel extends Document {
   name?: string | null;
@@ -25,6 +26,9 @@ export interface IAccountModel extends Document {
   // never sets this directly; it inherits its parent Admin's value (see
   // getTenantThemeColor in account-service.ts).
   themeColor?: string | null;
+  // Tenant logo relative path (e.g. uploads/logos/123-acme.png). Served from
+  // /uploads. Set on Admin/Merchant create/update; shown in that portal.
+  logoUrl?: string | null;
   createdBy?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   failed_attempts?: number | null;
@@ -114,6 +118,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       type: String,
       default: null,
     },
+    logoUrl: {
+      type: String,
+      default: null,
+    },
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "Account",
@@ -180,6 +188,8 @@ accountSchema.index({ role: 1, _id: -1 });
 // Serves merchant-service.ts's getAll when narrowed to one Admin's own
 // merchants (role:'merchant', adminId set), sorted _id:-1.
 accountSchema.index({ role: 1, adminId: 1, _id: -1 });
+
+accountSchema.plugin(auditPlugin);
 
 export const AccountModel: Model<IAccountModel> = model<IAccountModel>(
   "Account",

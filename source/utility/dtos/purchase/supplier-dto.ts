@@ -23,8 +23,15 @@ export interface supplierDto {
   branchCode?: string | null;
   swift?: string | null;
   openingBalance?: number | null;
+  openingBalancePaid?: number | null;
+  remainingOpeningBalance?: number | null;
+  openingBalanceLocked?: boolean;
   status?: string | null;
   currentBalance?: number | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }

@@ -8,6 +8,7 @@ import {
   assetDocumentDto,
 } from "../../dtos/asset/asset-dto";
 import { IAssetModel } from "../../../model/asset/asset-model";
+import { mapAudit } from "../../helper/audit";
 
 const populatedField = <T extends Record<string, unknown>>(value: unknown): T | null => {
   return value && typeof value === "object" && "_id" in (value as Record<string, unknown>) ? (value as T) : null;
@@ -114,9 +115,14 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
     locationHistory,
     documents,
     acquisitionJournalEntryId: dbModel.acquisitionJournalEntryId ? String(dbModel.acquisitionJournalEntryId) : null,
+    purchaseInvoiceId: dbModel.purchaseInvoiceId ? String(dbModel.purchaseInvoiceId) : null,
+    assetPurchaseId: dbModel.assetPurchaseId ? String(dbModel.assetPurchaseId) : null,
+    postedDepreciationAmount: dbModel.postedDepreciationAmount || 0,
+    lastDepreciationMonth: dbModel.lastDepreciationMonth || null,
+    lastAuditStatus: dbModel.lastAuditStatus || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

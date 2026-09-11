@@ -16,6 +16,7 @@ import {
 } from "../../controller/merchant/merchant-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
+import { logoUpload } from "../../../middleware/multer";
 import { AccountRole } from "../../utility/helper/constants/enum";
 
 const merchantRoute = Router();
@@ -24,7 +25,7 @@ const merchantRoute = Router();
 // parent Admin). An Admin may create a Merchant too, but the service layer
 // forces it under themselves regardless of what's in the request body.
 // A Merchant has no route to create anyone — there is none here to hit.
-merchantRoute.post("/", verifyToken, requireRole(AccountRole.super_admin, AccountRole.admin), create);
+merchantRoute.post("/", verifyToken, requireRole(AccountRole.super_admin, AccountRole.admin), logoUpload, create);
 
 // List/read — an Admin sees only its own merchants, a Super Admin sees all
 // (or one Admin's via ?adminId=), enforced in the service layer.
@@ -34,7 +35,7 @@ merchantRoute.get("/:id", verifyToken, requireRole(AccountRole.super_admin, Acco
 
 // Same permission shape as create — a Super Admin may edit any Merchant, an
 // Admin only ever its own (enforced in the service layer, not just here).
-merchantRoute.put("/:id", verifyToken, requireRole(AccountRole.super_admin, AccountRole.admin), update);
+merchantRoute.put("/:id", verifyToken, requireRole(AccountRole.super_admin, AccountRole.admin), logoUpload, update);
 
 // Link/unlink/activate/deactivate are Super Admin-only platform actions —
 // an Admin does not get to re-parent or (de)activate a Merchant, even its own.

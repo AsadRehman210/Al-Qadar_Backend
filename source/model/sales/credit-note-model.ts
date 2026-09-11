@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type CreditNoteStatus = "Draft" | "Approved" | "Applied" | "Voided";
 
@@ -94,5 +95,7 @@ const creditNoteSchema: Schema<ICreditNoteModel> = new Schema(
 
 // Serves credit-note-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 creditNoteSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+creditNoteSchema.plugin(auditPlugin);
 
 export const CreditNoteModel: Model<ICreditNoteModel> = model<ICreditNoteModel>("CreditNote", creditNoteSchema);

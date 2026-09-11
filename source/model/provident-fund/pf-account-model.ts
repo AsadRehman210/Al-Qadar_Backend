@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export interface IPFAccountModel extends Document {
   employeeId?: mongoose.Types.ObjectId | null;
@@ -37,5 +38,7 @@ const pfAccountSchema: Schema<IPFAccountModel> = new Schema(
 );
 
 pfAccountSchema.index({ adminId: 1, merchantId: 1, employeeId: 1 }, { unique: true });
+
+pfAccountSchema.plugin(auditPlugin);
 
 export const PFAccountModel: Model<IPFAccountModel> = model<IPFAccountModel>("PFAccount", pfAccountSchema);

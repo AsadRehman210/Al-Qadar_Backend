@@ -1,6 +1,7 @@
 import { debitNoteDto } from "../../dtos/purchase/debit-note-dto";
 import { IDebitNoteModel } from "../../../model/purchase/debit-note-model";
 import { formatDateOnly } from "../../helper/date-only";
+import { mapAudit } from "../../helper/audit";
 
 const populated = (value: unknown, nameField: string): { id: string | null; name: string | null } => {
   const doc = value as Record<string, unknown> | null;
@@ -52,6 +53,7 @@ const mapDbToDto = (dbModel: IDebitNoteModel): debitNoteDto => {
     notes: dbModel.notes || null,
     approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,
     stockApplied: dbModel.stockApplied ?? false,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

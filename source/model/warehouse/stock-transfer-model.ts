@@ -1,9 +1,13 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type StockTransferStatus = "Pending" | "Completed" | "Cancelled";
 
 export interface IStockTransferItem {
   variantId: mongoose.Types.ObjectId;
+  // Which source-warehouse batch this line pulls from — required so transfers
+  // don't silently FEFO-pick a different batch than the user intended.
+  batchId: mongoose.Types.ObjectId;
   qty: number;
 }
 
@@ -26,6 +30,7 @@ export interface IStockTransferModel extends Document {
 const itemSchema = new Schema<IStockTransferItem>(
   {
     variantId: { type: Schema.Types.ObjectId, ref: "Variant", required: true },
+    batchId: { type: Schema.Types.ObjectId, ref: "StockBatch", required: true },
     qty: { type: Number, required: true },
   },
   { _id: false }
@@ -53,6 +58,8 @@ const stockTransferSchema: Schema<IStockTransferModel> = new Schema(
 
 // Serves stock-transfer-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 stockTransferSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+
+stockTransferSchema.plugin(auditPlugin);
 
 export const StockTransferModel: Model<IStockTransferModel> = model<IStockTransferModel>(
   "StockTransfer",

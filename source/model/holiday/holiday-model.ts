@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type HolidayType = "Public" | "Company" | "Optional";
 
@@ -34,5 +35,7 @@ const holidaySchema: Schema<IHolidayModel> = new Schema(
 
 // Serves holiday-service.ts's getAll list (tenant-scoped, sorted date:1).
 holidaySchema.index({ adminId: 1, merchantId: 1, date: 1 });
+
+holidaySchema.plugin(auditPlugin);
 
 export const HolidayModel: Model<IHolidayModel> = model<IHolidayModel>("Holiday", holidaySchema);

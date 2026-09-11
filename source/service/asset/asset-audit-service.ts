@@ -1,5 +1,6 @@
 import { AssetAuditModel } from "../../model/asset/asset-audit-model";
 import { AssetModel } from "../../model/asset/asset-model";
+import { applyAuditResults } from "./asset-service";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { assetAuditDto } from "../../utility/dtos/asset/asset-audit-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-audit-mapper";
@@ -101,6 +102,10 @@ const complete = async (id: string, filter: Record<string, unknown>): Promise<As
   }
   audit.status = "Completed";
   audit.completedAt = new Date();
+  await applyAuditResults(audit.results || [], {
+    adminId: audit.adminId,
+    merchantId: audit.merchantId,
+  });
   await audit.save();
   await populateAll(audit);
   return { errorCode: "success", result: mapDbToDto(audit) };

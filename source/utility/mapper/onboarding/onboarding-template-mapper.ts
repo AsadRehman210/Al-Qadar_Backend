@@ -1,5 +1,6 @@
 import { onboardingTemplateDto } from "../../dtos/onboarding/onboarding-template-dto";
 import { IOnboardingTemplateModel } from "../../../model/onboarding/onboarding-template-model";
+import { mapAudit } from "../../helper/audit";
 
 const mapDbToDto = (dbModel: IOnboardingTemplateModel): onboardingTemplateDto => {
   return {
@@ -11,7 +12,7 @@ const mapDbToDto = (dbModel: IOnboardingTemplateModel): onboardingTemplateDto =>
     order: dbModel.order ?? null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
-    createdBy: dbModel.createdBy ? String(dbModel.createdBy) : null,
+    ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

@@ -5,6 +5,8 @@ import * as Enums from '../source/utility/helper/constants/enum';
 import { AccountModel } from '../source/model/account/account-model';
 import { userModel } from '../source/model/user/user-model';
 import { syncExpiredStatus } from '../source/utility/helper/payment-expiry';
+import { resolveActorId } from '../source/utility/helper/tenant-scope';
+import { runWithActor } from '../source/utility/helper/audit';
 
 const config = process.env as any;
 
@@ -65,7 +67,7 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
 
     req.user = decoded;
     req.headers.authorization = `Bearer ${token}`;
-    next();
+    runWithActor(resolveActorId(decoded), () => next());
 };
 
 export {verifyToken};

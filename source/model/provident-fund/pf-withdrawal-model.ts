@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type PFWithdrawalType = "Partial" | "Full";
 export type PFWithdrawalStatus = "Pending" | "Approved" | "Rejected" | "Paid";
@@ -45,6 +46,8 @@ const pfWithdrawalSchema: Schema<IPFWithdrawalModel> = new Schema(
 pfWithdrawalSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves pf-service.ts's getWithdrawalsByEmployee (employeeId, sorted _id:-1).
 pfWithdrawalSchema.index({ employeeId: 1, _id: -1 });
+
+pfWithdrawalSchema.plugin(auditPlugin);
 
 export const PFWithdrawalModel: Model<IPFWithdrawalModel> = model<IPFWithdrawalModel>(
   "PFWithdrawal",

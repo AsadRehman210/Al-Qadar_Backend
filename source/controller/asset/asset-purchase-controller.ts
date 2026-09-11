@@ -1,0 +1,136 @@
+import { Request, Response } from "express";
+import * as assetPurchaseService from "../../service/asset/asset-purchase-service";
+import { success, error, pagination } from "../../utility/helper/common";
+import { Messages } from "../../utility/helper/constants/message";
+import * as Enums from "../../utility/helper/constants/enum";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+
+const ERROR_MESSAGE: Record<string, string> = {
+  not_found: Messages.MSG_ASSET_PURCHASE_NOT_EXIST,
+  already_posted: Messages.MSG_ASSET_PURCHASE_ALREADY_POSTED,
+  not_posted: Messages.MSG_ASSET_PURCHASE_NOT_POSTED,
+  category_required: Messages.MSG_ASSET_CATEGORY_REQUIRED_FOR_CAPITALIZE,
+  invalid_status: Messages.MSG_INVALID_DATA,
+  exceeds_balance: Messages.MSG_INVALID_DATA,
+};
+
+const create = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.supplierId || !req.body.lines?.length) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const scope = resolveTenantScope(user, req.body);
+    const result = await assetPurchaseService.create(req.body, scope, resolveActorId(user));
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const getAll = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as {
+      page?: string;
+      limit?: string;
+      adminId?: string;
+      merchantId?: string;
+      search?: string;
+      supplierId?: string;
+      status?: string;
+    };
+    const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
+    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
+    const filter = buildScopeFilter(user, query);
+    const result = await assetPurchaseService.getAll(filter, page, limit, {
+      search: query.search,
+      supplierId: query.supplierId,
+      status: query.status,
+    });
+    if (!result.result.length) {
+      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    return res.json(pagination(result.result, result.totalCount, page, limit));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const get = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.get(req.params.id, filter);
+    if (!result) {
+      return res.json(error(Messages.MSG_ASSET_PURCHASE_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const update = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.update(req.params.id, req.body, filter);
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_PURCHASE_NOT_EXIST, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const post = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.post(req.params.id, filter, resolveActorId(user));
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const addPayment = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.date || !req.body.amount) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.addPayment(req.params.id, req.body, filter, resolveActorId(user));
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const deleteByID = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const errorCode = await assetPurchaseService.deleteByID(req.params.id, filter);
+    if (errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[errorCode] || Messages.MSG_ASSET_PURCHASE_NOT_EXIST, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success, null));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { create, getAll, get, update, post, addPayment, deleteByID };

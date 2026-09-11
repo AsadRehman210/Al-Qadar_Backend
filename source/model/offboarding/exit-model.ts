@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type ExitType = "Resignation" | "Retirement" | "Termination" | "Absconding" | "Contract End";
 export type ExitStatus = "Notice Period" | "Clearance" | "Settlement" | "Completed" | "Cancelled";
@@ -145,5 +146,7 @@ const exitSchema: Schema<IExitModel> = new Schema(
 exitSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves offboarding-service.ts's getByEmployee (employeeId, sorted _id:-1).
 exitSchema.index({ employeeId: 1, _id: -1 });
+
+exitSchema.plugin(auditPlugin);
 
 export const ExitModel: Model<IExitModel> = model<IExitModel>("Exit", exitSchema);

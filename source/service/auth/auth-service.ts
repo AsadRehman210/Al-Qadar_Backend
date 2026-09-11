@@ -1,8 +1,8 @@
 import bcrypt from "bcrypt";
-import { AccountModel } from "../../model/account/account-model";
+import { AccountModel, IAccountModel } from "../../model/account/account-model";
 import { userModel } from "../../model/user/user-model";
 import { OtpModel } from "../../model/otp/otp-model";
-import { accountDto } from "../../utility/dtos/account/account-dto";
+import { accountDto, tenantDto } from "../../utility/dtos/account/account-dto";
 import { mapDbToDto } from "../../utility/mapper/account/account-mapper";
 import { HelperFunctions } from "../../utility/helper/helper-function";
 import * as Enums from "../../utility/helper/constants/enum";
@@ -11,6 +11,7 @@ import { syncExpiredStatus } from "../../utility/helper/payment-expiry";
 import { getTenantThemeColor } from "../account/account-service";
 import { agenda } from "../../config/agenda";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
+import { RequestUser } from "../../utility/helper/tenant-scope";
 
 const MAX_FAILED_ATTEMPTS = 3;
 const LOCK_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours, matching MSG_TEMP_ACCOUNT_BLOCKED wording
@@ -19,8 +20,62 @@ const OTP_TTL_MS = 60 * 1000; // 1 minute, per the requested forgot-password flo
 interface LoginResult {
   errorCode: Enums.ErrorCode;
   message: string;
-  result: { account: accountDto; token: string } | null;
+  result: { account: accountDto; token?: string } | null;
 }
+
+const resolveThemeColor = (account: IAccountModel) =>
+  getTenantThemeColor({
+    adminId: account.adminId
+      ? String(account.adminId)
+      : account.role === Enums.AccountRole.admin
+        ? String(account._id)
+        : null,
+    merchantId: account.role === Enums.AccountRole.merchant ? String(account._id) : null,
+  });
+
+const toTenantDto = (account: IAccountModel, themeColor: string | null): tenantDto => ({
+  id: account._id ? String(account._id) : "",
+  companyName: account.companyName || account.name || null,
+  name: account.name || null,
+  phone: account.phone || null,
+  email: account.email || null,
+  address: account.address || null,
+  city: account.city || null,
+  country: account.country || null,
+  taxNumber: account.taxNumber || null,
+  website: account.website || null,
+  currency: account.currency || null,
+  businessCategory: account.businessCategory || null,
+  themeColor: themeColor || null,
+  logoUrl: account.logoUrl || null,
+});
+
+const toSessionAccount = async (account: IAccountModel): Promise<accountDto> => {
+  const dto = mapDbToDto(account);
+  dto.themeColor = await resolveThemeColor(account);
+  dto.tenant = toTenantDto(account, dto.themeColor);
+  return dto;
+};
+
+const applyOwnerIdentity = (dto: accountDto, account: IAccountModel): accountDto => {
+  dto.is_default_user = true;
+  dto.is_super_admin = account.role === Enums.AccountRole.super_admin;
+  dto.permissions = [];
+  return dto;
+};
+
+const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?: string | null; last_name?: string | null; user_name?: string | null; email?: string | null; phone?: string | null; roleId?: unknown }): accountDto => {
+  const role = user.roleId as { permissions?: string[]; role_name?: string | null } | null;
+  dto.userId = String(user._id);
+  dto.name = `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.user_name || dto.name;
+  dto.email = user.email || null;
+  dto.phone = user.phone || dto.phone;
+  dto.is_default_user = false;
+  dto.is_super_admin = false;
+  dto.permissions = Array.isArray(role?.permissions) ? role.permissions : [];
+  dto.roleName = role?.role_name || null;
+  return dto;
+};
 
 const login = async (
   email: string,
@@ -75,20 +130,7 @@ const login = async (
     adminId: account.adminId || null,
   });
 
-  // The DTO's own themeColor is only ever the account's raw, directly-set
-  // value (null for almost every Merchant) — resolved here so the frontend
-  // always receives a concrete color to paint with, already inherited from
-  // the parent Admin (or defaulted) rather than re-deriving that itself.
-  const accountDtoResult = mapDbToDto(account);
-  accountDtoResult.themeColor = await getTenantThemeColor({
-    adminId: account.adminId ? String(account.adminId) : account.role === Enums.AccountRole.admin ? String(account._id) : null,
-    merchantId: account.role === Enums.AccountRole.merchant ? String(account._id) : null,
-  });
-
-  // The Account owner is the implicit "default user" — full access, no Role.
-  accountDtoResult.is_default_user = true;
-  accountDtoResult.is_super_admin = account.role === Enums.AccountRole.super_admin;
-  accountDtoResult.permissions = [];
+  const accountDtoResult = applyOwnerIdentity(await toSessionAccount(account), account);
 
   return {
     errorCode: Enums.ErrorCode.success,
@@ -164,9 +206,6 @@ const loginAsSubUser = async (
   user.lock_until = null;
   await user.save();
 
-  const role = user.roleId as any;
-  const permissions: string[] = Array.isArray(role?.permissions) ? role.permissions : [];
-
   const token = HelperFunctions.generateToken({
     id: String(parent._id),
     role: parent.role,
@@ -175,26 +214,40 @@ const loginAsSubUser = async (
     isSubUser: true,
   });
 
-  const dto = mapDbToDto(parent);
-  dto.themeColor = await getTenantThemeColor({
-    adminId: parent.adminId ? String(parent.adminId) : parent.role === Enums.AccountRole.admin ? String(parent._id) : null,
-    merchantId: parent.role === Enums.AccountRole.merchant ? String(parent._id) : null,
-  });
-  // Identity is the sub-user's; tenant/branding context stays the parent's.
-  dto.userId = String(user._id);
-  dto.name = `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.user_name || dto.name;
-  dto.email = user.email || null;
-  dto.phone = user.phone || dto.phone;
-  dto.is_default_user = false;
-  dto.is_super_admin = false;
-  dto.permissions = permissions;
-  dto.roleName = role?.role_name || null;
+  // Identity is the sub-user's; tenant/branding stays the parent Account.
+  const dto = applySubUserIdentity(await toSessionAccount(parent), user);
 
   return {
     errorCode: Enums.ErrorCode.success,
     message: Messages.MSG_LOGIN_SUCCESS,
     result: { account: dto, token },
   };
+};
+
+const getSession = async (user: RequestUser): Promise<LoginResult> => {
+  const account = await AccountModel.findById(user.id);
+  if (!account) {
+    return { errorCode: Enums.ErrorCode.token_invalid, message: Messages.MSG_TOKEN_INVALID, result: null };
+  }
+
+  await syncExpiredStatus(account);
+  if (account.status !== Enums.AccountStatus.active) {
+    return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
+  }
+
+  if (user.isSubUser && user.sub) {
+    const subUser = await userModel
+      .findOne({ _id: user.sub, action_type: { $ne: Enums.ActivityFlag.delete } })
+      .populate({ path: "roleId", select: "role_name permissions status" });
+    if (!subUser || subUser.status !== "active") {
+      return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
+    }
+    const dto = applySubUserIdentity(await toSessionAccount(account), subUser);
+    return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_DATA_FOUND, result: { account: dto } };
+  }
+
+  const dto = applyOwnerIdentity(await toSessionAccount(account), account);
+  return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_DATA_FOUND, result: { account: dto } };
 };
 
 interface SimpleResult {
@@ -310,4 +363,4 @@ const resetPasswordWithOtp = async (
   return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_PASSWORD_RESET_SUCCESS };
 };
 
-export { login, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };
+export { login, getSession, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };

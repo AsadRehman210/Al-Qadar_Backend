@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
+import { auditPlugin } from "../../utility/helper/audit";
 
 export type BankAccountType = "Bank" | "Cash";
 
@@ -44,6 +45,8 @@ const bankAccountSchema: Schema<IBankAccountModel> = new Schema(
 
 // Serves bank-account-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 bankAccountSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+
+bankAccountSchema.plugin(auditPlugin);
 
 export const BankAccountModel: Model<IBankAccountModel> = model<IBankAccountModel>(
   "BankAccount",
