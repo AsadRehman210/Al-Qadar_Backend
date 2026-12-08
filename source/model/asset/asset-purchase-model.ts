@@ -22,6 +22,7 @@ export interface IAssetPurchasePayment {
   amount?: number | null;
   method?: string | null;
   reference?: string | null;
+  bankAccountId?: mongoose.Types.ObjectId | null;
 }
 
 export interface IAssetPurchaseModel extends Document {
@@ -38,6 +39,12 @@ export interface IAssetPurchaseModel extends Document {
   posted?: boolean | null;
   paymentStatus?: AssetPurchasePaymentStatus | null;
   paymentHistory?: IAssetPurchasePayment[];
+  /** Draft intent — applied as first payment when the purchase is Posted. */
+  initialPaidAmount?: number | null;
+  initialBankAccountId?: mongoose.Types.ObjectId | null;
+  initialPaymentMethod?: string | null;
+  initialPaymentDate?: Date | null;
+  initialPaymentReference?: string | null;
   notes?: string | null;
   currency?: string | null;
   journalEntryId?: mongoose.Types.ObjectId | null;
@@ -70,6 +77,7 @@ const paymentSchema = new Schema<IAssetPurchasePayment>(
     amount: { type: Number, required: true },
     method: { type: String, default: null },
     reference: { type: String, default: null },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
   },
   { _id: false }
 );
@@ -89,6 +97,11 @@ const assetPurchaseSchema: Schema<IAssetPurchaseModel> = new Schema(
     posted: { type: Boolean, default: false },
     paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared"], default: "Pending" },
     paymentHistory: { type: [paymentSchema], default: [] },
+    initialPaidAmount: { type: Number, default: null },
+    initialBankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
+    initialPaymentMethod: { type: String, default: null },
+    initialPaymentDate: { type: Date, default: null },
+    initialPaymentReference: { type: String, default: null },
     notes: { type: String, default: null },
     currency: { type: String, default: "SAR" },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },

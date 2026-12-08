@@ -3,6 +3,8 @@ export interface categoryDto {
   name?: string | null;
   description?: string | null;
   status?: string | null;
+  productCount?: number | null;
+  canDelete?: boolean;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

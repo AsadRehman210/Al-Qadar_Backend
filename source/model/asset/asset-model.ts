@@ -3,6 +3,20 @@ import { auditPlugin } from "../../utility/helper/audit";
 
 export type AssetStatus = "In use" | "In storage" | "Maintenance" | "Disposed";
 export type DepreciationMethod = "straight_line" | "declining";
+export type AssetAcquisitionType = "purchased" | "opening" | "from_purchase";
+export type AssetValuationType = "depreciation" | "appreciation";
+export type AssetPaymentStatus = "Pending" | "Partial" | "Cleared";
+
+export interface IValuationHistoryEntry {
+  type?: AssetValuationType | null;
+  amount?: number | null;
+  date?: Date | null;
+  bookValueBefore?: number | null;
+  bookValueAfter?: number | null;
+  notes?: string | null;
+  journalEntryId?: mongoose.Types.ObjectId | null;
+  createdBy?: mongoose.Types.ObjectId | null;
+}
 
 export interface IAssignmentHistoryEntry {
   employeeId?: mongoose.Types.ObjectId | null;
@@ -56,6 +70,15 @@ export interface IAssetDocument {
   url?: string | null;
 }
 
+export interface IAssetPayment {
+  date?: Date | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+  bankAccountId?: mongoose.Types.ObjectId | null;
+  journalEntryId?: mongoose.Types.ObjectId | null;
+}
+
 export interface IAssetModel extends Document {
   assetTag?: string | null;
   name?: string | null;
@@ -83,9 +106,15 @@ export interface IAssetModel extends Document {
   acquisitionJournalEntryId?: mongoose.Types.ObjectId | null;
   purchaseInvoiceId?: mongoose.Types.ObjectId | null;
   assetPurchaseId?: mongoose.Types.ObjectId | null;
+  acquisitionType?: AssetAcquisitionType | null;
+  capitalizedAmount?: number | null;
   postedDepreciationAmount?: number | null;
+  valuationHistory: IValuationHistoryEntry[];
   lastDepreciationMonth?: string | null;
-  lastAuditStatus?: string | null;
+  /** Last calendar day (UTC date-only) already covered by depreciation (auto or manual). */
+  lastDepreciationThrough?: Date | null;
+  paymentStatus?: AssetPaymentStatus | null;
+  paymentHistory: IAssetPayment[];
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -152,6 +181,20 @@ const locationHistorySchema = new Schema<ILocationHistoryEntry>(
   { _id: true }
 );
 
+const valuationHistorySchema = new Schema<IValuationHistoryEntry>(
+  {
+    type: { type: String, enum: ["depreciation", "appreciation"], required: true },
+    amount: { type: Number, required: true },
+    date: { type: Date, default: null },
+    bookValueBefore: { type: Number, default: 0 },
+    bookValueAfter: { type: Number, default: 0 },
+    notes: { type: String, default: null },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+  },
+  { _id: true }
+);
+
 const assetDocumentSchema = new Schema<IAssetDocument>(
   {
     name: { type: String, default: null },
@@ -159,6 +202,18 @@ const assetDocumentSchema = new Schema<IAssetDocument>(
     uploadedAt: { type: Date, default: null },
     uploadedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     url: { type: String, default: null },
+  },
+  { _id: true }
+);
+
+const assetPaymentSchema = new Schema<IAssetPayment>(
+  {
+    date: { type: Date, default: Date.now },
+    amount: { type: Number, required: true },
+    method: { type: String, default: null },
+    reference: { type: String, default: null },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
   },
   { _id: true }
 );
@@ -191,9 +246,18 @@ const assetSchema: Schema<IAssetModel> = new Schema(
     acquisitionJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     purchaseInvoiceId: { type: Schema.Types.ObjectId, ref: "PurchaseInvoice", default: null },
     assetPurchaseId: { type: Schema.Types.ObjectId, ref: "AssetPurchase", default: null },
+    acquisitionType: { type: String, enum: ["purchased", "opening", "from_purchase"], default: "purchased" },
+    capitalizedAmount: { type: Number, default: 0 },
     postedDepreciationAmount: { type: Number, default: 0 },
+    valuationHistory: { type: [valuationHistorySchema], default: [] },
     lastDepreciationMonth: { type: String, default: null },
-    lastAuditStatus: { type: String, default: null },
+    lastDepreciationThrough: { type: Date, default: null },
+    paymentStatus: {
+      type: String,
+      enum: ["Pending", "Partial", "Cleared"],
+      default: null,
+    },
+    paymentHistory: { type: [assetPaymentSchema], default: [] },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

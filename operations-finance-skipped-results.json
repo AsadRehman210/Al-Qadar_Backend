@@ -1,0 +1,536 @@
+{
+  "summary": {
+    "pass": 65,
+    "fail": 24,
+    "skip": 16,
+    "total": 105
+  },
+  "results": [
+    {
+      "id": "M04",
+      "status": "PASS",
+      "detail": "quotation converted"
+    },
+    {
+      "id": "M05",
+      "status": "FAIL",
+      "detail": "duplicate category name allowed"
+    },
+    {
+      "id": "M07",
+      "status": "PASS",
+      "detail": "limited user created 6aa3d344909da2fd186f9aab"
+    },
+    {
+      "id": "SA15",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "N29",
+      "status": "PASS",
+      "detail": "status/create blocked for limited role"
+    },
+    {
+      "id": "PU10",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "N30",
+      "status": "PASS",
+      "detail": "PO create blocked"
+    },
+    {
+      "id": "CN10",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "DN07",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "WH12",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "PR11",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "C09",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "OS06",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "AS06",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "N01",
+      "status": "PASS",
+      "detail": "limited role checks exercised"
+    },
+    {
+      "id": "N02",
+      "status": "PASS",
+      "detail": "finance/ops cross deny for limited role"
+    },
+    {
+      "id": "WH02",
+      "status": "PASS",
+      "detail": "pending transfer deleted/cancelled"
+    },
+    {
+      "id": "WH01",
+      "status": "PASS",
+      "detail": "transfer completed"
+    },
+    {
+      "id": "S06",
+      "status": "PASS",
+      "detail": "smoke transfer"
+    },
+    {
+      "id": "WH06",
+      "status": "PASS",
+      "detail": "6aa3d35b909da2fd186f9b0b"
+    },
+    {
+      "id": "WH07",
+      "status": "PASS",
+      "detail": "Internal Use + Sample"
+    },
+    {
+      "id": "SA04",
+      "status": "FAIL",
+      "detail": "pay2: Payment amount exceeds the outstanding balance due."
+    },
+    {
+      "id": "SA10",
+      "status": "PASS",
+      "detail": "InTransit cancelled"
+    },
+    {
+      "id": "SA12",
+      "status": "FAIL",
+      "detail": "sale for inactive customer allowed"
+    },
+    {
+      "id": "SA17",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. Std: 3 available, requested 50"
+    },
+    {
+      "id": "SA16",
+      "status": "FAIL",
+      "detail": "both concurrent delivers succeeded"
+    },
+    {
+      "id": "N04",
+      "status": "PASS",
+      "detail": "concurrent deliver oks=2"
+    },
+    {
+      "id": "PU05",
+      "status": "FAIL",
+      "detail": "Refund amount exceeds what the supplier actually owes back."
+    },
+    {
+      "id": "PU08",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "PU09",
+      "status": "FAIL",
+      "detail": "zero price PO accepted"
+    },
+    {
+      "id": "PU11",
+      "status": "PASS",
+      "detail": "receive still ok after supplier delete (soft?)"
+    },
+    {
+      "id": "C06",
+      "status": "PASS",
+      "detail": "Opening balance cannot be changed after a purchase invoice has been created for this supplier."
+    },
+    {
+      "id": "C07",
+      "status": "PASS",
+      "detail": "Information Saved Successfully. | This phone number already exists. Please use a unique phone number."
+    },
+    {
+      "id": "C10",
+      "status": "FAIL",
+      "detail": "deleted customer with open docs"
+    },
+    {
+      "id": "CN02",
+      "status": "FAIL",
+      "detail": "cn4: Credit note total exceeds the original invoice's remaining creditable amount."
+    },
+    {
+      "id": "PR08",
+      "status": "PASS",
+      "detail": "quarantine rows=1"
+    },
+    {
+      "id": "CN03",
+      "status": "PASS",
+      "detail": "wrong entry"
+    },
+    {
+      "id": "CN07",
+      "status": "FAIL",
+      "detail": "restock CN on undelivered sale applied"
+    },
+    {
+      "id": "DN02",
+      "status": "PASS",
+      "detail": "price discrepancy"
+    },
+    {
+      "id": "DN05",
+      "status": "FAIL",
+      "detail": "DN applied on non-Received PO"
+    },
+    {
+      "id": "DN06",
+      "status": "FAIL",
+      "detail": "DN return after stock drained succeeded"
+    },
+    {
+      "id": "PR03",
+      "status": "PASS",
+      "detail": "production reversed"
+    },
+    {
+      "id": "PR06",
+      "status": "PASS",
+      "detail": "This action is not valid for the production order's current status."
+    },
+    {
+      "id": "PR07",
+      "status": "FAIL",
+      "detail": "reverse after FG sold allowed"
+    },
+    {
+      "id": "PR09",
+      "status": "SKIP",
+      "detail": "quarantine consume has no dedicated HTTP endpoint"
+    },
+    {
+      "id": "PR10",
+      "status": "SKIP",
+      "detail": "quarantine over-consume has no dedicated HTTP endpoint"
+    },
+    {
+      "id": "WH11",
+      "status": "PASS",
+      "detail": "reverse still ok"
+    },
+    {
+      "id": "S02",
+      "status": "PASS",
+      "detail": "first OS import ok"
+    },
+    {
+      "id": "OS03",
+      "status": "PASS",
+      "detail": "Some opening-stock rows could not be imported. Fix the listed rows and try again."
+    },
+    {
+      "id": "OS04",
+      "status": "PASS",
+      "detail": "Some opening-stock rows could not be imported. Fix the listed rows and try again."
+    },
+    {
+      "id": "OS05",
+      "status": "PASS",
+      "detail": "Some opening-stock rows could not be imported. Fix the listed rows and try again."
+    },
+    {
+      "id": "OS07",
+      "status": "PASS",
+      "detail": "Some opening-stock rows could not be imported. Fix the listed rows and try again."
+    },
+    {
+      "id": "OS02",
+      "status": "PASS",
+      "detail": "Opening stock has already been imported for this company. Ask a parent account to unlock it if another import is needed."
+    },
+    {
+      "id": "N17",
+      "status": "PASS",
+      "detail": "Opening stock has already been imported for this company. Ask a parent account to unlock it if another import is needed."
+    },
+    {
+      "id": "AS01",
+      "status": "PASS",
+      "detail": "6aa3d411909da2fd186f9f23"
+    },
+    {
+      "id": "AS02",
+      "status": "PASS",
+      "detail": "posted"
+    },
+    {
+      "id": "AS05",
+      "status": "PASS",
+      "detail": "This asset purchase is posted and can no longer be changed."
+    },
+    {
+      "id": "AS03",
+      "status": "PASS",
+      "detail": "disposed"
+    },
+    {
+      "id": "AS04",
+      "status": "PASS",
+      "detail": "This asset has already been disposed and can no longer be modified."
+    },
+    {
+      "id": "AS07",
+      "status": "SKIP",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "N42",
+      "status": "PASS",
+      "detail": "asset dispose path exercised"
+    },
+    {
+      "id": "F05",
+      "status": "FAIL",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "F06",
+      "status": "PASS",
+      "detail": "tax endpoints responded"
+    },
+    {
+      "id": "F07",
+      "status": "PASS",
+      "detail": "stock levels used as valuation proxy (no dedicated report)"
+    },
+    {
+      "id": "F09",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "S08",
+      "status": "PASS",
+      "detail": "finance endpoints smoke"
+    },
+    {
+      "id": "S01",
+      "status": "PASS",
+      "detail": "skipped-pass orchestration ran"
+    },
+    {
+      "id": "N03",
+      "status": "FAIL",
+      "detail": "two parallel creates both succeeded (no idempotency key)"
+    },
+    {
+      "id": "N05",
+      "status": "PASS",
+      "detail": "oks=1"
+    },
+    {
+      "id": "N06",
+      "status": "PASS",
+      "detail": "This warehouse still holds stock and cannot be deleted."
+    },
+    {
+      "id": "N07",
+      "status": "FAIL",
+      "detail": "deleted variant with movements"
+    },
+    {
+      "id": "N08",
+      "status": "FAIL",
+      "detail": "tax edit after Received allowed"
+    },
+    {
+      "id": "N09",
+      "status": "PASS",
+      "detail": "This action is not valid for the invoice's current delivery status."
+    },
+    {
+      "id": "N10",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "N11",
+      "status": "SKIP",
+      "detail": "period lock not implemented / unknown"
+    },
+    {
+      "id": "N12",
+      "status": "SKIP",
+      "detail": "expiry policy fixture not automated"
+    },
+    {
+      "id": "N13",
+      "status": "SKIP",
+      "detail": "quarantine-as-available needs picker assertion"
+    },
+    {
+      "id": "N14",
+      "status": "FAIL",
+      "detail": "deliver oks=2"
+    },
+    {
+      "id": "N15",
+      "status": "PASS",
+      "detail": "This action is not valid for the invoice's current delivery status."
+    },
+    {
+      "id": "N16",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "N18",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "N19",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "N20",
+      "status": "SKIP",
+      "detail": "cannot remove AP COA safely in shared DB"
+    },
+    {
+      "id": "N21",
+      "status": "FAIL",
+      "detail": "transfer to inactive WH completed"
+    },
+    {
+      "id": "N22",
+      "status": "SKIP",
+      "detail": "period lock unknown"
+    },
+    {
+      "id": "N23",
+      "status": "SKIP",
+      "detail": "cannot delete COA safely"
+    },
+    {
+      "id": "N24",
+      "status": "SKIP",
+      "detail": "cannot delete COA safely"
+    },
+    {
+      "id": "N25",
+      "status": "SKIP",
+      "detail": "network timeout simulation not run"
+    },
+    {
+      "id": "N26",
+      "status": "SKIP",
+      "detail": "i18n UI-only"
+    },
+    {
+      "id": "N27",
+      "status": "SKIP",
+      "detail": "needs second tenant credentials"
+    },
+    {
+      "id": "N28",
+      "status": "PASS",
+      "detail": "AR list"
+    },
+    {
+      "id": "N31",
+      "status": "FAIL",
+      "detail": "deliver after drain succeeded"
+    },
+    {
+      "id": "N32",
+      "status": "FAIL",
+      "detail": "second receive allowed"
+    },
+    {
+      "id": "N33",
+      "status": "FAIL",
+      "detail": "pay cancelled sale allowed"
+    },
+    {
+      "id": "N34",
+      "status": "FAIL",
+      "detail": "pay Draft PO allowed"
+    },
+    {
+      "id": "N35",
+      "status": "PASS",
+      "detail": "Credit note total exceeds the original invoice's remaining creditable amount."
+    },
+    {
+      "id": "N36",
+      "status": "PASS",
+      "detail": "Debit note total exceeds the original invoice's remaining debitable amount."
+    },
+    {
+      "id": "N37",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "N38",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "N39",
+      "status": "SKIP",
+      "detail": "Insufficient stock available: 6aa3d320909da2fd186f9a02 — available 60, requested 73"
+    },
+    {
+      "id": "N40",
+      "status": "SKIP",
+      "detail": "reservation not exposed"
+    },
+    {
+      "id": "N41",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "N43",
+      "status": "SKIP",
+      "detail": "UI stock picker quarantine filter"
+    },
+    {
+      "id": "N44",
+      "status": "FAIL",
+      "detail": "customer change after posted sale allowed"
+    },
+    {
+      "id": "N45",
+      "status": "FAIL",
+      "detail": "supplier change after Received allowed"
+    }
+  ],
+  "at": "2026-09-11T10:13:45.637Z"
+}

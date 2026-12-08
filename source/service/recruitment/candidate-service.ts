@@ -65,9 +65,17 @@ const getAll = async (
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
-const getByJob = async (jobId: string, filter: Record<string, unknown>): Promise<candidateDto[]> => {
-  const data = await CandidateModel.find({ jobId, ...filter, isDeleted: { $ne: true } }).sort({ _id: -1 }).lean();
-  return mapDbListToDtoList(data);
+const getByJob = async (
+  jobId: string,
+  filter: Record<string, unknown>,
+  page: number,
+  limit: number
+): Promise<{ totalCount: number; result: candidateDto[] }> => {
+  const startIndex = (page - 1) * limit;
+  const query = { jobId, ...filter, isDeleted: { $ne: true } };
+  const data = await CandidateModel.find(query).skip(startIndex).limit(limit).sort({ _id: -1 }).lean();
+  const count = await CandidateModel.countDocuments(query);
+  return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
 const findCandidate = async (id: string, filter: Record<string, unknown>) =>

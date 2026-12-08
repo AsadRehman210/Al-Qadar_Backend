@@ -105,8 +105,6 @@ export const PERMISSIONS = {
   // Assets
   assetCategory: crud("asset-category"),
   asset: { ...crud("asset"), import: "asset.import" },
-  assetRequest: { ...crud("asset-request"), approve: "asset-request.approve" },
-  assetAudit: crud("asset-audit"),
   assetPurchase: { ...crud("asset-purchase"), status: "asset-purchase.status" },
 
   // Analytics
@@ -141,8 +139,6 @@ const SUPER_ADMIN_INCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.designation),
   ...Object.values(PERMISSIONS.asset),
   ...Object.values(PERMISSIONS.assetCategory),
-  ...Object.values(PERMISSIONS.assetRequest),
-  ...Object.values(PERMISSIONS.assetAudit),
   ...Object.values(PERMISSIONS.product),
   ...Object.values(PERMISSIONS.category),
   ...Object.values(PERMISSIONS.variant),
@@ -225,8 +221,6 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/finance/budget": { base: "budget" },
 
   "/asset-category": { base: "assetCategory" },
-  "/asset-request": { base: "assetRequest" },
-  "/asset-audit": { base: "assetAudit" },
   "/asset": { base: "asset" },
   "/asset-purchase": { base: "assetPurchase" },
 

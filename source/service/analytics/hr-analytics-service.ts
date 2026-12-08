@@ -2,6 +2,7 @@ import moment from "moment";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { DepartmentModel } from "../../model/department/department-model";
+import { DesignationModel } from "../../model/designation/designation-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { toDateOnly } from "../../utility/helper/date-only";
 import { employeeDto } from "../../utility/dtos/employee/employee-dto";
@@ -202,4 +203,101 @@ const getUnmarkedToday = async (
   return { totalCount, result: mapDbListToDtoList(data) };
 };
 
-export { getOverview, getAttendanceTrend, getUnmarkedToday };
+// Lightweight tenant-wide KPIs for the Employees list cards — independent of
+// list pagination/search, so Active / Departments never get page-scoped.
+export interface EmployeeListSummary {
+  total: number;
+  active: number;
+  departments: number;
+}
+
+const getEmployeeSummary = async (
+  filter: Record<string, unknown>
+): Promise<EmployeeListSummary> =>
+  getOrSet(buildCacheKey("hr-analytics:getEmployeeSummary", filter), CACHE_TTL_SECONDS, () =>
+    getEmployeeSummaryImpl(filter)
+  );
+
+const getEmployeeSummaryImpl = async (
+  filter: Record<string, unknown>
+): Promise<EmployeeListSummary> => {
+  const base = { ...filter, isDeleted: { $ne: true } };
+  // departmentId is an ObjectId ref — never compare it to "" (CastError).
+  // $ne: null covers both missing and explicit null.
+  const [total, active, departmentIds] = await Promise.all([
+    EmployeeModel.countDocuments(base),
+    EmployeeModel.countDocuments({ ...base, status: "active" }),
+    EmployeeModel.distinct("departmentId", {
+      ...base,
+      departmentId: { $ne: null },
+    }),
+  ]);
+  return {
+    total,
+    active,
+    departments: (departmentIds || []).filter(Boolean).length,
+  };
+};
+
+// Dedicated org-chart payload — enriched nodes (designation title + department
+// name) so the UI never touches Employees/Departments/Designations list Redux
+// and is not capped by the list-page default limit of 1000.
+export interface OrgChartNode {
+  id: string;
+  name: string;
+  status: string;
+  managerEmployeeId: string | null;
+  role: string;
+  department: string;
+}
+
+const getOrgChart = async (
+  filter: Record<string, unknown>
+): Promise<{ nodes: OrgChartNode[] }> =>
+  getOrSet(buildCacheKey("hr-analytics:getOrgChart", filter), CACHE_TTL_SECONDS, () =>
+    getOrgChartImpl(filter)
+  );
+
+const getOrgChartImpl = async (
+  filter: Record<string, unknown>
+): Promise<{ nodes: OrgChartNode[] }> => {
+  const base = { ...filter, isDeleted: { $ne: true } };
+  const employees = await EmployeeModel.find(base, {
+    first_name: 1,
+    last_name: 1,
+    status: 1,
+    managerEmployeeId: 1,
+    designationId: 1,
+    departmentId: 1,
+  })
+    .sort({ first_name: 1, last_name: 1 })
+    .lean();
+
+  const departmentIds = [...new Set(employees.map((e) => e.departmentId).filter(Boolean).map(String))];
+  const designationIds = [...new Set(employees.map((e) => e.designationId).filter(Boolean).map(String))];
+
+  const [departments, designations] = await Promise.all([
+    departmentIds.length
+      ? DepartmentModel.find({ _id: { $in: departmentIds } }, { name: 1 }).lean()
+      : Promise.resolve([] as { _id: unknown; name?: string | null }[]),
+    designationIds.length
+      ? DesignationModel.find({ _id: { $in: designationIds } }, { title: 1 }).lean()
+      : Promise.resolve([] as { _id: unknown; title?: string | null }[]),
+  ]);
+
+  const departmentNameById = new Map(departments.map((d) => [String(d._id), d.name || "—"]));
+  const designationTitleById = new Map(designations.map((d) => [String(d._id), d.title || "—"]));
+
+  const nodes: OrgChartNode[] = employees.map((e) => ({
+    id: String(e._id),
+    name: `${e.first_name || ""} ${e.last_name || ""}`.trim() || "—",
+    status: e.status || "active",
+    managerEmployeeId: e.managerEmployeeId ? String(e.managerEmployeeId) : null,
+    role: e.designationId ? designationTitleById.get(String(e.designationId)) || "—" : "—",
+    department: e.departmentId ? departmentNameById.get(String(e.departmentId)) || "—" : "—",
+  }));
+
+  return { nodes };
+};
+
+export { getOverview, getAttendanceTrend, getUnmarkedToday, getEmployeeSummary, getOrgChart };

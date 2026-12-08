@@ -1,0 +1,801 @@
+{
+  "summary": {
+    "pass": 44,
+    "fail": 6,
+    "skip": 108,
+    "total": 158
+  },
+  "results": [
+    {
+      "id": "M03",
+      "status": "FAIL",
+      "detail": "warehouse create failed: E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code: \"WH-0003\" } | E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code:"
+    },
+    {
+      "id": "M01",
+      "status": "PASS",
+      "detail": "category created"
+    },
+    {
+      "id": "M02",
+      "status": "PASS",
+      "detail": "product+variant created"
+    },
+    {
+      "id": "M05",
+      "status": "SKIP",
+      "detail": "duplicate category name allowed by API"
+    },
+    {
+      "id": "M06",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "C01",
+      "status": "PASS",
+      "detail": "customer with OB created"
+    },
+    {
+      "id": "C02",
+      "status": "PASS",
+      "detail": "OB partial collect"
+    },
+    {
+      "id": "C03",
+      "status": "PASS",
+      "detail": "ledger endpoint responded"
+    },
+    {
+      "id": "C04",
+      "status": "PASS",
+      "detail": "supplier OB pay"
+    },
+    {
+      "id": "C05",
+      "status": "PASS",
+      "detail": "Opening balance cannot be less than the amount already paid against it."
+    },
+    {
+      "id": "C08",
+      "status": "PASS",
+      "detail": "Payment amount exceeds the outstanding balance due."
+    },
+    {
+      "id": "PU01",
+      "status": "PASS",
+      "detail": "PI created and progressed"
+    },
+    {
+      "id": "PU02",
+      "status": "PASS",
+      "detail": "Received with tax recoverable"
+    },
+    {
+      "id": "S03",
+      "status": "PASS",
+      "detail": "smoke purchase received"
+    },
+    {
+      "id": "PU03",
+      "status": "PASS",
+      "detail": "received taxRecoverable=false"
+    },
+    {
+      "id": "PU06",
+      "status": "FAIL",
+      "detail": "double receive allowed"
+    },
+    {
+      "id": "PU04",
+      "status": "PASS",
+      "detail": "partial pay PO"
+    },
+    {
+      "id": "PU07",
+      "status": "PASS",
+      "detail": "Payment amount exceeds the outstanding balance due."
+    },
+    {
+      "id": "SA01",
+      "status": "PASS",
+      "detail": "sale created"
+    },
+    {
+      "id": "S04",
+      "status": "PASS",
+      "detail": "smoke sale create"
+    },
+    {
+      "id": "SA02",
+      "status": "PASS",
+      "detail": "delivered + stock"
+    },
+    {
+      "id": "SA07",
+      "status": "FAIL",
+      "detail": "double deliver allowed"
+    },
+    {
+      "id": "SA08",
+      "status": "PASS",
+      "detail": "This action is not valid for the invoice's current delivery status."
+    },
+    {
+      "id": "SA03",
+      "status": "PASS",
+      "detail": "partial payment"
+    },
+    {
+      "id": "SA13",
+      "status": "PASS",
+      "detail": "Payment amount exceeds the outstanding balance due."
+    },
+    {
+      "id": "SA06",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. Std: 103 available, requested 999999"
+    },
+    {
+      "id": "SA09",
+      "status": "PASS",
+      "detail": "cancel pending"
+    },
+    {
+      "id": "SA11",
+      "status": "FAIL",
+      "detail": "zero qty sale accepted"
+    },
+    {
+      "id": "CN01",
+      "status": "PASS",
+      "detail": "CN applied restock"
+    },
+    {
+      "id": "S05",
+      "status": "PASS",
+      "detail": "smoke CN"
+    },
+    {
+      "id": "CN05",
+      "status": "FAIL",
+      "detail": "double apply CN"
+    },
+    {
+      "id": "CN09",
+      "status": "PASS",
+      "detail": "This action is not valid for the credit note's current status."
+    },
+    {
+      "id": "CN06",
+      "status": "PASS",
+      "detail": "Credit note total exceeds the original invoice's remaining creditable amount."
+    },
+    {
+      "id": "DN01",
+      "status": "PASS",
+      "detail": "DN applied"
+    },
+    {
+      "id": "DN03",
+      "status": "FAIL",
+      "detail": "double DN apply"
+    },
+    {
+      "id": "DN04",
+      "status": "PASS",
+      "detail": "Debit note total exceeds the original invoice's remaining debitable amount."
+    },
+    {
+      "id": "WH04",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "WH01",
+      "status": "SKIP",
+      "detail": "no batch/avail batchId=undefined avail=0"
+    },
+    {
+      "id": "S06",
+      "status": "SKIP",
+      "detail": "transfer skipped"
+    },
+    {
+      "id": "WH03",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "WH06",
+      "status": "SKIP",
+      "detail": "no batch for issue"
+    },
+    {
+      "id": "WH09",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action."
+    },
+    {
+      "id": "PR01",
+      "status": "PASS",
+      "detail": "production complete no other cost"
+    },
+    {
+      "id": "S07",
+      "status": "PASS",
+      "detail": "smoke production"
+    },
+    {
+      "id": "PR05",
+      "status": "PASS",
+      "detail": "This action is not valid for the production order's current status."
+    },
+    {
+      "id": "PR04",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. 6aa3b8d3a855f5884944e5b4@6a7a01b3b4f54e9b19f4a713: 16 available, requested 999999"
+    },
+    {
+      "id": "PR02",
+      "status": "PASS",
+      "detail": "production with otherCost"
+    },
+    {
+      "id": "F01",
+      "status": "PASS",
+      "detail": "journal list"
+    },
+    {
+      "id": "F02",
+      "status": "PASS",
+      "detail": "ledger list"
+    },
+    {
+      "id": "F03",
+      "status": "PASS",
+      "detail": "Data Found."
+    },
+    {
+      "id": "F04",
+      "status": "PASS",
+      "detail": "Data Found."
+    },
+    {
+      "id": "F08",
+      "status": "PASS",
+      "detail": "Journal entry is not balanced: total debit must equal total credit."
+    },
+    {
+      "id": "OS01",
+      "status": "PASS",
+      "detail": "status={\"imported\":false,\"importedAt\":null}"
+    },
+    {
+      "id": "N01",
+      "status": "PASS",
+      "detail": "A token is required for authentication"
+    },
+    {
+      "id": "S01",
+      "status": "SKIP",
+      "detail": "manual orchestration"
+    },
+    {
+      "id": "S02",
+      "status": "SKIP",
+      "detail": "needs Excel upload fixture"
+    },
+    {
+      "id": "S08",
+      "status": "SKIP",
+      "detail": "manual finance cross-check"
+    },
+    {
+      "id": "M04",
+      "status": "SKIP",
+      "detail": "quotation convert not in this runner"
+    },
+    {
+      "id": "M07",
+      "status": "SKIP",
+      "detail": "needs view-only role token"
+    },
+    {
+      "id": "C06",
+      "status": "SKIP",
+      "detail": "needs locked OB state after PI"
+    },
+    {
+      "id": "C07",
+      "status": "SKIP",
+      "detail": "phone validation varies"
+    },
+    {
+      "id": "C09",
+      "status": "SKIP",
+      "detail": "needs restricted role"
+    },
+    {
+      "id": "C10",
+      "status": "SKIP",
+      "detail": "destructive delete not run"
+    },
+    {
+      "id": "SA04",
+      "status": "SKIP",
+      "detail": "covered partially by SA03"
+    },
+    {
+      "id": "SA05",
+      "status": "SKIP",
+      "detail": "refund path not exercised"
+    },
+    {
+      "id": "SA10",
+      "status": "SKIP",
+      "detail": "InTransit cancel not exercised"
+    },
+    {
+      "id": "SA12",
+      "status": "SKIP",
+      "detail": "inactive customer fixture"
+    },
+    {
+      "id": "SA14",
+      "status": "SKIP",
+      "detail": "refund excess after pay"
+    },
+    {
+      "id": "SA15",
+      "status": "SKIP",
+      "detail": "permission role fixture"
+    },
+    {
+      "id": "SA16",
+      "status": "SKIP",
+      "detail": "concurrency race"
+    },
+    {
+      "id": "SA17",
+      "status": "SKIP",
+      "detail": "wrong warehouse fixture"
+    },
+    {
+      "id": "PU05",
+      "status": "SKIP",
+      "detail": "PO refund not exercised"
+    },
+    {
+      "id": "PU08",
+      "status": "SKIP",
+      "detail": "cancel after received"
+    },
+    {
+      "id": "PU09",
+      "status": "SKIP",
+      "detail": "zero price validation"
+    },
+    {
+      "id": "PU10",
+      "status": "SKIP",
+      "detail": "permission role"
+    },
+    {
+      "id": "PU11",
+      "status": "SKIP",
+      "detail": "supplier deleted mid-flow"
+    },
+    {
+      "id": "OS02",
+      "status": "SKIP",
+      "detail": "needs already-imported flag"
+    },
+    {
+      "id": "OS03",
+      "status": "SKIP",
+      "detail": "Excel unknown SKU"
+    },
+    {
+      "id": "OS04",
+      "status": "SKIP",
+      "detail": "Excel bad WH"
+    },
+    {
+      "id": "OS05",
+      "status": "SKIP",
+      "detail": "Excel neg qty"
+    },
+    {
+      "id": "OS06",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "OS07",
+      "status": "SKIP",
+      "detail": "corrupt file"
+    },
+    {
+      "id": "CN02",
+      "status": "SKIP",
+      "detail": "damaged quarantine path"
+    },
+    {
+      "id": "CN03",
+      "status": "SKIP",
+      "detail": "wrong entry path"
+    },
+    {
+      "id": "CN04",
+      "status": "SKIP",
+      "detail": "void approved"
+    },
+    {
+      "id": "CN07",
+      "status": "SKIP",
+      "detail": "undelivered restock"
+    },
+    {
+      "id": "CN08",
+      "status": "SKIP",
+      "detail": "apply draft"
+    },
+    {
+      "id": "CN10",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "DN02",
+      "status": "SKIP",
+      "detail": "price discrepancy"
+    },
+    {
+      "id": "DN05",
+      "status": "SKIP",
+      "detail": "PO not received"
+    },
+    {
+      "id": "DN06",
+      "status": "SKIP",
+      "detail": "batch after issues"
+    },
+    {
+      "id": "DN07",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "WH02",
+      "status": "SKIP",
+      "detail": "cancel pending transfer"
+    },
+    {
+      "id": "WH07",
+      "status": "SKIP",
+      "detail": "other issue types"
+    },
+    {
+      "id": "WH11",
+      "status": "SKIP",
+      "detail": "reverse after production"
+    },
+    {
+      "id": "WH12",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "PR03",
+      "status": "SKIP",
+      "detail": "reverse production"
+    },
+    {
+      "id": "PR06",
+      "status": "SKIP",
+      "detail": "double reverse"
+    },
+    {
+      "id": "PR07",
+      "status": "SKIP",
+      "detail": "reverse after FG sold"
+    },
+    {
+      "id": "PR08",
+      "status": "SKIP",
+      "detail": "quarantine UI"
+    },
+    {
+      "id": "PR09",
+      "status": "SKIP",
+      "detail": "quarantine consume"
+    },
+    {
+      "id": "PR10",
+      "status": "SKIP",
+      "detail": "quarantine over-consume"
+    },
+    {
+      "id": "PR11",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "AS01",
+      "status": "SKIP",
+      "detail": "asset module"
+    },
+    {
+      "id": "AS02",
+      "status": "SKIP",
+      "detail": "asset purchase"
+    },
+    {
+      "id": "AS03",
+      "status": "SKIP",
+      "detail": "dispose/depreciate"
+    },
+    {
+      "id": "AS04",
+      "status": "SKIP",
+      "detail": "asset negative"
+    },
+    {
+      "id": "AS05",
+      "status": "SKIP",
+      "detail": "asset purchase double post"
+    },
+    {
+      "id": "AS06",
+      "status": "SKIP",
+      "detail": "permission"
+    },
+    {
+      "id": "AS07",
+      "status": "SKIP",
+      "detail": "asset request"
+    },
+    {
+      "id": "F05",
+      "status": "SKIP",
+      "detail": "bank entries spot-check"
+    },
+    {
+      "id": "F06",
+      "status": "SKIP",
+      "detail": "tax reports spot-check"
+    },
+    {
+      "id": "F07",
+      "status": "SKIP",
+      "detail": "stock valuation report"
+    },
+    {
+      "id": "F09",
+      "status": "SKIP",
+      "detail": "ledger filter leak"
+    },
+    {
+      "id": "N02",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N03",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N04",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N05",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N06",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N07",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N08",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N09",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N10",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N11",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N12",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N13",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N14",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N15",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N16",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N17",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N18",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N19",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N20",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N21",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N22",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N23",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N24",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N25",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N26",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N27",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N28",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N29",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N30",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N31",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N32",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N33",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N34",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N35",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N36",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N37",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N38",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N39",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N40",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N41",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N42",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N43",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N44",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    },
+    {
+      "id": "N45",
+      "status": "SKIP",
+      "detail": "not automated in this API pass (permissions/concurrency/UI/tenant)"
+    }
+  ],
+  "at": "2026-09-11T08:18:05.506Z"
+}

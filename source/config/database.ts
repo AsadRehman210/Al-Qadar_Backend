@@ -1,9 +1,37 @@
-import mongoose, { Connection } from 'mongoose';
+import "./load-env";
+import mongoose, { Connection } from "mongoose";
 
-const dbAddress = process.env.DB_ADDRESS || 'mongodb://localhost:27017/genaric_code_auth';
-mongoose.connect(dbAddress);
+const dbAddress = process.env.DB_ADDRESS || "mongodb://127.0.0.1:27017/al_qadar_erp";
+
+let resolveReady: () => void;
+export const dbReady: Promise<void> = new Promise((resolve) => {
+  resolveReady = resolve;
+});
+
+const connectWithRetry = async (attempt = 1): Promise<void> => {
+  try {
+    if (mongoose.connection.readyState === 1) {
+      resolveReady();
+      return;
+    }
+    await mongoose.connect(dbAddress, {
+      serverSelectionTimeoutMS: 30000,
+    });
+    console.log(`Connected to database ${dbAddress}`);
+    resolveReady();
+  } catch (error: any) {
+    console.error(`[db] connect failed (attempt ${attempt}):`, error?.message || error);
+    const delayMs = Math.min(30000, 2000 * attempt);
+    setTimeout(() => {
+      void connectWithRetry(attempt + 1);
+    }, delayMs);
+  }
+};
+
+void connectWithRetry();
 
 const db: Connection = mongoose.connection;
 
-db.on('error', (error) => console.log(error));
-db.once('open', () => console.log(`Connected to database ${process.env.DB_ADDRESS}`));
+db.on("error", (error) => console.log("[db] error:", error?.message || error));
+db.on("disconnected", () => console.log("[db] disconnected — mongoose will retry"));
+db.once("open", () => resolveReady());

@@ -173,6 +173,9 @@ const updateStatus = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_status") {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
+    if (result.errorCode === "missing_coa") {
+      return res.json(error(Messages.MSG_REQUIRED_COA_MISSING, Enums.ErrorCode.failed));
+    }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

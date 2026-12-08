@@ -14,6 +14,15 @@ const ERROR_MESSAGE: Record<string, string> = {
   not_assigned: Messages.MSG_ASSET_NOT_ASSIGNED,
   maintenance_record_not_found: Messages.MSG_NO_RECORD,
   cost_locked: Messages.MSG_ASSET_COST_LOCKED,
+  value_locked: Messages.MSG_ASSET_VALUE_LOCKED,
+  invalid_amount: Messages.MSG_ASSET_INVALID_VALUATION_AMOUNT,
+  below_salvage: Messages.MSG_ASSET_BELOW_SALVAGE,
+  opening_value_required: Messages.MSG_ASSET_OPENING_VALUE_REQUIRED,
+  purchase_value_required: Messages.MSG_ASSET_PURCHASE_VALUE_REQUIRED,
+  exceeds_balance: Messages.MSG_PAYMENT_EXCEEDS_BALANCE,
+  payment_not_applicable: Messages.MSG_INVALID_DATA,
+  bank_account_required: Messages.MSG_INVALID_DATA,
+  invalid_paid_amount: Messages.MSG_INVALID_DATA,
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {
@@ -249,6 +258,62 @@ const getSummary = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const postDepreciation = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const amount = Number(req.body.amount);
+    if (!amount || amount <= 0) {
+      return res.json(error(Messages.MSG_ASSET_INVALID_VALUATION_AMOUNT, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.postDepreciation(req.params.id, req.body, filter, resolveActorId(user));
+
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
+    }
+    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const postAppreciation = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const amount = Number(req.body.amount);
+    if (!amount || amount <= 0) {
+      return res.json(error(Messages.MSG_ASSET_INVALID_VALUATION_AMOUNT, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.postAppreciation(req.params.id, req.body, filter, resolveActorId(user));
+
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
+    }
+    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const addPayment = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.date || !req.body.amount) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.addPayment(req.params.id, req.body, filter, resolveActorId(user));
+
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const getDistinctLocations = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -276,4 +341,7 @@ export {
   dispose,
   getDistinctLocations,
   getSummary,
+  postDepreciation,
+  postAppreciation,
+  addPayment,
 };

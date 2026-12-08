@@ -8,6 +8,8 @@ const mapDbToDto = (dbModel: IAssetCategoryModel): assetCategoryDto => ({
   name: dbModel.name || null,
   description: dbModel.description || null,
   status: dbModel.status || null,
+  defaultDepreciationMethod: dbModel.defaultDepreciationMethod || "straight_line",
+  defaultUsefulLifeYears: dbModel.defaultUsefulLifeYears ?? 5,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

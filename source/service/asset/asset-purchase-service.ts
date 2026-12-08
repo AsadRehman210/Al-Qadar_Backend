@@ -1,6 +1,7 @@
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { assetPurchaseDto } from "../../utility/dtos/asset/asset-purchase-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-purchase-mapper";
@@ -17,6 +18,7 @@ import { createFromAssetPurchase } from "./asset-service";
 const POPULATE: [string, string][] = [
   ["supplierId", "name"],
   ["lines.categoryId", "name"],
+  ["paymentHistory.bankAccountId", "name"],
 ];
 
 const populateAll = async (doc: any) => {
@@ -51,9 +53,24 @@ interface CreateInput {
   notes?: string;
   currency?: string;
   status?: string;
+  paymentStatus?: "Pending" | "Partial" | "Cleared";
+  paidAmount?: number;
+  bankAccountId?: string;
+  paymentMethod?: string;
+  paymentDate?: string;
+  paymentReference?: string;
 }
 
-type ErrorCode = "success" | "not_found" | "invalid_status" | "already_posted" | "not_posted" | "category_required" | "exceeds_balance";
+type ErrorCode =
+  | "success"
+  | "not_found"
+  | "invalid_status"
+  | "already_posted"
+  | "not_posted"
+  | "category_required"
+  | "exceeds_balance"
+  | "invalid_paid_amount"
+  | "bank_account_required";
 
 interface Result {
   errorCode: ErrorCode;
@@ -103,12 +120,79 @@ const validateCategories = async (lines: LineInput[], scope: TenantScope): Promi
   return true;
 };
 
+const resolvePaymentIntent = (
+  data: Partial<CreateInput>,
+  total: number
+):
+  | { errorCode: ErrorCode }
+  | {
+      paymentStatus: "Pending" | "Partial" | "Cleared";
+      initialPaidAmount: number | null;
+      initialBankAccountId: string | null;
+      initialPaymentMethod: string | null;
+      initialPaymentDate: Date | null;
+      initialPaymentReference: string | null;
+    } => {
+  const paymentStatus =
+    data.paymentStatus === "Partial" || data.paymentStatus === "Cleared"
+      ? data.paymentStatus
+      : "Pending";
+
+  if (paymentStatus === "Pending") {
+    return {
+      paymentStatus,
+      initialPaidAmount: null,
+      initialBankAccountId: null,
+      initialPaymentMethod: null,
+      initialPaymentDate: null,
+      initialPaymentReference: null,
+    };
+  }
+
+  let paidAmount =
+    paymentStatus === "Cleared"
+      ? round2(data.paidAmount != null && data.paidAmount > 0 ? data.paidAmount : total)
+      : round2(data.paidAmount || 0);
+
+  if (paymentStatus === "Partial") {
+    if (paidAmount <= 0 || paidAmount >= total) return { errorCode: "invalid_paid_amount" };
+  } else {
+    if (paidAmount < total) return { errorCode: "invalid_paid_amount" };
+    if (paidAmount > total) return { errorCode: "exceeds_balance" };
+    paidAmount = total;
+  }
+
+  return {
+    paymentStatus,
+    initialPaidAmount: paidAmount,
+    initialBankAccountId: data.bankAccountId || null,
+    initialPaymentMethod: data.paymentMethod || null,
+    initialPaymentDate: data.paymentDate ? toDateOnly(data.paymentDate) : data.date ? toDateOnly(data.date) : toDateOnly(new Date()),
+    initialPaymentReference: data.paymentReference || null,
+  };
+};
+
 const create = async (data: CreateInput, scope: TenantScope, createdBy: string): Promise<Result> => {
   if (!(await validateCategories(data.lines || [], scope))) {
     return { errorCode: "category_required", result: null };
   }
   const taxRecoverable = data.taxRecoverable !== false;
   const { subtotal, taxAmount, total } = computeTotals(data.lines, data.taxPercent || 0);
+  const intent = resolvePaymentIntent(data, total);
+  if ("errorCode" in intent) {
+    return { errorCode: intent.errorCode, result: null };
+  }
+  if (intent.initialBankAccountId) {
+    const bank = await BankAccountModel.findOne({
+      _id: intent.initialBankAccountId,
+      ...inTenant(scope),
+      status: "Active",
+    }).lean();
+    if (!bank?.chartAccountId) {
+      return { errorCode: "bank_account_required", result: null };
+    }
+  }
+
   const doc = await AssetPurchaseModel.create({
     purchaseNumber: await generateNumber(scope),
     supplierId: data.supplierId,
@@ -121,8 +205,13 @@ const create = async (data: CreateInput, scope: TenantScope, createdBy: string):
     total,
     status: "Draft",
     posted: false,
-    paymentStatus: "Pending",
+    paymentStatus: intent.paymentStatus,
     paymentHistory: [],
+    initialPaidAmount: intent.initialPaidAmount,
+    initialBankAccountId: intent.initialBankAccountId as any,
+    initialPaymentMethod: intent.initialPaymentMethod,
+    initialPaymentDate: intent.initialPaymentDate,
+    initialPaymentReference: intent.initialPaymentReference,
     notes: data.notes || null,
     currency: data.currency || "SAR",
     adminId: scope.adminId,
@@ -171,11 +260,12 @@ const update = async (id: string, data: Partial<CreateInput>, filter: Record<str
   if (data.notes !== undefined) doc.notes = data.notes;
   if (data.taxRecoverable !== undefined) doc.taxRecoverable = data.taxRecoverable;
 
+  const scope: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+
   if (data.lines !== undefined) {
-    const scope: TenantScope = {
-      adminId: doc.adminId ? String(doc.adminId) : null,
-      merchantId: doc.merchantId ? String(doc.merchantId) : null,
-    };
     if (!(await validateCategories(data.lines, scope))) {
       return { errorCode: "category_required", result: null };
     }
@@ -189,6 +279,44 @@ const update = async (id: string, data: Partial<CreateInput>, filter: Record<str
     doc.total = total;
   } else if (data.taxPercent !== undefined) {
     doc.taxPercent = data.taxPercent;
+  }
+
+  if (
+    data.paymentStatus !== undefined ||
+    data.paidAmount !== undefined ||
+    data.bankAccountId !== undefined
+  ) {
+    const intent = resolvePaymentIntent(
+      {
+        paymentStatus: data.paymentStatus ?? (doc.paymentStatus as any) ?? "Pending",
+        paidAmount: data.paidAmount ?? doc.initialPaidAmount ?? undefined,
+        bankAccountId: data.bankAccountId ?? (doc.initialBankAccountId ? String(doc.initialBankAccountId) : undefined),
+        paymentMethod: data.paymentMethod ?? doc.initialPaymentMethod ?? undefined,
+        paymentDate: data.paymentDate ?? (doc.initialPaymentDate ? formatDateOnly(doc.initialPaymentDate) || undefined : undefined),
+        paymentReference: data.paymentReference ?? doc.initialPaymentReference ?? undefined,
+        date: data.date ?? (formatDateOnly(doc.date) || undefined),
+      },
+      doc.total || 0
+    );
+    if ("errorCode" in intent) {
+      return { errorCode: intent.errorCode, result: null };
+    }
+    if (intent.initialBankAccountId) {
+      const bank = await BankAccountModel.findOne({
+        _id: intent.initialBankAccountId,
+        ...scope,
+        status: "Active",
+      }).lean();
+      if (!bank?.chartAccountId) {
+        return { errorCode: "bank_account_required", result: null };
+      }
+    }
+    doc.paymentStatus = intent.paymentStatus;
+    doc.initialPaidAmount = intent.initialPaidAmount;
+    doc.initialBankAccountId = intent.initialBankAccountId as any;
+    doc.initialPaymentMethod = intent.initialPaymentMethod;
+    doc.initialPaymentDate = intent.initialPaymentDate;
+    doc.initialPaymentReference = intent.initialPaymentReference;
   }
 
   await doc.save();
@@ -266,16 +394,57 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
   doc.posted = true;
   doc.journalEntryId = journal._id as any;
   await doc.save();
+
+  // Apply draft payment intent (Partial / Fully paid) right after posting AP.
+  if (
+    (doc.paymentStatus === "Partial" || doc.paymentStatus === "Cleared") &&
+    (doc.initialPaidAmount || 0) > 0
+  ) {
+    const payResult = await addPayment(
+      String(doc._id),
+      {
+        date: formatDateOnly(doc.initialPaymentDate) || formatDateOnly(doc.date) || new Date().toISOString().slice(0, 10),
+        amount: round2(doc.initialPaidAmount || 0),
+        method: doc.initialPaymentMethod || undefined,
+        reference: doc.initialPaymentReference || undefined,
+        bankAccountId: doc.initialBankAccountId ? String(doc.initialBankAccountId) : undefined,
+      },
+      filter,
+      actor
+    );
+    if (payResult.errorCode === "success" && payResult.result) {
+      // Clear draft intent fields so they are not re-applied.
+      const fresh = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+      if (fresh) {
+        fresh.initialPaidAmount = null;
+        fresh.initialBankAccountId = null;
+        fresh.initialPaymentMethod = null;
+        fresh.initialPaymentDate = null;
+        fresh.initialPaymentReference = null;
+        await fresh.save({ timestamps: false });
+        await populateAll(fresh);
+        return { errorCode: "success", result: mapDbToDto(fresh) };
+      }
+      return payResult;
+    }
+  }
+
   await populateAll(doc);
   return { errorCode: "success", result: mapDbToDto(doc) };
 };
 
-const addPayment = async (
+async function addPayment(
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: {
+    date: string;
+    amount: number;
+    method?: string;
+    reference?: string;
+    bankAccountId?: string;
+  },
   filter: Record<string, unknown>,
   createdBy: string
-): Promise<Result> => {
+): Promise<Result> {
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (!doc.posted) return { errorCode: "not_posted", result: null };
@@ -288,8 +457,26 @@ const addPayment = async (
     adminId: doc.adminId ? String(doc.adminId) : null,
     merchantId: doc.merchantId ? String(doc.merchantId) : null,
   };
+
+  let cashOrBankChartId: string;
+  let bankAccountId: string | null = null;
+  if (data.bankAccountId) {
+    const bankAccount = await BankAccountModel.findOne({
+      _id: data.bankAccountId,
+      ...inTenant(scope),
+      status: "Active",
+    }).lean();
+    if (!bankAccount?.chartAccountId) {
+      return { errorCode: "bank_account_required", result: null };
+    }
+    cashOrBankChartId = String(bankAccount.chartAccountId);
+    bankAccountId = String(bankAccount._id);
+  } else {
+    const cashOrBank = await getCashOrBankAccount(scope, data.method);
+    cashOrBankChartId = String(cashOrBank._id);
+  }
+
   const accountsPayable = await ensureAccountsPayable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method);
   await createJournalEntry({
     tenant: scope,
     createdBy,
@@ -297,20 +484,26 @@ const addPayment = async (
     memo: `Payment sent — Asset Purchase ${doc.purchaseNumber}`,
     lines: [
       { accountId: String(accountsPayable._id), debit: data.amount, credit: 0 },
-      { accountId: String(cashOrBank._id), debit: 0, credit: data.amount },
+      { accountId: cashOrBankChartId, debit: 0, credit: data.amount },
     ],
   });
 
   doc.paymentHistory = [
     ...(doc.paymentHistory || []),
-    { date: toDateOnly(data.date), amount: data.amount, method: data.method || null, reference: data.reference || null },
+    {
+      date: toDateOnly(data.date),
+      amount: data.amount,
+      method: data.method || null,
+      reference: data.reference || null,
+      bankAccountId: bankAccountId as any,
+    },
   ] as any;
   const newPaid = paidToDate + data.amount;
   doc.paymentStatus = newPaid >= (doc.total || 0) ? "Cleared" : "Partial";
   await doc.save();
   await populateAll(doc);
   return { errorCode: "success", result: mapDbToDto(doc) };
-};
+}
 
 const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<ErrorCode> => {
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });

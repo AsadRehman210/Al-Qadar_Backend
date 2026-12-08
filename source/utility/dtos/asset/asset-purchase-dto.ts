@@ -17,6 +17,8 @@ export interface assetPurchasePaymentDto {
   amount?: number | null;
   method?: string | null;
   reference?: string | null;
+  bankAccountId?: string | null;
+  bankAccountName?: string | null;
 }
 
 export interface assetPurchaseDto {
@@ -37,6 +39,11 @@ export interface assetPurchaseDto {
   paymentHistory?: assetPurchasePaymentDto[];
   paidAmount?: number | null;
   balanceDue?: number | null;
+  initialPaidAmount?: number | null;
+  initialBankAccountId?: string | null;
+  initialPaymentMethod?: string | null;
+  initialPaymentDate?: string | null;
+  initialPaymentReference?: string | null;
   notes?: string | null;
   currency?: string | null;
   journalEntryId?: string | null;

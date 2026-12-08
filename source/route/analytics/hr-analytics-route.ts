@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getOverview, getAttendanceTrend, getUnmarkedToday } from "../../controller/analytics/hr-analytics-controller";
+import { getOverview, getAttendanceTrend, getUnmarkedToday, getEmployeeSummary, getOrgChart } from "../../controller/analytics/hr-analytics-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -11,6 +11,8 @@ const canRead = requireRole(AccountRole.super_admin, AccountRole.admin, AccountR
 hrAnalyticsRoute
   .get("/overview", verifyToken, canRead, getOverview)
   .get("/attendance-trend", verifyToken, canRead, getAttendanceTrend)
-  .get("/unmarked-today", verifyToken, canRead, getUnmarkedToday);
+  .get("/unmarked-today", verifyToken, canRead, getUnmarkedToday)
+  .get("/employee-summary", verifyToken, canRead, getEmployeeSummary)
+  .get("/org-chart", verifyToken, canRead, getOrgChart);
 
 export default hrAnalyticsRoute;

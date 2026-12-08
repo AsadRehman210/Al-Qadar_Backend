@@ -7,6 +7,7 @@ export interface productDto {
   status?: string | null;
   totalStock?: number | null;
   variantCount?: number | null;
+  canDelete?: boolean;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

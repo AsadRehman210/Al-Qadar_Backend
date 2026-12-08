@@ -19,8 +19,6 @@ interface CreateJobInput {
   designationId: string;
   openings?: number;
   deadline?: string;
-  salaryMin?: number;
-  salaryMax?: number;
   experience?: string;
   description?: string;
   requirements?: string;
@@ -57,6 +55,7 @@ const create = async (data: CreateJobInput, scope: TenantScope, createdBy: strin
 
   const jobCode = await generateJobCode(scope);
   const currency = await getTenantCurrency(scope);
+  // Salary band lives on Designation only — snapshot onto the job at create time.
   const job = await JobModel.create({
     jobCode,
     title: designation.title,
@@ -65,8 +64,8 @@ const create = async (data: CreateJobInput, scope: TenantScope, createdBy: strin
     openings: data.openings || 1,
     status: "Open",
     deadline: data.deadline ? new Date(data.deadline) : null,
-    salaryMin: data.salaryMin || 0,
-    salaryMax: data.salaryMax || 0,
+    salaryMin: designation.minSalary ?? 0,
+    salaryMax: designation.maxSalary ?? 0,
     currency,
     experience: data.experience || null,
     description: data.description || null,
@@ -155,6 +154,9 @@ const update = async (
   // Currency is locked to the tenant's own account currency — never
   // updatable via this endpoint no matter what the client sends.
   delete updatePayload.currency;
+  // Salary band is owned by Designation — ignore any client-sent values.
+  delete updatePayload.salaryMin;
+  delete updatePayload.salaryMax;
   if (data.deadline) updatePayload.deadline = new Date(data.deadline);
 
   if (data.designationId) {
@@ -165,6 +167,8 @@ const update = async (
     }).lean();
     if (!designation) return { errorCode: "invalid_designation", result: null };
     updatePayload.title = designation.title;
+    updatePayload.salaryMin = designation.minSalary ?? 0;
+    updatePayload.salaryMax = designation.maxSalary ?? 0;
   }
 
   const updated = await JobModel.findOneAndUpdate(

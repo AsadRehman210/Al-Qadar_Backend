@@ -5,6 +5,7 @@ import { variantDto } from "../../utility/dtos/inventory/variant-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/variant-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { getStockTotalsByVariantIds, getStockByVariant, getStockMapForWarehouse } from "../warehouse/stock-level-service";
+import { variantsHaveStockHistory, variantIdsWithStockHistory } from "./stock-history-guard";
 
 const POPULATE_FIELD = "productId";
 const POPULATE_SELECT = "productName productType";
@@ -31,7 +32,7 @@ interface CreateVariantInput {
 }
 
 interface VariantResult {
-  errorCode: "success" | "not_found" | "duplicate_sku";
+  errorCode: "success" | "not_found" | "duplicate_sku" | "has_stock_history";
   result: variantDto | null;
 }
 
@@ -112,12 +113,18 @@ const getAll = async (
   // One bulk stock query for this page instead of the frontend cross-joining
   // a separate unpaginated Stock fetch — keeps table rows/pickers accurate
   // regardless of how many variants exist.
-  const stockByVariantId = await getStockTotalsByVariantIds(
-    filter,
-    data.map((v) => String(v._id))
-  );
+  const variantIds = data.map((v) => String(v._id));
+  const stockByVariantId = await getStockTotalsByVariantIds(filter, variantIds);
+  const withHistory = await variantIdsWithStockHistory(variantIds, filter);
+  const canDeleteByVariantId = new Map<string, boolean>();
+  for (const id of variantIds) {
+    canDeleteByVariantId.set(id, !withHistory.has(id));
+  }
 
-  return { totalCount: count, result: mapDbListToDtoList(data, stockByVariantId, warehouseStock || undefined) };
+  return {
+    totalCount: count,
+    result: mapDbListToDtoList(data, stockByVariantId, warehouseStock || undefined, canDeleteByVariantId),
+  };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<variantDto | null> => {
@@ -128,7 +135,8 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<variant
     merchantId: data.merchantId ? String(data.merchantId) : null,
   };
   const totalStock = await getStockByVariant(scope, id);
-  return mapDbToDto(data, totalStock);
+  const canDelete = !(await variantsHaveStockHistory([id], filter));
+  return mapDbToDto(data, totalStock, null, canDelete);
 };
 
 // Every variant, unfiltered — used by Production/Purchases/Sales to build
@@ -229,6 +237,13 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   if (!deleted) {
     return { errorCode: "not_found", result: null };
   }
+
+  // Once stock was ever received/assigned, keep the variant for history
+  // even if current qty is 0.
+  if (await variantsHaveStockHistory([id], filter)) {
+    return { errorCode: "has_stock_history", result: null };
+  }
+
   await VariantModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };

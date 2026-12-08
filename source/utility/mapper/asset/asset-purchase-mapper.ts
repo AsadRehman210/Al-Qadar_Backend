@@ -41,9 +41,20 @@ const mapDbToDto = (dbModel: IAssetPurchaseModel): assetPurchaseDto => {
       amount: p.amount ?? 0,
       method: p.method || null,
       reference: p.reference || null,
+      bankAccountId: p.bankAccountId
+        ? String((p.bankAccountId as any)._id || p.bankAccountId)
+        : null,
+      bankAccountName: (p.bankAccountId as any)?.name || null,
     })),
     paidAmount,
     balanceDue: Math.round((total - paidAmount) * 100) / 100,
+    initialPaidAmount: dbModel.initialPaidAmount ?? null,
+    initialBankAccountId: dbModel.initialBankAccountId
+      ? String((dbModel.initialBankAccountId as any)._id || dbModel.initialBankAccountId)
+      : null,
+    initialPaymentMethod: dbModel.initialPaymentMethod || null,
+    initialPaymentDate: formatDateOnly(dbModel.initialPaymentDate),
+    initialPaymentReference: dbModel.initialPaymentReference || null,
     notes: dbModel.notes || null,
     currency: dbModel.currency || "SAR",
     journalEntryId: dbModel.journalEntryId ? String(dbModel.journalEntryId) : null,

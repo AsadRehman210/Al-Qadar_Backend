@@ -7,11 +7,15 @@
 // program — ts-node resolves files lazily via the require graph starting
 // from this entry point, unlike plain `tsc`, which scans the whole project
 // by default and would have picked express.d.ts up regardless.
+//
+// dotenv MUST run before any other local import — ts-node hoists `import`
+// statements above these requires, so keep env loading in its own side-effect
+// module that every config file also pulls in first.
+require("./source/config/load-env");
 import express from "express";
 import path from "path";
 import { Request, Response,NextFunction  } from "express";
 const interceptor = require('express-interceptor');
-require("dotenv").config();
 const cors = require("cors");
 const app = express();
 
@@ -34,7 +38,7 @@ import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
 import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
-import { registerDepreciationJob, scheduleDepreciationJob } from "./source/utility/helper/asset-depreciation-job";
+import { registerAssetDepreciationJobs } from "./source/service/asset/asset-depreciation-job";
 
 // Wide-open CORS is fine for local dev but not for a real deployment — make
 // it configurable via env instead of unconditionally allowing every origin.
@@ -126,16 +130,26 @@ app.listen(port, () => {
   console.log("server up and running on PORT :", port);
 });
 
-// Register every background-job definition before starting the processor,
-// so a job scheduled the instant Agenda comes up always has a handler.
+// Define job handlers first, then start Agenda only after mongoose is
+// connected. Scheduling (agenda.every) must not run against a half-open
+// Agenda mongo client — that used to crash nodemon on Mongo timeouts.
 HelperFunctions.registerEmailJobs();
 registerArchiveJob();
-registerDepreciationJob();
 startAgenda()
-  .then(() => scheduleDepreciationJob())
+  .then(() => {
+    registerAssetDepreciationJobs();
+  })
   .catch((err) => console.error("[agenda] failed to start:", err));
 
 // Let in-flight jobs finish (or at least stop cleanly) instead of the
 // process just vanishing mid-job on a deploy/restart.
 process.on("SIGTERM", () => stopAgenda().finally(() => process.exit(0)));
 process.on("SIGINT", () => stopAgenda().finally(() => process.exit(0)));
+
+// Mongo/Agenda blips must not take down the HTTP server in local dev.
+process.on("unhandledRejection", (reason: any) => {
+  console.error("[process] unhandledRejection:", reason?.message || reason);
+});
+process.on("uncaughtException", (err: Error) => {
+  console.error("[process] uncaughtException:", err?.message || err);
+});

@@ -316,12 +316,10 @@ const update = async (
     return { errorCode: "not_found", result: null };
   }
 
-  // An employee who is no longer active can't remain a department's HOD —
-  // clear it wherever they're currently set, so a department's displayed HOD
-  // always reflects someone genuinely active (see department-service.ts,
-  // which also blocks assigning a non-active employee as HOD in the first
-  // place).
-  if (data.status && data.status !== "active") {
+  // An employee who leaves active/probation can't remain a department's HOD —
+  // clear it wherever they're currently set (see department-service.ts, which
+  // also blocks assigning a non-eligible employee as HOD in the first place).
+  if (data.status && data.status !== "active" && data.status !== "probation") {
     await DepartmentModel.updateMany(
       { hodEmployeeId: updated._id, adminId: scope.adminId, merchantId: scope.merchantId },
       { $set: { hodEmployeeId: null } }

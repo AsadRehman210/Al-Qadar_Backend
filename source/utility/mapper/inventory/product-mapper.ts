@@ -12,10 +12,12 @@ const populatedCategory = (value: unknown): { id: string | null; name: string | 
 interface StockInfo {
   totalStock: number;
   variantCount: number;
+  canDelete?: boolean;
 }
 
 const mapDbToDto = (dbModel: IProductModel, stockInfo?: StockInfo): productDto => {
   const category = populatedCategory(dbModel.categoryId);
+  const variantCount = stockInfo?.variantCount ?? null;
   return {
     id: dbModel._id ? String(dbModel._id) : "",
     productName: dbModel.productName || null,
@@ -24,7 +26,8 @@ const mapDbToDto = (dbModel: IProductModel, stockInfo?: StockInfo): productDto =
     productType: dbModel.productType || null,
     status: dbModel.status || null,
     totalStock: stockInfo?.totalStock ?? null,
-    variantCount: stockInfo?.variantCount ?? null,
+    variantCount,
+    canDelete: stockInfo?.canDelete ?? (variantCount === null ? undefined : variantCount === 0),
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

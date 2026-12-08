@@ -15,6 +15,9 @@ import {
   dispose,
   getDistinctLocations,
   getSummary,
+  postDepreciation,
+  postAppreciation,
+  addPayment,
 } from "../../controller/asset/asset-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
@@ -40,6 +43,9 @@ assetRoute
   .post("/:id/transfer-location", verifyToken, canWrite, transferLocation)
   .post("/:id/documents", verifyToken, canWrite, addDocument)
   .delete("/:id/documents/:docId", verifyToken, canWrite, removeDocument)
-  .post("/:id/dispose", verifyToken, canWrite, dispose);
+  .post("/:id/dispose", verifyToken, canWrite, dispose)
+  .post("/:id/post-depreciation", verifyToken, canWrite, postDepreciation)
+  .post("/:id/post-appreciation", verifyToken, canWrite, postAppreciation)
+  .post("/:id/payments", verifyToken, canWrite, addPayment);
 
 export default assetRoute;

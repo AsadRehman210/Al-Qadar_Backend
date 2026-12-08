@@ -1,0 +1,2091 @@
+{
+  "summary": {
+    "pass": 240,
+    "fail": 17,
+    "total": 257
+  },
+  "bySection": {
+    "Auth / Access": {
+      "pass": 14,
+      "fail": 2
+    },
+    "Products & Inventory": {
+      "pass": 37,
+      "fail": 5
+    },
+    "Warehouse": {
+      "pass": 27,
+      "fail": 0
+    },
+    "Clients & Vendors": {
+      "pass": 43,
+      "fail": 5
+    },
+    "Finance Management": {
+      "pass": 45,
+      "fail": 3
+    },
+    "HR Management": {
+      "pass": 74,
+      "fail": 2
+    }
+  },
+  "results": [
+    {
+      "id": "XN-AUTH-01",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Wrong password",
+      "status": "PASS",
+      "detail": "Invalid credentials."
+    },
+    {
+      "id": "XN-AUTH-02",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Missing password",
+      "status": "PASS",
+      "detail": "Email and password are required"
+    },
+    {
+      "id": "XN-AUTH-03",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Missing email",
+      "status": "PASS",
+      "detail": "Email and password are required"
+    },
+    {
+      "id": "XN-AUTH-04",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Wrong portal for admin user",
+      "status": "PASS",
+      "detail": "These credentials are not valid for this portal."
+    },
+    {
+      "id": "XN-AUTH-05",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Garbage bearer token on write",
+      "status": "PASS",
+      "detail": "Token Invalid"
+    },
+    {
+      "id": "XN-AUTH-06",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Empty bearer token on write",
+      "status": "PASS",
+      "detail": "Token Invalid"
+    },
+    {
+      "id": "XN-AUTH-07",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "No auth on customer create",
+      "status": "PASS",
+      "detail": "A token is required for authentication"
+    },
+    {
+      "id": "XN-AUTH-08",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "No auth on journal create",
+      "status": "PASS",
+      "detail": "A token is required for authentication"
+    },
+    {
+      "id": "XN-AUTH-09",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "No auth on employee create",
+      "status": "PASS",
+      "detail": "A token is required for authentication"
+    },
+    {
+      "id": "XN-INV-01",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Whitespace-only category name",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Category validation failed: name: Path `name` is required."
+    },
+    {
+      "id": "XN-INV-02",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Category name as number",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. (data.name || \"\").trim is not a function"
+    },
+    {
+      "id": "XN-INV-03",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get category with malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Category\""
+    },
+    {
+      "id": "XN-INV-04",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Update missing category",
+      "status": "PASS",
+      "detail": "Category not found."
+    },
+    {
+      "id": "XN-INV-05",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Delete missing category",
+      "status": "PASS",
+      "detail": "Category not found."
+    },
+    {
+      "id": "XN-INV-06",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product missing categoryId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-07",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product missing productName",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-08",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product with malformed categoryId",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Product validation failed: categoryId: Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"categoryId\" because of \"BSONError\""
+    },
+    {
+      "id": "XN-INV-09",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant missing sku",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-10",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant missing productId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-11",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant with fake productId",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-INV-12",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant negative sale price",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-INV-13",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get variant malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Variant\""
+    },
+    {
+      "id": "XN-INV-14",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Production missing raw + output",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-15",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Production fake warehouse/variant",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-INV-16",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Update missing product",
+      "status": "PASS",
+      "detail": "Product not found."
+    },
+    {
+      "id": "XN-INV-17",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Delete missing product",
+      "status": "PASS",
+      "detail": "Product not found."
+    },
+    {
+      "id": "XN-INV-18",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Delete missing variant",
+      "status": "PASS",
+      "detail": "Variant not found."
+    },
+    {
+      "id": "XN-WH-01",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Whitespace warehouse name",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code: \"WH-0003\" }"
+    },
+    {
+      "id": "XN-WH-02",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get warehouse malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Warehouse\""
+    },
+    {
+      "id": "XN-WH-03",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Update missing warehouse",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN-WH-04",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Delete missing warehouse",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN-WH-05",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer empty items array",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-WH-06",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer qty 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-WH-07",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer negative qty",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-WH-08",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer missing batchId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-WH-09",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer fake warehouses",
+      "status": "PASS",
+      "detail": "Source and destination warehouse cannot be the same."
+    },
+    {
+      "id": "XN-WH-10",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue missing items",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-WH-11",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue fake warehouse",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN-WH-12",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue qty 0",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN-WH-13",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get transfer missing id",
+      "status": "PASS",
+      "detail": "Stock transfer not found."
+    },
+    {
+      "id": "XN-WH-14",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get issue missing id",
+      "status": "PASS",
+      "detail": "Stock issue not found."
+    },
+    {
+      "id": "XN-CV-01",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer missing phone",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-02",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer missing address",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-03",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-04",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer whitespace name",
+      "status": "PASS",
+      "detail": "This phone number already exists. Please use a unique phone number."
+    },
+    {
+      "id": "XN-CV-05",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get customer malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Customer\""
+    },
+    {
+      "id": "XN-CV-06",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Update missing customer",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "XN-CV-07",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Supplier missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-08",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Supplier missing phone",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-09",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get supplier missing id",
+      "status": "PASS",
+      "detail": "Supplier not found."
+    },
+    {
+      "id": "XN-CV-10",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale missing deliveryDate",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-11",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale empty products",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-12",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale fake customer + warehouse",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. 000000000000000000000000: 0 available, requested 1"
+    },
+    {
+      "id": "XN-CV-13",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale qty 0",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-CV-14",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Quotation missing lines",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-15",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Quotation fake customer",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-CV-16",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Credit note missing original invoice",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-17",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Credit note fake invoice",
+      "status": "PASS",
+      "detail": "The original invoice for this credit note was not found."
+    },
+    {
+      "id": "XN-CV-18",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase missing products",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-19",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase fake supplier",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. PurchaseInvoice validation failed: date: Cast to date failed for value \"Invalid Date\" (type Date) at path \"date\""
+    },
+    {
+      "id": "XN-CV-20",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Debit note missing original invoice",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-CV-21",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Debit note fake invoice",
+      "status": "PASS",
+      "detail": "The original invoice for this debit note was not found."
+    },
+    {
+      "id": "XN-CV-22",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer OB payment amount 0",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "XN-CV-23",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer OB payment negative amount",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "XN-CV-24",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Supplier OB payment on missing supplier",
+      "status": "PASS",
+      "detail": "Supplier not found."
+    },
+    {
+      "id": "XN-FIN-01",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "COA missing type",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-02",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "COA missing code",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-03",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "COA invalid type",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. ChartOfAccount validation failed: type: `NotAType` is not a valid enum value for path `type`."
+    },
+    {
+      "id": "XN-FIN-04",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get COA malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"ChartOfAccount\""
+    },
+    {
+      "id": "XN-FIN-05",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-06",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal empty lines",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-07",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal both debit and credit on same line",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-FIN-08",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal negative debit",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-FIN-09",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal fake account ids",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN-FIN-10",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Bank account missing type",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-11",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Bank account missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-12",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment amount 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-13",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment negative amount",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-14",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment missing bankAccountId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-15",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment fake bank account",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-16",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Income missing amount",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-17",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Income amount 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-18",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Business expense missing category",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-19",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Business expense fake bank",
+      "status": "PASS",
+      "detail": "Bank/cash account not found."
+    },
+    {
+      "id": "XN-FIN-20",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Vendor bill empty lines",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-21",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Vendor bill missing vendorName",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-FIN-22",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get journal missing id",
+      "status": "PASS",
+      "detail": "Journal entry not found."
+    },
+    {
+      "id": "XN-FIN-23",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get bank missing id",
+      "status": "PASS",
+      "detail": "Bank/cash account not found."
+    },
+    {
+      "id": "XN-FIN-24",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get payment missing id",
+      "status": "PASS",
+      "detail": "Payment not found."
+    },
+    {
+      "id": "XN-HR-01",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Department whitespace name",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. E11000 duplicate key error collection: al_qadar_erp.department index: adminId_1_merchantId_1_departmentCode_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, departmentCode: null }"
+    },
+    {
+      "id": "XN-HR-02",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Department invalid HOD id",
+      "status": "PASS",
+      "detail": "Selected Head of Department must be an existing, active employee."
+    },
+    {
+      "id": "XN-HR-03",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get department malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Department\""
+    },
+    {
+      "id": "XN-HR-04",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Update missing department",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN-HR-05",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Delete missing department",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN-HR-06",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Designation missing title",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-07",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Designation missing departmentId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-08",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Employee missing first_name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-09",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Employee missing designationId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-10",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Employee fake manager",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "XN-HR-11",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get employee malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Employee\""
+    },
+    {
+      "id": "XN-HR-12",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan amount 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-13",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan negative amount",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-14",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-15",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan invalid type",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-16",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan missing installments",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-17",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Expense amount 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-18",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Expense negative amount",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-19",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Expense fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-20",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Holiday missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-21",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Holiday missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-22",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Announcement missing body",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-23",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Announcement missing title",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-24",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Offboarding missing lastWorkingDay",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-25",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Offboarding fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-26",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Job fake department",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "XN-HR-27",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave missing dates",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-28",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-29",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance missing status",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-30",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN-HR-31",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Payroll missing employeeIds",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-32",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Payroll empty employeeIds",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-33",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Request missing type",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN-HR-34",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Request fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-AUTH-01",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login empty body",
+      "status": "PASS",
+      "detail": "Email and password are required"
+    },
+    {
+      "id": "XN2-AUTH-02",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login SQL-like email",
+      "status": "PASS",
+      "detail": "Invalid credentials."
+    },
+    {
+      "id": "XN2-AUTH-03",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login XSS email",
+      "status": "PASS",
+      "detail": "Invalid credentials."
+    },
+    {
+      "id": "XN2-AUTH-04",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login extremely long password",
+      "status": "PASS",
+      "detail": "Invalid credentials."
+    },
+    {
+      "id": "XN2-AUTH-05",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login null portal",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-AUTH-06",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Login unknown portal",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-AUTH-07",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Malformed JWT on COA create",
+      "status": "PASS",
+      "detail": "Token Invalid"
+    },
+    {
+      "id": "XN2-INV-01",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Category null name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-INV-02",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Category empty string name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-INV-03",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Category name as array",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. (data.name || \"\").trim is not a function"
+    },
+    {
+      "id": "XN2-INV-04",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Category extremely long name",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-INV-05",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Update category empty name",
+      "status": "PASS",
+      "detail": "Category not found."
+    },
+    {
+      "id": "XN2-INV-06",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get product missing id",
+      "status": "PASS",
+      "detail": "Product not found."
+    },
+    {
+      "id": "XN2-INV-07",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get product malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"Product\""
+    },
+    {
+      "id": "XN2-INV-08",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product empty productName",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-INV-09",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product whitespace productName",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-INV-10",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product invalid productType",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Product validation failed: productType: `NotAType` is not a valid enum value for path `productType`."
+    },
+    {
+      "id": "XN2-INV-11",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant empty sku",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-INV-12",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant whitespace sku",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-INV-13",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Variant sku as object",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to string failed for value \"{ a: 1 }\" (type Object) at path \"sku\" for model \"Variant\""
+    },
+    {
+      "id": "XN2-INV-14",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get production missing id",
+      "status": "PASS",
+      "detail": "Production order not found."
+    },
+    {
+      "id": "XN2-INV-15",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Complete missing production",
+      "status": "PASS",
+      "detail": "Production order not found."
+    },
+    {
+      "id": "XN2-INV-16",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Reverse missing production",
+      "status": "PASS",
+      "detail": "Production order not found."
+    },
+    {
+      "id": "XN2-INV-17",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Delete missing production",
+      "status": "PASS",
+      "detail": "Production order not found."
+    },
+    {
+      "id": "XN2-INV-18",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get quarantine missing lot",
+      "status": "PASS",
+      "detail": "Not-for-sale lot not found."
+    },
+    {
+      "id": "XN2-INV-19",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Opening stock import empty body",
+      "status": "PASS",
+      "detail": "Opening stock has already been imported for this company. Ask a parent account to unlock it if another import is needed."
+    },
+    {
+      "id": "XN2-INV-20",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Opening stock import empty rows",
+      "status": "PASS",
+      "detail": "Opening stock has already been imported for this company. Ask a parent account to unlock it if another import is needed."
+    },
+    {
+      "id": "XN2-INV-21",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Opening stock import garbage rows",
+      "status": "PASS",
+      "detail": "Opening stock has already been imported for this company. Ask a parent account to unlock it if another import is needed."
+    },
+    {
+      "id": "XN2-INV-22",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get stock batch missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-INV-23",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Update missing variant",
+      "status": "PASS",
+      "detail": "Variant not found."
+    },
+    {
+      "id": "XN2-INV-24",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product categoryId as number",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Product validation failed: categoryId: Cast to ObjectId failed for value \"123\" (type number) at path \"categoryId\" because of \"BSONError\""
+    },
+    {
+      "id": "XN2-WH-01",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer items not array",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. req.body.items.some is not a function"
+    },
+    {
+      "id": "XN2-WH-02",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer qty as string",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-WH-03",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Transfer missing toWarehouseId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-WH-04",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue items not array",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-WH-05",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue negative qty",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN2-WH-06",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue missing warehouseId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-WH-07",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Warehouse name as object",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Warehouse validation failed: name: Cast to string failed for value \"{ x: 1 }\" (type Object) at path \"name\""
+    },
+    {
+      "id": "XN2-WH-08",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Warehouse extremely long name",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code: \"WH-0003\" }"
+    },
+    {
+      "id": "XN2-WH-09",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get transfer malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"StockTransfer\""
+    },
+    {
+      "id": "XN2-WH-10",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get issue malformed id",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"not-a-valid-objectid\" (type string) at path \"_id\" for model \"StockIssue\""
+    },
+    {
+      "id": "XN2-WH-11",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Delete missing transfer",
+      "status": "PASS",
+      "detail": "Stock transfer not found."
+    },
+    {
+      "id": "XN2-WH-12",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Reverse missing issue",
+      "status": "PASS",
+      "detail": "Stock issue not found."
+    },
+    {
+      "id": "XN2-WH-13",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Issue qty as string",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "XN2-CV-01",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale missing customerId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-02",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale missing warehouseId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-03",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale negative qty",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-CV-04",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale negative price",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. 000000000000000000000000: 0 available, requested 1"
+    },
+    {
+      "id": "XN2-CV-05",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Sale products not array",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Cast to ObjectId failed for value \"undefined\" (type string) at path \"_id\" for model \"Variant\""
+    },
+    {
+      "id": "XN2-CV-06",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get sale missing id",
+      "status": "PASS",
+      "detail": "Sale invoice not found."
+    },
+    {
+      "id": "XN2-CV-07",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get quotation missing id",
+      "status": "PASS",
+      "detail": "Quotation not found."
+    },
+    {
+      "id": "XN2-CV-08",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Quotation missing customerId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-09",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Quotation missing warehouseId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-10",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Credit note empty products",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-11",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get credit note missing id",
+      "status": "PASS",
+      "detail": "Credit note not found."
+    },
+    {
+      "id": "XN2-CV-12",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase missing supplierId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-13",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase missing warehouseId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-14",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase qty 0",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. PurchaseInvoice validation failed: date: Cast to date failed for value \"Invalid Date\" (type Date) at path \"date\""
+    },
+    {
+      "id": "XN2-CV-15",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Purchase negative price",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. PurchaseInvoice validation failed: date: Cast to date failed for value \"Invalid Date\" (type Date) at path \"date\""
+    },
+    {
+      "id": "XN2-CV-16",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get purchase missing id",
+      "status": "PASS",
+      "detail": "Purchase invoice not found."
+    },
+    {
+      "id": "XN2-CV-17",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Debit note empty products",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-18",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get debit note missing id",
+      "status": "PASS",
+      "detail": "Debit note not found."
+    },
+    {
+      "id": "XN2-CV-19",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Supplier whitespace name",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-CV-20",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer phone null",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-21",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Customer address empty",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-CV-22",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Delete missing customer",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "XN2-CV-23",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Delete missing supplier",
+      "status": "PASS",
+      "detail": "Supplier not found."
+    },
+    {
+      "id": "XN2-CV-24",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get customer ledger missing id",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-FIN-01",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Customer invoice empty lines",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-02",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Customer invoice missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-03",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get customer invoice missing id",
+      "status": "PASS",
+      "detail": "Customer invoice not found."
+    },
+    {
+      "id": "XN2-FIN-04",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Budget missing accountId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-05",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Budget missing period",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-06",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Budget fake account",
+      "status": "PASS",
+      "detail": "Chart of Account entry not found."
+    },
+    {
+      "id": "XN2-FIN-07",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Budget negative amount",
+      "status": "PASS",
+      "detail": "Chart of Account entry not found."
+    },
+    {
+      "id": "XN2-FIN-08",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Delete missing budget",
+      "status": "PASS",
+      "detail": "Budget entry not found."
+    },
+    {
+      "id": "XN2-FIN-09",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal lines not array",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-10",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Journal date invalid",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. JournalEntry validation failed: date: Cast to date failed for value \"Invalid Date\" (type Date) at path \"date\""
+    },
+    {
+      "id": "XN2-FIN-11",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment missing direction",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-12",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Payment missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-13",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Income missing source",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-14",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Income missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-15",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Expense missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-16",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Expense amount 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-17",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get ledger for fake account",
+      "status": "PASS",
+      "detail": "Chart of Account entry not found."
+    },
+    {
+      "id": "XN2-FIN-18",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Bank statement empty body",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-19",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reconciliation empty body",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-20",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "VAT config empty body",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-21",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Update missing COA",
+      "status": "PASS",
+      "detail": "Chart of Account entry not found."
+    },
+    {
+      "id": "XN2-FIN-22",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get vendor bill missing id",
+      "status": "PASS",
+      "detail": "Vendor bill not found."
+    },
+    {
+      "id": "XN2-FIN-23",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Vendor bill missing dates",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-FIN-24",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "COA type as number",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. ChartOfAccount validation failed: type: `1` is not a valid enum value for path `type`."
+    },
+    {
+      "id": "XN2-HR-01",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Salary missing basic_salary",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-02",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Salary missing effective_from",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-03",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Salary negative basic",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-04",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Salary fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-05",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get salary missing employee",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-06",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance policy missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-07",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance policy missing date",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-08",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave type missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-09",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave type missing daysPerYear",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-10",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave type negative days",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-HR-11",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Special payment missing title",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-12",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Special payment missing typeId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-13",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Special payment fake type",
+      "status": "PASS",
+      "detail": "Special payment type does not exist."
+    },
+    {
+      "id": "XN2-HR-14",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "PF policy empty",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-15",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "PF account empty",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-16",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "PF withdrawal empty",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-17",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Candidate missing jobId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-18",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Candidate missing name",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-19",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Candidate fake job",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-20",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Onboarding missing employeeId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-21",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Onboarding fake employee",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-22",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Onboarding template empty",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-23",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave days 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-24",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Leave negative days",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-25",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance bulk empty ids",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-26",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance bulk missing dates",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-27",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Attendance invalid status",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-28",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Payroll fake employees",
+      "status": "FAIL",
+      "detail": "accepted invalid payload"
+    },
+    {
+      "id": "XN2-HR-29",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Payroll missing month",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-30",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan installments 0",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "XN2-HR-31",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Loan installments negative",
+      "status": "PASS",
+      "detail": "Employee does not exist."
+    },
+    {
+      "id": "XN2-HR-32",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Employee first_name whitespace",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "XN2-HR-33",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Designation title whitespace",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "XN2-HR-34",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Delete missing holiday",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-35",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Delete missing announcement",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-36",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get leave missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-37",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get loan missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-38",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get expense missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-39",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get job missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-40",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get offboarding missing id",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "XN2-HR-41",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Holiday invalid date",
+      "status": "PASS",
+      "detail": "An unexpected error occurred. Holiday validation failed: date: Cast to date failed for value \"Invalid Date\" (type Date) at path \"date\""
+    },
+    {
+      "id": "XN2-HR-42",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Request missing employeeId",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    }
+  ]
+}

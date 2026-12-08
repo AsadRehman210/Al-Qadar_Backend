@@ -15,6 +15,8 @@ interface CreateAssetCategoryInput {
   name: string;
   description?: string;
   status?: string;
+  defaultDepreciationMethod?: string;
+  defaultUsefulLifeYears?: number;
 }
 
 interface AssetCategoryResult {
@@ -32,11 +34,15 @@ const create = async (
     return { errorCode: "code_exists", result: null };
   }
 
+  const usefulLife = Number(data.defaultUsefulLifeYears);
   const category = await AssetCategoryModel.create({
     code: data.code,
     name: data.name,
     description: data.description || null,
     status: data.status || "Active",
+    defaultDepreciationMethod:
+      data.defaultDepreciationMethod === "declining" ? "declining" : "straight_line",
+    defaultUsefulLifeYears: usefulLife > 0 ? usefulLife : 5,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -94,6 +100,14 @@ const update = async (
   if (data.name !== undefined) updatePayload.name = data.name;
   if (data.description !== undefined) updatePayload.description = data.description;
   if (data.status !== undefined) updatePayload.status = data.status;
+  if (data.defaultDepreciationMethod !== undefined) {
+    updatePayload.defaultDepreciationMethod =
+      data.defaultDepreciationMethod === "declining" ? "declining" : "straight_line";
+  }
+  if (data.defaultUsefulLifeYears !== undefined) {
+    const usefulLife = Number(data.defaultUsefulLifeYears);
+    updatePayload.defaultUsefulLifeYears = usefulLife > 0 ? usefulLife : 5;
+  }
 
   const updated = await AssetCategoryModel.findOneAndUpdate({ _id: id, ...filter }, { $set: updatePayload }, { new: true }).lean();
   return { errorCode: "success", result: updated ? mapDbToDto(updated) : null };

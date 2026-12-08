@@ -47,4 +47,28 @@ const getUnmarkedToday = async (req: Request, res: Response): Promise<Response> 
   }
 };
 
-export { getOverview, getAttendanceTrend, getUnmarkedToday };
+const getEmployeeSummary = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as { adminId?: string; merchantId?: string };
+    const filter = buildScopeFilter(user, query);
+    const result = await hrAnalyticsService.getEmployeeSummary(filter);
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const getOrgChart = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as { adminId?: string; merchantId?: string };
+    const filter = buildScopeFilter(user, query);
+    const result = await hrAnalyticsService.getOrgChart(filter);
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { getOverview, getAttendanceTrend, getUnmarkedToday, getEmployeeSummary, getOrgChart };

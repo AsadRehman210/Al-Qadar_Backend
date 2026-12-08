@@ -99,7 +99,10 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_VARIANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
-    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.success));
+    if (result.errorCode === "has_stock_history") {
+      return res.json(error(Messages.MSG_VARIANT_HAS_STOCK_HISTORY, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }

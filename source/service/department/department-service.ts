@@ -25,10 +25,11 @@ interface DepartmentResult {
   result: departmentDto | null;
 }
 
-// Only a currently-active employee (in the same tenant) can be set as HOD —
-// enforced here so a resigned/terminated employee can never even be
-// assigned in the first place, not just cleared out after the fact (see
-// employee-service.ts's status-change side effect for that half).
+// Active or probation employees (same tenant) can be set as HOD —
+// resigned/terminated/etc. are blocked here so they can never even be
+// assigned in the first place (see employee-service.ts status-change
+// side effect for clearing HOD when status leaves this set).
+const HOD_ALLOWED_STATUSES = new Set(["active", "probation"]);
 const hodEmployeeIsActive = async (
   hodEmployeeId: string,
   tenant: Record<string, unknown>
@@ -38,7 +39,7 @@ const hodEmployeeIsActive = async (
     ...tenant,
     isDeleted: { $ne: true },
   }).select("status").lean();
-  return Boolean(employee) && employee?.status === "active";
+  return Boolean(employee) && HOD_ALLOWED_STATUSES.has(String(employee?.status || ""));
 };
 
 const create = async (

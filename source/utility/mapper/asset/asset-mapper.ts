@@ -6,9 +6,12 @@ import {
   disposalDto,
   locationHistoryDto,
   assetDocumentDto,
+  valuationHistoryDto,
+  assetPaymentDto,
 } from "../../dtos/asset/asset-dto";
 import { IAssetModel } from "../../../model/asset/asset-model";
 import { mapAudit } from "../../helper/audit";
+import { formatDateOnly } from "../../helper/date-only";
 
 const populatedField = <T extends Record<string, unknown>>(value: unknown): T | null => {
   return value && typeof value === "object" && "_id" in (value as Record<string, unknown>) ? (value as T) : null;
@@ -78,6 +81,18 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
     movedBy: l.movedBy ? String(l.movedBy) : null,
   }));
 
+  const valuationHistory: valuationHistoryDto[] = (dbModel.valuationHistory || []).map((v: any) => ({
+    id: v._id ? String(v._id) : "",
+    type: v.type || null,
+    amount: v.amount || 0,
+    date: v.date || null,
+    bookValueBefore: v.bookValueBefore ?? null,
+    bookValueAfter: v.bookValueAfter ?? null,
+    notes: v.notes || null,
+    journalEntryId: v.journalEntryId ? String(v.journalEntryId) : null,
+    createdBy: v.createdBy ? String(v.createdBy) : null,
+  }));
+
   const documents: assetDocumentDto[] = (dbModel.documents || []).map((d: any) => ({
     id: d._id ? String(d._id) : "",
     name: d.name || null,
@@ -114,17 +129,55 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
     disposal,
     locationHistory,
     documents,
+    acquisitionType: dbModel.acquisitionType || null,
     acquisitionJournalEntryId: dbModel.acquisitionJournalEntryId ? String(dbModel.acquisitionJournalEntryId) : null,
     purchaseInvoiceId: dbModel.purchaseInvoiceId ? String(dbModel.purchaseInvoiceId) : null,
     assetPurchaseId: dbModel.assetPurchaseId ? String(dbModel.assetPurchaseId) : null,
+    capitalizedAmount: dbModel.capitalizedAmount ?? dbModel.purchaseCost ?? 0,
     postedDepreciationAmount: dbModel.postedDepreciationAmount || 0,
+    valuationHistory,
     lastDepreciationMonth: dbModel.lastDepreciationMonth || null,
-    lastAuditStatus: dbModel.lastAuditStatus || null,
+    lastDepreciationThrough: formatDateOnly(dbModel.lastDepreciationThrough),
+    ...mapPaymentFields(dbModel),
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
+  };
+};
+
+const mapPaymentFields = (dbModel: IAssetModel) => {
+  const tracksPayment =
+    dbModel.acquisitionType === "purchased" ||
+    dbModel.acquisitionType === "opening" ||
+    Boolean(dbModel.paymentStatus) ||
+    (dbModel.paymentHistory || []).length > 0;
+  const payableBase = Math.round(
+    ((dbModel.purchaseCost || dbModel.capitalizedAmount || dbModel.currentValue) || 0) * 100
+  ) / 100;
+  const paymentHistory: assetPaymentDto[] = (dbModel.paymentHistory || []).map((p: any) => ({
+    id: p._id ? String(p._id) : undefined,
+    date: formatDateOnly(p.date),
+    amount: p.amount ?? 0,
+    method: p.method || null,
+    reference: p.reference || null,
+    bankAccountId: p.bankAccountId
+      ? String((p.bankAccountId as any)._id || p.bankAccountId)
+      : null,
+    bankAccountName: (p.bankAccountId as any)?.name || null,
+    journalEntryId: p.journalEntryId ? String(p.journalEntryId) : null,
+  }));
+  const paidAmount = Math.round(paymentHistory.reduce((s, p) => s + (p.amount || 0), 0) * 100) / 100;
+  let paymentStatus = dbModel.paymentStatus || null;
+  if (tracksPayment && !paymentStatus) {
+    paymentStatus = paidAmount <= 0 ? "Pending" : paidAmount >= payableBase ? "Cleared" : "Partial";
+  }
+  return {
+    paymentStatus,
+    paymentHistory,
+    paidAmount: tracksPayment ? paidAmount : null,
+    balanceDue: tracksPayment ? Math.round((payableBase - paidAmount) * 100) / 100 : null,
   };
 };
 

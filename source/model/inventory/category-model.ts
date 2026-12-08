@@ -29,8 +29,8 @@ const categorySchema: Schema<ICategoryModel> = new Schema(
   }
 );
 
-// Serves category-service.ts's getAll list (tenant-scoped, sorted name:1).
-categorySchema.index({ adminId: 1, merchantId: 1, name: 1 });
+// Tenant-scoped unique name (service also enforces case-insensitive match).
+categorySchema.index({ adminId: 1, merchantId: 1, name: 1 }, { unique: true });
 
 categorySchema.plugin(auditPlugin);
 

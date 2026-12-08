@@ -1,5 +1,5 @@
-import moment from "moment";
-import { AssetModel, AssetStatus, DepreciationMethod } from "../../model/asset/asset-model";
+import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
+import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -7,6 +7,11 @@ import { assetDto } from "../../utility/dtos/asset/asset-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly } from "../../utility/helper/date-only";
+import {
+  suggestPeriodDepreciation,
+  yearMonthKey,
+  toUtcDateOnly,
+} from "../../utility/helper/asset-depreciation";
 import { createJournalEntry } from "../finance/journal-service";
 import {
   ensureFixedAssetsAccount,
@@ -16,12 +21,15 @@ import {
   ensureGainOnDisposal,
   ensureCashOnHand,
   ensureDepreciationExpense,
+  ensureRevaluationReserve,
 } from "../../utility/helper/finance-accounts";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 
 const POPULATE: [string, string][] = [
   ["categoryId", "code name"],
   ["assignedToId", "first_name last_name"],
   ["assignmentHistory.employeeId", "first_name last_name"],
+  ["paymentHistory.bankAccountId", "name"],
 ];
 
 const populateAll = async (doc: any) => {
@@ -46,6 +54,7 @@ export interface AssetListOptions {
 interface CreateAssetInput {
   name: string;
   categoryId: string;
+  acquisitionType?: AssetAcquisitionType;
   serialNumber?: string;
   location?: string;
   purchaseDate?: string;
@@ -58,12 +67,18 @@ interface CreateAssetInput {
   depreciationMethod?: DepreciationMethod;
   usefulLifeYears?: number;
   salvageValue?: number;
-  // When the asset is capitalized from a purchase invoice, AP/Fixed Assets
-  // already posted on Received — skip the second acquisition journal.
   skipAcquisitionJournal?: boolean;
   purchaseInvoiceId?: string;
   assetPurchaseId?: string;
   acquisitionJournalEntryId?: string;
+  /** Purchased or opening (migration): Pending | Partial | Cleared (fully paid). */
+  paymentStatus?: "Pending" | "Partial" | "Cleared";
+  /** Amount already paid at create (required for Partial; ignored for Pending; optional for Cleared — defaults to full payable). */
+  paidAmount?: number;
+  paymentDate?: string;
+  paymentMethod?: string;
+  paymentReference?: string;
+  bankAccountId?: string;
 }
 
 type AssetErrorCode =
@@ -75,7 +90,16 @@ type AssetErrorCode =
   | "already_assigned"
   | "not_assigned"
   | "maintenance_record_not_found"
-  | "cost_locked";
+  | "cost_locked"
+  | "value_locked"
+  | "invalid_amount"
+  | "below_salvage"
+  | "opening_value_required"
+  | "purchase_value_required"
+  | "exceeds_balance"
+  | "payment_not_applicable"
+  | "bank_account_required"
+  | "invalid_paid_amount";
 
 interface AssetResult {
   errorCode: AssetErrorCode;
@@ -88,44 +112,12 @@ const generateAssetTag = async (scope: TenantScope): Promise<string> => {
   return `AST-${year}-${String(count + 1).padStart(3, "0")}`;
 };
 
-// Mirrors the frontend's own calcDepreciationSchedule/calcCurrentBookValue
-// (admin/src/pages/Assets/assetFakeData.js) exactly — the display-only
-// schedule stays client-computed (zero backend need), but the REALIZED
-// figure at disposal time must be computed identically here so the posted
-// journal entry matches what the Depreciation tab already showed the user.
-const calcBookValueAt = (
-  asset: { purchaseCost?: number | null; salvageValue?: number | null; usefulLifeYears?: number | null; depreciationMethod?: string | null; purchaseDate?: Date | null },
-  asOfDate: Date
-): number => {
-  const cost = asset.purchaseCost || 0;
-  const salvage = asset.salvageValue || 0;
-  const years = asset.usefulLifeYears || 5;
-  const method = asset.depreciationMethod || "straight_line";
-  const purchaseDate = asset.purchaseDate ? moment(asset.purchaseDate) : moment();
-
-  const rows: number[] = [];
-  if (method === "straight_line") {
-    const annualDep = (cost - salvage) / years;
-    let bookValue = cost;
-    for (let y = 1; y <= years; y++) {
-      bookValue = Math.max(salvage, round2(bookValue - round2(annualDep)));
-      rows.push(bookValue);
-    }
-  } else {
-    const rate = 2 / years;
-    let bookValue = cost;
-    for (let y = 1; y <= years; y++) {
-      const dep = Math.max(0, round2(Math.min(bookValue * rate, bookValue - salvage)));
-      bookValue = Math.max(salvage, round2(bookValue - dep));
-      rows.push(bookValue);
-    }
-  }
-
-  const yearsElapsed = moment(asOfDate).diff(purchaseDate, "years");
-  if (yearsElapsed <= 0) return cost;
-  const idx = Math.min(yearsElapsed, rows.length) - 1;
-  return rows[idx] ?? rows[rows.length - 1] ?? 0;
-};
+const getRetainedEarnings = async (scope: TenantScope) =>
+  ChartOfAccountModel.findOne({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    code: "3000",
+  }).lean();
 
 const create = async (
   data: CreateAssetInput,
@@ -137,63 +129,264 @@ const create = async (
     return { errorCode: "category_not_found", result: null };
   }
 
+  const acquisitionType: AssetAcquisitionType =
+    data.assetPurchaseId || data.skipAcquisitionJournal
+      ? "from_purchase"
+      : data.acquisitionType === "opening"
+        ? "opening"
+        : "purchased";
+
+  let purchaseCost = round2(data.purchaseCost || 0);
+  let currentValue = round2(data.currentValue ?? purchaseCost);
+  let capitalizedAmount = 0;
+
+  if (acquisitionType === "opening") {
+    const book = round2(data.currentValue ?? 0);
+    if (book <= 0) {
+      return { errorCode: "opening_value_required", result: null };
+    }
+    currentValue = book;
+    capitalizedAmount = book;
+    if (purchaseCost <= 0) {
+      purchaseCost = data.purchaseCost && data.purchaseCost > book ? round2(data.purchaseCost) : book;
+    }
+  } else if (acquisitionType === "purchased") {
+    if (purchaseCost <= 0) {
+      return { errorCode: "purchase_value_required", result: null };
+    }
+    currentValue = purchaseCost;
+    capitalizedAmount = purchaseCost;
+  } else {
+    if (purchaseCost <= 0) {
+      return { errorCode: "purchase_value_required", result: null };
+    }
+    currentValue = purchaseCost;
+    capitalizedAmount = purchaseCost;
+  }
+
+  // Payment status on create: purchased (live AP) or opening (migration / already owned).
+  const tracksPaymentOnCreate =
+    acquisitionType === "purchased" || acquisitionType === "opening";
+  const payableBase =
+    acquisitionType === "opening"
+      ? round2(purchaseCost > 0 ? purchaseCost : capitalizedAmount)
+      : purchaseCost;
+
+  let initialPayStatus: "Pending" | "Partial" | "Cleared" | null = null;
+  let initialPayAmount = 0;
+  let initialBankAccount: { _id: unknown; chartAccountId: unknown } | null = null;
+  if (tracksPaymentOnCreate && data.paymentStatus) {
+    initialPayStatus =
+      data.paymentStatus === "Partial" || data.paymentStatus === "Cleared"
+        ? data.paymentStatus
+        : "Pending";
+    if (initialPayStatus === "Partial" || initialPayStatus === "Cleared") {
+      if (initialPayStatus === "Partial") {
+        initialPayAmount = round2(data.paidAmount || 0);
+        if (initialPayAmount <= 0 || initialPayAmount >= payableBase) {
+          return { errorCode: "invalid_paid_amount", result: null };
+        }
+      } else {
+        initialPayAmount = round2(
+          data.paidAmount != null && data.paidAmount > 0 ? data.paidAmount : payableBase
+        );
+        if (initialPayAmount < payableBase) {
+          return { errorCode: "invalid_paid_amount", result: null };
+        }
+        if (initialPayAmount > payableBase) {
+          return { errorCode: "exceeds_balance", result: null };
+        }
+        initialPayAmount = payableBase;
+      }
+      // Optional bank account; live purchased payments fall back to Cash/Bank COA by method.
+      if (data.bankAccountId) {
+        const bankAccount = await BankAccountModel.findOne({
+          _id: data.bankAccountId,
+          ...inTenant(scope),
+          status: "Active",
+        }).lean();
+        if (!bankAccount?.chartAccountId) {
+          return { errorCode: "bank_account_required", result: null };
+        }
+        initialBankAccount = bankAccount as any;
+      }
+    }
+  } else if (acquisitionType === "purchased") {
+    initialPayStatus = "Pending";
+  }
+
   const assetTag = await generateAssetTag(scope);
-  const purchaseCost = data.purchaseCost || 0;
+  const postedDepreciationAmount =
+    acquisitionType === "opening" && purchaseCost > currentValue
+      ? round2(purchaseCost - currentValue)
+      : 0;
 
   const asset = await AssetModel.create({
     assetTag,
     name: data.name,
     categoryId: data.categoryId,
+    acquisitionType,
     serialNumber: data.serialNumber || null,
     location: data.location || null,
     purchaseDate: data.purchaseDate ? toDateOnly(data.purchaseDate) : null,
     purchaseCost,
     warrantyUntil: data.warrantyUntil ? toDateOnly(data.warrantyUntil) : null,
-    currentValue: data.currentValue ?? purchaseCost,
+    currentValue,
+    capitalizedAmount,
     currency: data.currency || "SAR",
     status: data.status || "In storage",
     notes: data.notes || null,
-    depreciationMethod: data.depreciationMethod || "straight_line",
-    usefulLifeYears: data.usefulLifeYears || 5,
+    depreciationMethod:
+      data.depreciationMethod ||
+      (category as any).defaultDepreciationMethod ||
+      "straight_line",
+    usefulLifeYears:
+      data.usefulLifeYears ||
+      (category as any).defaultUsefulLifeYears ||
+      5,
     salvageValue: data.salvageValue || 0,
     locationHistory: data.location
-      ? [{ location: data.location, date: new Date(), notes: "Initial placement on purchase", movedBy: createdBy }]
+      ? [{ location: data.location, date: new Date(), notes: "Initial placement", movedBy: createdBy }]
       : [],
     purchaseInvoiceId: data.purchaseInvoiceId || null,
     assetPurchaseId: data.assetPurchaseId || null,
-    postedDepreciationAmount: 0,
+    postedDepreciationAmount,
+    valuationHistory: [],
     lastDepreciationMonth: null,
+    lastDepreciationThrough: null,
+    paymentStatus: initialPayStatus,
+    paymentHistory: [],
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
   });
 
-  // Capitalize acquisition cost — mirrors Production's own accrual
-  // convention (Dr Expense/Asset / Cr Accounts Payable), treated as owed
-  // rather than instantly cash-paid. Purchases that already posted Fixed
-  // Assets / AP pass skipAcquisitionJournal and the invoice journal id.
   if (data.acquisitionJournalEntryId) {
     asset.acquisitionJournalEntryId = data.acquisitionJournalEntryId as any;
     await asset.save({ timestamps: false });
-  } else if (purchaseCost > 0 && !data.skipAcquisitionJournal) {
+  } else if (!data.skipAcquisitionJournal && capitalizedAmount > 0) {
     const fixedAssets = await ensureFixedAssetsAccount(scope, createdBy);
-    const accountsPayable = await ensureAccountsPayable(scope, createdBy);
-    const journal = await createJournalEntry({
-      tenant: scope,
-      createdBy,
-      date: data.purchaseDate ? toDateOnly(data.purchaseDate) : toDateOnly(new Date()),
-      memo: `Asset Acquisition ${assetTag} — ${data.name}`,
-      lines: [
-        { accountId: String(fixedAssets._id), debit: purchaseCost, credit: 0 },
-        { accountId: String(accountsPayable._id), debit: 0, credit: purchaseCost },
-      ],
-    });
+    const journalDate = data.purchaseDate ? toDateOnly(data.purchaseDate) : toDateOnly(new Date());
+    let journal;
+
+    if (acquisitionType === "opening") {
+      const retained = await getRetainedEarnings(scope);
+      if (!retained) {
+        throw new Error("Chart of Accounts is missing code 3000 (Retained Earnings) for this tenant.");
+      }
+      // Unpaid remnant of a historical purchase → recognize AP liability.
+      const unpaid =
+        initialPayStatus === "Pending"
+          ? payableBase
+          : initialPayStatus === "Partial"
+            ? round2(payableBase - initialPayAmount)
+            : 0;
+      const equityCredit = round2(Math.max(0, capitalizedAmount - unpaid));
+      const lines: { accountId: string; debit: number; credit: number }[] = [
+        { accountId: String(fixedAssets._id), debit: capitalizedAmount, credit: 0 },
+      ];
+      if (equityCredit > 0) {
+        lines.push({ accountId: String(retained._id), debit: 0, credit: equityCredit });
+      }
+      if (unpaid > 0) {
+        const accountsPayable = await ensureAccountsPayable(scope, createdBy);
+        lines.push({ accountId: String(accountsPayable._id), debit: 0, credit: unpaid });
+      }
+      // If unpaid > capitalized (edge), still balance via RE debit.
+      const debitSum = lines.reduce((s, l) => s + l.debit, 0);
+      const creditSum = lines.reduce((s, l) => s + l.credit, 0);
+      if (round2(debitSum - creditSum) !== 0) {
+        const gap = round2(debitSum - creditSum);
+        if (gap > 0) {
+          lines.push({ accountId: String(retained._id), debit: 0, credit: gap });
+        } else if (gap < 0) {
+          lines.push({ accountId: String(retained._id), debit: round2(-gap), credit: 0 });
+        }
+      }
+      journal = await createJournalEntry({
+        tenant: scope,
+        createdBy,
+        date: journalDate,
+        memo: `Opening asset ${assetTag} — ${data.name}`,
+        lines,
+      });
+    } else {
+      const accountsPayable = await ensureAccountsPayable(scope, createdBy);
+      journal = await createJournalEntry({
+        tenant: scope,
+        createdBy,
+        date: journalDate,
+        memo: `Asset acquisition ${assetTag} — ${data.name}`,
+        lines: [
+          { accountId: String(fixedAssets._id), debit: capitalizedAmount, credit: 0 },
+          { accountId: String(accountsPayable._id), debit: 0, credit: capitalizedAmount },
+        ],
+      });
+    }
     asset.acquisitionJournalEntryId = journal._id as any;
-    // Still part of the same logical create — attaching the journal-entry
-    // reference right after insert shouldn't bump updatedAt away from
-    // createdAt (see the shared success()/pagination() timestamp-stripping
-    // in common.ts, which relies on that equality to detect "never really
-    // updated").
+    await asset.save({ timestamps: false });
+  }
+
+  // Record initial paid amount on create.
+  if (initialPayStatus && initialPayStatus !== "Pending" && initialPayAmount > 0) {
+    const payDate = data.paymentDate
+      ? toDateOnly(data.paymentDate)
+      : data.purchaseDate
+        ? toDateOnly(data.purchaseDate)
+        : toDateOnly(new Date());
+
+    if (acquisitionType === "purchased") {
+      const accountsPayable = await ensureAccountsPayable(scope, createdBy);
+      let creditAccountId: string;
+      let bankAccountId: unknown = null;
+      if (initialBankAccount) {
+        creditAccountId = String(initialBankAccount.chartAccountId);
+        bankAccountId = initialBankAccount._id;
+      } else {
+        const code = data.paymentMethod === "Cash" ? "1000" : "1010";
+        const cashOrBank = await ChartOfAccountModel.findOne({ ...inTenant(scope), code }).lean();
+        if (!cashOrBank) {
+          throw new Error(`Chart of Accounts is missing code ${code} for this tenant.`);
+        }
+        creditAccountId = String(cashOrBank._id);
+      }
+      const payJournal = await createJournalEntry({
+        tenant: scope,
+        createdBy,
+        date: payDate,
+        memo: `Payment sent — Asset ${assetTag}`,
+        lines: [
+          { accountId: String(accountsPayable._id), debit: initialPayAmount, credit: 0 },
+          { accountId: creditAccountId, debit: 0, credit: initialPayAmount },
+        ],
+      });
+      asset.paymentHistory = [
+        {
+          date: payDate,
+          amount: initialPayAmount,
+          method: data.paymentMethod || null,
+          reference: data.paymentReference || null,
+          bankAccountId: bankAccountId as any,
+          journalEntryId: payJournal._id as any,
+        },
+      ] as any;
+    } else {
+      // Opening / historical: store payment detail without cash GL (already happened).
+      asset.paymentHistory = [
+        {
+          date: payDate,
+          amount: initialPayAmount,
+          method: data.paymentMethod || null,
+          reference: data.paymentReference || null,
+          bankAccountId: (initialBankAccount?._id as any) || null,
+          journalEntryId: null,
+        },
+      ] as any;
+    }
+    asset.paymentStatus = initialPayAmount >= payableBase ? "Cleared" : "Partial";
+    await asset.save({ timestamps: false });
+  } else if (initialPayStatus === "Pending") {
+    asset.paymentStatus = "Pending";
     await asset.save({ timestamps: false });
   }
 
@@ -243,7 +436,6 @@ const UPDATABLE_FIELDS: (keyof CreateAssetInput)[] = [
   "purchaseDate",
   "purchaseCost",
   "warrantyUntil",
-  "currentValue",
   "currency",
   "notes",
   "depreciationMethod",
@@ -262,6 +454,9 @@ const update = async (
   }
   if (asset.status === "Disposed") {
     return { errorCode: "already_disposed", result: null };
+  }
+  if (data.currentValue !== undefined) {
+    return { errorCode: "value_locked", result: null };
   }
   if (
     (asset.acquisitionJournalEntryId || asset.purchaseInvoiceId || asset.assetPurchaseId) &&
@@ -568,11 +763,6 @@ interface DisposeAssetInput {
   reason?: string;
 }
 
-// Reuses the exact accounting logic the frontend's fake data already
-// modeled (disposeAsset in assetFakeData.js) — now actually posted through
-// createJournalEntry instead of being a display-only mock object. See
-// calcBookValueAt above for why the figures line up with the Depreciation
-// tab the user already sees.
 const dispose = async (
   id: string,
   data: DisposeAssetInput,
@@ -592,15 +782,14 @@ const dispose = async (
     merchantId: asset.merchantId ? String(asset.merchantId) : null,
   };
   const disposalDate = data.date ? toDateOnly(data.date) : new Date();
-  const cost = asset.purchaseCost || 0;
+  const grossFa = round2(asset.capitalizedAmount || asset.purchaseCost || asset.currentValue || 0);
   const salePrice = round2(data.salePrice || 0);
-  const postedDep = round2(asset.postedDepreciationAmount || 0);
-  const bookValue = postedDep > 0 ? round2(Math.max(asset.salvageValue || 0, cost - postedDep)) : calcBookValueAt(asset, disposalDate);
-  const accDep = round2(cost - bookValue);
+  const bookValue = round2(asset.currentValue || 0);
+  const accDep = round2(Math.max(0, grossFa - bookValue));
   const gain = round2(salePrice - bookValue);
 
   let journalEntryId: string | null = null;
-  if (cost > 0) {
+  if (grossFa > 0) {
     const lines: { accountId: string; debit: number; credit: number }[] = [];
     const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
     if (accDep > 0) {
@@ -618,7 +807,7 @@ const dispose = async (
       const gainAccount = await ensureGainOnDisposal(scope, actor);
       lines.push({ accountId: String(gainAccount._id), debit: 0, credit: gain });
     }
-    lines.push({ accountId: String(fixedAssets._id), debit: 0, credit: cost });
+    lines.push({ accountId: String(fixedAssets._id), debit: 0, credit: grossFa });
 
     const journal = await createJournalEntry({
       tenant: scope,
@@ -670,7 +859,6 @@ const getSummary = async (filter: Record<string, unknown>): Promise<AssetSummary
     status: 1,
   }).lean();
 
-  const now = new Date();
   const byStatus: Record<string, number> = {};
   let totalPurchaseCost = 0;
   let totalBookValue = 0;
@@ -678,7 +866,7 @@ const getSummary = async (filter: Record<string, unknown>): Promise<AssetSummary
   for (const asset of assets) {
     const cost = asset.purchaseCost || asset.currentValue || 0;
     totalPurchaseCost += cost;
-    totalBookValue += calcBookValueAt(asset, now);
+    totalBookValue += asset.currentValue || 0;
     const status = asset.status || "In storage";
     byStatus[status] = (byStatus[status] || 0) + 1;
   }
@@ -698,26 +886,6 @@ const getSummary = async (filter: Record<string, unknown>): Promise<AssetSummary
 const getDistinctLocations = async (filter: Record<string, unknown>): Promise<string[]> => {
   const locations = await AssetModel.distinct("location", { ...filter, location: { $ne: null } });
   return (locations as string[]).filter(Boolean).sort();
-};
-
-const monthlyDepreciationAmount = (asset: {
-  purchaseCost?: number | null;
-  salvageValue?: number | null;
-  usefulLifeYears?: number | null;
-  depreciationMethod?: string | null;
-  postedDepreciationAmount?: number | null;
-}): number => {
-  const cost = asset.purchaseCost || 0;
-  const salvage = asset.salvageValue || 0;
-  const years = asset.usefulLifeYears || 5;
-  const posted = asset.postedDepreciationAmount || 0;
-  const remaining = Math.max(0, round2(cost - salvage - posted));
-  if (remaining <= 0 || cost <= 0) return 0;
-  const annual =
-    asset.depreciationMethod === "declining"
-      ? round2(Math.max(0, (cost - posted) * (2 / years)))
-      : round2((cost - salvage) / years);
-  return Math.min(remaining, round2(annual / 12));
 };
 
 export const createFromAssetPurchase = async (
@@ -752,6 +920,7 @@ export const createFromAssetPurchase = async (
           usefulLifeYears: line.usefulLifeYears,
           notes: `Capitalized from ${invoice.purchaseNumber || "asset purchase"}`,
           skipAcquisitionJournal: true,
+          acquisitionType: "from_purchase",
           assetPurchaseId: invoice.id,
           acquisitionJournalEntryId: journalEntryId,
         },
@@ -762,111 +931,247 @@ export const createFromAssetPurchase = async (
   }
 };
 
-export const applyAuditResults = async (
-  results: { assetId: unknown; status?: string | null; notes?: string | null }[],
-  filter: Record<string, unknown>
-): Promise<void> => {
-  const nowLabel = moment().format("YYYY-MM-DD");
-  for (const row of results) {
-    if (row.status !== "Missing" && row.status !== "Damaged") continue;
-    const asset = await AssetModel.findOne({ _id: row.assetId, ...filter });
-    if (!asset || asset.status === "Disposed") continue;
-    asset.lastAuditStatus = row.status;
-    const note = `Audit ${nowLabel}: ${row.status}${row.notes ? ` — ${row.notes}` : ""}`;
-    asset.notes = asset.notes ? `${asset.notes}\n${note}` : note;
-    if (row.status === "Damaged" && !asset.assignedToId) {
-      asset.status = "Maintenance";
-    } else if (row.status === "Damaged") {
-      asset.status = "Maintenance";
-    }
-    await asset.save();
-  }
-};
+interface ValuationInput {
+  amount: number;
+  date?: string;
+  notes?: string;
+}
 
-const postMonthlyDepreciation = async (
-  scope: TenantScope,
-  createdBy: string
-): Promise<{ postedCount: number; totalAmount: number }> => {
-  const currentMonth = moment().format("YYYY-MM");
-  const assets = await AssetModel.find({
-    ...inTenant(scope),
-    status: { $ne: "Disposed" },
-    purchaseCost: { $gt: 0 },
+const postDepreciation = async (
+  id: string,
+  data: ValuationInput,
+  filter: Record<string, unknown>,
+  actor: string
+): Promise<AssetResult> => {
+  const amount = round2(data.amount);
+  if (amount <= 0) {
+    return { errorCode: "invalid_amount", result: null };
+  }
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) {
+    return { errorCode: "not_found", result: null };
+  }
+  if (asset.status === "Disposed") {
+    return { errorCode: "already_disposed", result: null };
+  }
+  const bookBefore = round2(asset.currentValue || 0);
+  const salvage = round2(asset.salvageValue || 0);
+  const bookAfter = round2(bookBefore - amount);
+  if (bookAfter < salvage) {
+    return { errorCode: "below_salvage", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+  const depExpense = await ensureDepreciationExpense(scope, actor);
+  const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
+  const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: entryDate,
+    memo: `Depreciation ${asset.assetTag} — ${asset.name}`,
+    lines: [
+      { accountId: String(depExpense._id), debit: amount, credit: 0 },
+      { accountId: String(accumulatedDep._id), debit: 0, credit: amount },
+    ],
   });
-  const depExpense = await ensureDepreciationExpense(scope, createdBy);
-  const accumulatedDep = await ensureAccumulatedDepreciation(scope, createdBy);
-  let postedCount = 0;
-  let totalAmount = 0;
 
-  for (const asset of assets) {
-    if (asset.lastDepreciationMonth === currentMonth) continue;
-    const start = asset.lastDepreciationMonth
-      ? moment(asset.lastDepreciationMonth, "YYYY-MM").add(1, "month")
-      : moment(asset.purchaseDate || asset.createdAt || undefined).add(1, "month").startOf("month");
-    if (start.isAfter(moment(), "month")) continue;
-
-    let catchUp = 0;
-    let cursor = start.clone().startOf("month");
-    let lastMonth = asset.lastDepreciationMonth || null;
-    while (!cursor.isAfter(moment(), "month")) {
-      const slice = monthlyDepreciationAmount({
-        ...asset.toObject(),
-        postedDepreciationAmount: (asset.postedDepreciationAmount || 0) + catchUp,
-      });
-      if (slice <= 0) break;
-      catchUp = round2(catchUp + slice);
-      lastMonth = cursor.format("YYYY-MM");
-      cursor.add(1, "month");
-    }
-    if (catchUp <= 0) continue;
-
-    await createJournalEntry({
-      tenant: scope,
-      createdBy,
-      date: toDateOnly(new Date()),
-      memo: `Depreciation ${asset.assetTag} through ${lastMonth}`,
-      lines: [
-        { accountId: String(depExpense._id), debit: catchUp, credit: 0 },
-        { accountId: String(accumulatedDep._id), debit: 0, credit: catchUp },
-      ],
-    });
-    asset.postedDepreciationAmount = round2((asset.postedDepreciationAmount || 0) + catchUp);
-    asset.lastDepreciationMonth = lastMonth;
-    asset.currentValue = round2(Math.max(asset.salvageValue || 0, (asset.purchaseCost || 0) - (asset.postedDepreciationAmount || 0)));
-    await asset.save();
-    postedCount += 1;
-    totalAmount = round2(totalAmount + catchUp);
+  asset.postedDepreciationAmount = round2((asset.postedDepreciationAmount || 0) + amount);
+  asset.currentValue = bookAfter;
+  asset.lastDepreciationMonth = yearMonthKey(toUtcDateOnly(entryDate));
+  // Manual post covers through the entry date so auto job does not double-count those days.
+  const through = toUtcDateOnly(entryDate);
+  if (
+    !asset.lastDepreciationThrough ||
+    toUtcDateOnly(asset.lastDepreciationThrough).getTime() < through.getTime()
+  ) {
+    asset.lastDepreciationThrough = through as any;
   }
-
-  return { postedCount, totalAmount };
+  asset.valuationHistory.unshift({
+    type: "depreciation",
+    amount,
+    date: entryDate,
+    bookValueBefore: bookBefore,
+    bookValueAfter: bookAfter,
+    notes: data.notes || null,
+    journalEntryId: journal._id as any,
+    createdBy: actor as any,
+  });
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
 };
 
-// Nightly auto-run: one pass per tenant that actually has depreciable
-// assets. createdBy is the tenant owner (merchant, else admin) so the
-// journal still has a real actor without inventing a system user.
-const postMonthlyDepreciationForAllTenants = async (): Promise<{
-  tenants: number;
-  postedCount: number;
-  totalAmount: number;
-}> => {
-  const groups = await AssetModel.aggregate<{ _id: { adminId?: unknown; merchantId?: unknown } }>([
-    { $match: { status: { $ne: "Disposed" }, purchaseCost: { $gt: 0 } } },
-    { $group: { _id: { adminId: "$adminId", merchantId: "$merchantId" } } },
-  ]);
+const postAppreciation = async (
+  id: string,
+  data: ValuationInput,
+  filter: Record<string, unknown>,
+  actor: string
+): Promise<AssetResult> => {
+  const amount = round2(data.amount);
+  if (amount <= 0) {
+    return { errorCode: "invalid_amount", result: null };
+  }
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) {
+    return { errorCode: "not_found", result: null };
+  }
+  if (asset.status === "Disposed") {
+    return { errorCode: "already_disposed", result: null };
+  }
+  const bookBefore = round2(asset.currentValue || 0);
+  const bookAfter = round2(bookBefore + amount);
 
-  let postedCount = 0;
-  let totalAmount = 0;
-  for (const group of groups) {
-    const adminId = group._id.adminId ? String(group._id.adminId) : null;
-    const merchantId = group._id.merchantId ? String(group._id.merchantId) : null;
-    const createdBy = merchantId || adminId;
-    if (!createdBy) continue;
-    const result = await postMonthlyDepreciation({ adminId, merchantId }, createdBy);
-    postedCount += result.postedCount;
-    totalAmount = round2(totalAmount + result.totalAmount);
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+  const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
+  const revaluation = await ensureRevaluationReserve(scope, actor);
+  const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: entryDate,
+    memo: `Appreciation ${asset.assetTag} — ${asset.name}`,
+    lines: [
+      { accountId: String(fixedAssets._id), debit: amount, credit: 0 },
+      { accountId: String(revaluation._id), debit: 0, credit: amount },
+    ],
+  });
+
+  asset.currentValue = bookAfter;
+  asset.capitalizedAmount = round2((asset.capitalizedAmount || asset.purchaseCost || 0) + amount);
+  asset.valuationHistory.unshift({
+    type: "appreciation",
+    amount,
+    date: entryDate,
+    bookValueBefore: bookBefore,
+    bookValueAfter: bookAfter,
+    notes: data.notes || null,
+    journalEntryId: journal._id as any,
+    createdBy: actor as any,
+  });
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
+};
+
+/**
+ * UI helper: IAS 16 daily pro-rata suggestion for the current month to date.
+ * Auto posting still runs at month-end via agenda (asset-depreciation-job).
+ */
+const suggestMonthlyDepreciation = (asset: {
+  purchaseDate?: Date | string | null;
+  createdAt?: Date | string | null;
+  purchaseCost?: number | null;
+  salvageValue?: number | null;
+  usefulLifeYears?: number | null;
+  depreciationMethod?: string | null;
+  currentValue?: number | null;
+  capitalizedAmount?: number | null;
+  lastDepreciationThrough?: Date | string | null;
+  lastDepreciationMonth?: string | null;
+  status?: string | null;
+}): number => suggestPeriodDepreciation(asset, new Date());
+
+const addPayment = async (
+  id: string,
+  data: {
+    date: string;
+    amount: number;
+    method?: string;
+    reference?: string;
+    bankAccountId?: string;
+  },
+  filter: Record<string, unknown>,
+  createdBy: string
+): Promise<AssetResult> => {
+  const amount = round2(data.amount);
+  if (amount <= 0) {
+    return { errorCode: "invalid_amount", result: null };
+  }
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) {
+    return { errorCode: "not_found", result: null };
+  }
+  if (asset.status === "Disposed") {
+    return { errorCode: "already_disposed", result: null };
+  }
+  const tracksPayment =
+    asset.acquisitionType === "purchased" ||
+    asset.acquisitionType === "opening" ||
+    Boolean(asset.paymentStatus) ||
+    (asset.paymentHistory || []).length > 0;
+  if (!tracksPayment) {
+    return { errorCode: "payment_not_applicable", result: null };
   }
 
-  return { tenants: groups.length, postedCount, totalAmount };
+  const payable = round2(asset.purchaseCost || asset.capitalizedAmount || asset.currentValue || 0);
+  const paidToDate = (asset.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+  const balanceDue = round2(payable - paidToDate);
+  if (amount > balanceDue) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+
+  let creditAccountId: string;
+  let bankAccountId: unknown = null;
+  if (data.bankAccountId) {
+    const bankAccount = await BankAccountModel.findOne({
+      _id: data.bankAccountId,
+      ...inTenant(scope),
+      status: "Active",
+    }).lean();
+    if (!bankAccount?.chartAccountId) {
+      return { errorCode: "bank_account_required", result: null };
+    }
+    creditAccountId = String(bankAccount.chartAccountId);
+    bankAccountId = bankAccount._id;
+  } else {
+    const code = data.method === "Cash" ? "1000" : "1010";
+    const cashOrBank = await ChartOfAccountModel.findOne({ ...inTenant(scope), code }).lean();
+    if (!cashOrBank) {
+      throw new Error(`Chart of Accounts is missing code ${code} for this tenant.`);
+    }
+    creditAccountId = String(cashOrBank._id);
+  }
+
+  const accountsPayable = await ensureAccountsPayable(scope, createdBy);
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy,
+    date: new Date(data.date),
+    memo: `Payment sent — Asset ${asset.assetTag}`,
+    lines: [
+      { accountId: String(accountsPayable._id), debit: amount, credit: 0 },
+      { accountId: creditAccountId, debit: 0, credit: amount },
+    ],
+  });
+
+  asset.paymentHistory = [
+    ...(asset.paymentHistory || []),
+    {
+      date: toDateOnly(data.date),
+      amount,
+      method: data.method || null,
+      reference: data.reference || null,
+      bankAccountId: bankAccountId as any,
+      journalEntryId: journal._id as any,
+    },
+  ] as any;
+  const newPaid = round2(paidToDate + amount);
+  asset.paymentStatus = newPaid >= payable ? "Cleared" : "Partial";
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
 };
 
 export {
@@ -885,6 +1190,8 @@ export {
   dispose,
   getDistinctLocations,
   getSummary,
-  postMonthlyDepreciation,
-  postMonthlyDepreciationForAllTenants,
+  postDepreciation,
+  postAppreciation,
+  addPayment,
+  suggestMonthlyDepreciation,
 };

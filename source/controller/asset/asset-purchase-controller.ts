@@ -11,7 +11,9 @@ const ERROR_MESSAGE: Record<string, string> = {
   not_posted: Messages.MSG_ASSET_PURCHASE_NOT_POSTED,
   category_required: Messages.MSG_ASSET_CATEGORY_REQUIRED_FOR_CAPITALIZE,
   invalid_status: Messages.MSG_INVALID_DATA,
-  exceeds_balance: Messages.MSG_INVALID_DATA,
+  exceeds_balance: Messages.MSG_PAYMENT_EXCEEDS_BALANCE,
+  invalid_paid_amount: Messages.MSG_INVALID_DATA,
+  bank_account_required: Messages.MSG_INVALID_DATA,
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {

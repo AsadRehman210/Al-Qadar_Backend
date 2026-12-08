@@ -55,6 +55,29 @@ export interface assetDocumentDto {
   url?: string | null;
 }
 
+export interface valuationHistoryDto {
+  id: string;
+  type?: string | null;
+  amount: number;
+  date?: Date | null;
+  bookValueBefore?: number | null;
+  bookValueAfter?: number | null;
+  notes?: string | null;
+  journalEntryId?: string | null;
+  createdBy?: string | null;
+}
+
+export interface assetPaymentDto {
+  id?: string;
+  date?: string | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+  bankAccountId?: string | null;
+  bankAccountName?: string | null;
+  journalEntryId?: string | null;
+}
+
 export interface assetDto {
   id: string;
   assetTag?: string | null;
@@ -82,12 +105,19 @@ export interface assetDto {
   disposal?: disposalDto | null;
   locationHistory: locationHistoryDto[];
   documents: assetDocumentDto[];
+  acquisitionType?: string | null;
   acquisitionJournalEntryId?: string | null;
   purchaseInvoiceId?: string | null;
   assetPurchaseId?: string | null;
+  capitalizedAmount?: number | null;
   postedDepreciationAmount?: number | null;
+  valuationHistory?: valuationHistoryDto[];
   lastDepreciationMonth?: string | null;
-  lastAuditStatus?: string | null;
+  lastDepreciationThrough?: string | null;
+  paymentStatus?: string | null;
+  paymentHistory?: assetPaymentDto[];
+  paidAmount?: number | null;
+  balanceDue?: number | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

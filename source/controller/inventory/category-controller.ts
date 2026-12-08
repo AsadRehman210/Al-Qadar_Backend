@@ -14,8 +14,14 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await categoryService.create(req.body, scope, user.id);
+    if (result.errorCode === "duplicate_name") {
+      return res.json(error(Messages.MSG_CATEGORY_NAME_EXISTS, Enums.ErrorCode.duplicate_entry));
+    }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
+    if (err?.code === 11000) {
+      return res.json(error(Messages.MSG_CATEGORY_NAME_EXISTS, Enums.ErrorCode.duplicate_entry));
+    }
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
 };
@@ -73,8 +79,14 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_CATEGORY_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
+    if (result.errorCode === "duplicate_name") {
+      return res.json(error(Messages.MSG_CATEGORY_NAME_EXISTS, Enums.ErrorCode.duplicate_entry));
+    }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
+    if (err?.code === 11000) {
+      return res.json(error(Messages.MSG_CATEGORY_NAME_EXISTS, Enums.ErrorCode.duplicate_entry));
+    }
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
 };
@@ -88,7 +100,13 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_CATEGORY_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
-    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.success));
+    if (result.errorCode === "has_products") {
+      return res.json(error(Messages.MSG_CATEGORY_HAS_PRODUCTS, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "has_stock_history") {
+      return res.json(error(Messages.MSG_CATEGORY_HAS_STOCK_HISTORY, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }

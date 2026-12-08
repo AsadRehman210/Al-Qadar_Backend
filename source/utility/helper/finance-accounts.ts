@@ -1,6 +1,23 @@
 import { ChartOfAccountModel, IChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "./tenant-scope";
 
+/**
+ * Look up a system COA row by code for this tenant. Only Active accounts count —
+ * missing or Inactive means posting must fail (no silent self-heal for transactional
+ * paths). Self-heal via ensure* is for tenant bootstrap / legacy seed gaps only.
+ */
+const getActiveAccountByCode = async (
+  scope: TenantScope,
+  code: string
+): Promise<IChartOfAccountModel | null> => {
+  return ChartOfAccountModel.findOne({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    code,
+    status: "Active",
+  });
+};
+
 // Accounts Receivable (code "1100") was added to the default seed list after
 // some tenants were already created — self-heal by creating it on first use
 // (Customer Invoice send, or a standalone receipt Payment), same pattern
@@ -234,6 +251,22 @@ const ensureCashOnHand = async (scope: TenantScope, createdBy: string): Promise<
     createdBy,
   });
 };
+const ensureRevaluationReserve = async (scope: TenantScope, createdBy: string): Promise<IChartOfAccountModel> => {
+  const existing = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "3020" });
+  if (existing) return existing;
+  return ChartOfAccountModel.create({
+    code: "3020",
+    name: "Asset Revaluation Reserve",
+    type: "Equity",
+    subType: "equity",
+    parentId: null,
+    status: "Active",
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    createdBy,
+  });
+};
+
 const ensureGainOnDisposal = async (scope: TenantScope, createdBy: string): Promise<IChartOfAccountModel> => {
   const existing = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "4100" });
   if (existing) return existing;
@@ -251,6 +284,7 @@ const ensureGainOnDisposal = async (scope: TenantScope, createdBy: string): Prom
 };
 
 export {
+  getActiveAccountByCode,
   ensureAccountsReceivable,
   ensureVatPayable,
   ensureVatReceivable,
@@ -265,6 +299,7 @@ export {
   ensureFixedAssetsAccount,
   ensureAccumulatedDepreciation,
   ensureDepreciationExpense,
+  ensureRevaluationReserve,
   ensureLossOnDisposal,
   ensureGainOnDisposal,
   ensureCashOnHand,

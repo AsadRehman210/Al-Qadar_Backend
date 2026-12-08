@@ -24,7 +24,7 @@ interface CreateProductInput {
 }
 
 interface ProductResult {
-  errorCode: "success" | "not_found";
+  errorCode: "success" | "not_found" | "has_variants" | "has_stock_history";
   result: productDto | null;
 }
 
@@ -80,12 +80,16 @@ const getAll = async (
     filter,
     variants.map((v) => String(v._id))
   );
-  const stockByProductId = new Map<string, { totalStock: number; variantCount: number }>();
+  const stockByProductId = new Map<string, { totalStock: number; variantCount: number; canDelete: boolean }>();
+  for (const id of productIds) {
+    stockByProductId.set(id, { totalStock: 0, variantCount: 0, canDelete: true });
+  }
   for (const v of variants) {
     const key = String(v.productId);
-    const entry = stockByProductId.get(key) || { totalStock: 0, variantCount: 0 };
+    const entry = stockByProductId.get(key) || { totalStock: 0, variantCount: 0, canDelete: true };
     entry.totalStock += stockByVariantId.get(String(v._id)) || 0;
     entry.variantCount += 1;
+    entry.canDelete = false;
     stockByProductId.set(key, entry);
   }
 
@@ -94,7 +98,19 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<productDto | null> => {
   const data = await ProductModel.findOne({ _id: id, ...filter }).populate(POPULATE_FIELD, POPULATE_SELECT).lean();
-  return data ? mapDbToDto(data) : null;
+  if (!data) return null;
+  const variants = await VariantModel.find({ productId: id, ...filter }).select("_id").lean();
+  const stockByVariantId = await getStockTotalsByVariantIds(
+    filter,
+    variants.map((v) => String(v._id))
+  );
+  let totalStock = 0;
+  for (const v of variants) totalStock += stockByVariantId.get(String(v._id)) || 0;
+  return mapDbToDto(data, {
+    totalStock,
+    variantCount: variants.length,
+    canDelete: variants.length === 0,
+  });
 };
 
 const update = async (
@@ -125,6 +141,12 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   if (!deleted) {
     return { errorCode: "not_found", result: null };
   }
+
+  const variants = await VariantModel.find({ productId: id, ...filter }).select("_id").lean();
+  if (variants.length) {
+    return { errorCode: "has_variants", result: null };
+  }
+
   await ProductModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };

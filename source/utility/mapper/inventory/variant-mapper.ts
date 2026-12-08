@@ -16,7 +16,8 @@ const populatedProduct = (value: unknown): { id: string | null; name: string | n
 const mapDbToDto = (
   dbModel: IVariantModel,
   totalStock: number | null = null,
-  availableQty: number | null = null
+  availableQty: number | null = null,
+  canDelete?: boolean
 ): variantDto => {
   const product = populatedProduct(dbModel.productId);
   return {
@@ -33,6 +34,7 @@ const mapDbToDto = (
     lowStockQty: dbModel.lowStockQty ?? 0,
     totalStock,
     availableQty,
+    canDelete,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),
@@ -49,15 +51,18 @@ const mapDbToDto = (
 const mapDbListToDtoList = (
   dbModels: IVariantModel[],
   stockByVariantId?: Map<string, number>,
-  availableQtyByVariantId?: Map<string, number>
+  availableQtyByVariantId?: Map<string, number>,
+  canDeleteByVariantId?: Map<string, boolean>
 ): variantDto[] => {
-  return dbModels.map((m) =>
-    mapDbToDto(
+  return dbModels.map((m) => {
+    const id = String(m._id);
+    return mapDbToDto(
       m,
-      stockByVariantId?.get(String(m._id)) ?? null,
-      availableQtyByVariantId?.get(String(m._id)) ?? null
-    )
-  );
+      stockByVariantId?.get(id) ?? null,
+      availableQtyByVariantId?.get(id) ?? null,
+      canDeleteByVariantId?.has(id) ? Boolean(canDeleteByVariantId.get(id)) : undefined
+    );
+  });
 };
 
 export { mapDbToDto, mapDbListToDtoList };

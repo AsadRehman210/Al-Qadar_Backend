@@ -1,0 +1,91 @@
+{
+  "summary": {
+    "pass": 7,
+    "fail": 9,
+    "skip": 0,
+    "total": 16
+  },
+  "results": [
+    {
+      "id": "AS07",
+      "status": "PASS",
+      "detail": "User is not authorized"
+    },
+    {
+      "id": "PR09",
+      "status": "PASS",
+      "detail": "quarantine consumed via production complete"
+    },
+    {
+      "id": "PR10",
+      "status": "PASS",
+      "detail": "Not enough not-for-sale quantity remains on this lot."
+    },
+    {
+      "id": "N13",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. Std: 18 available, requested 21"
+    },
+    {
+      "id": "N43",
+      "status": "PASS",
+      "detail": "quarantine not treated as available for sale create"
+    },
+    {
+      "id": "N12",
+      "status": "FAIL",
+      "detail": "expired batch sell/issue allowed with no policy block"
+    },
+    {
+      "id": "N11",
+      "status": "FAIL",
+      "detail": "payment in closed/ancient period allowed (no period lock)"
+    },
+    {
+      "id": "N22",
+      "status": "FAIL",
+      "detail": "issue reverse/create in ancient period allowed (no period lock)"
+    },
+    {
+      "id": "N20",
+      "status": "FAIL",
+      "detail": "otherCost completed while AP COA hidden (ensure self-heal)"
+    },
+    {
+      "id": "N24",
+      "status": "FAIL",
+      "detail": "receive succeeded while Inventory COA hidden (self-heal?)"
+    },
+    {
+      "id": "N23",
+      "status": "FAIL",
+      "detail": "deliver succeeded while Inventory COA hidden (self-heal?)"
+    },
+    {
+      "id": "N25",
+      "status": "PASS",
+      "detail": "parallel pay oks=1; timeoutSim=true; retryOk=true"
+    },
+    {
+      "id": "N26",
+      "status": "PASS",
+      "detail": "AR/EN keys present; API still validates"
+    },
+    {
+      "id": "N27",
+      "status": "FAIL",
+      "detail": "Login failed (tenantb.mu0wxambrp4x@test.local): User account is deactivated. Please contact support for assistance."
+    },
+    {
+      "id": "N39",
+      "status": "FAIL",
+      "detail": "approve after drain succeeded (issueOk=true)"
+    },
+    {
+      "id": "N40",
+      "status": "FAIL",
+      "detail": "quotation did not reserve stock (second consumer took stock while quote open)"
+    }
+  ],
+  "at": "2026-09-14T07:22:30.366Z"
+}

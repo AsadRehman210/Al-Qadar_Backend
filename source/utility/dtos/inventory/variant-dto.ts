@@ -15,6 +15,7 @@ export interface variantDto {
   // (e.g. Sale Invoice's variant picker) — this warehouse's own qty, not
   // the cross-warehouse total in `totalStock`.
   availableQty?: number | null;
+  canDelete?: boolean;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

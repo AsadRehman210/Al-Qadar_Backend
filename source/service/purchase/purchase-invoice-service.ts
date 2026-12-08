@@ -11,7 +11,7 @@ import { adjustStock, getStockByVariant } from "../warehouse/stock-level-service
 import { updateCostWeightedAverage } from "../inventory/variant-service";
 import { addStockBatch, updateBatchExpiryBySource } from "../inventory/stock-batch-service";
 import { createJournalEntry } from "../finance/journal-service";
-import { ensureAccountsPayable, ensureVatReceivable, ensureInventory } from "../../utility/helper/finance-accounts";
+import { ensureAccountsPayable, getActiveAccountByCode } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
 import { listOpenPayables as listAssetPurchasePayables } from "../asset/asset-purchase-service";
 
@@ -124,7 +124,7 @@ interface CreatePurchaseInvoiceInput {
 }
 
 interface PurchaseInvoiceResult {
-  errorCode: "success" | "not_found" | "invalid_status" | "exceeds_balance" | "exceeds_refund";
+  errorCode: "success" | "not_found" | "invalid_status" | "exceeds_balance" | "exceeds_refund" | "missing_coa";
   result: purchaseInvoiceDto | null;
 }
 
@@ -531,6 +531,29 @@ const updateStatus = async (
   };
 
   if (status === "Received" && !invoice.stockApplied) {
+    // Resolve posting accounts BEFORE touching stock — if Inventory/AP (or VAT)
+    // COA is missing/inactive/hidden, fail cleanly with no stock and no JE.
+    const accountsPayable = await getActiveAccountByCode(scope, "2000");
+    const inventoryAccount = await getActiveAccountByCode(scope, "1300");
+    if (!accountsPayable || !inventoryAccount) {
+      return { errorCode: "missing_coa", result: null };
+    }
+
+    const taxRecoverable = invoice.taxRecoverable !== false;
+    const vatLines: { accountId: string; debit: number; credit: number }[] = [];
+    let inventoryDebit = invoice.subtotal || 0;
+    if (invoice.taxAmount) {
+      if (taxRecoverable) {
+        const vatReceivable = await getActiveAccountByCode(scope, "1150");
+        if (!vatReceivable) {
+          return { errorCode: "missing_coa", result: null };
+        }
+        vatLines.push({ accountId: String(vatReceivable._id), debit: invoice.taxAmount, credit: 0 });
+      } else {
+        inventoryDebit += invoice.taxAmount;
+      }
+    }
+
     // Each line's landed per-unit cost was already computed and saved on
     // create/update (see withLineTaxAmounts) — reused as-is here rather than
     // recomputed, so what gets weighted-averaged into Variant.costPrice and
@@ -567,25 +590,12 @@ const updateStatus = async (
       );
     }
 
-    const accountsPayable = await ensureAccountsPayable(scope, actor);
-    const inventoryAccount = await ensureInventory(scope, actor);
     // Recoverable (default): tax is a real input-VAT credit — debited to
     // VAT Receivable, separate from Inventory. Non-recoverable: the tax is a
     // real cost with nowhere else to go, so it stays folded into Inventory
     // instead — no VAT Receivable line at all. Either way Inventory + VAT
     // debit == AP credit, so the entry always balances. COGS is recognized
     // later, when the goods are actually sold.
-    const taxRecoverable = invoice.taxRecoverable !== false;
-    const vatLines = [];
-    let inventoryDebit = invoice.subtotal || 0;
-    if (invoice.taxAmount) {
-      if (taxRecoverable) {
-        const vatReceivable = await ensureVatReceivable(scope, actor);
-        vatLines.push({ accountId: String(vatReceivable._id), debit: invoice.taxAmount, credit: 0 });
-      } else {
-        inventoryDebit += invoice.taxAmount;
-      }
-    }
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,

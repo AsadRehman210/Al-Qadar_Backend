@@ -1,0 +1,1130 @@
+{
+  "summary": {
+    "pass": 129,
+    "fail": 5,
+    "skip": 2,
+    "total": 136
+  },
+  "bySection": {
+    "Auth / Access": {
+      "pass": 1,
+      "fail": 0,
+      "skip": 0
+    },
+    "Products & Inventory": {
+      "pass": 20,
+      "fail": 1,
+      "skip": 0
+    },
+    "Warehouse": {
+      "pass": 13,
+      "fail": 2,
+      "skip": 0
+    },
+    "Clients & Vendors": {
+      "pass": 22,
+      "fail": 0,
+      "skip": 0
+    },
+    "Finance Management": {
+      "pass": 33,
+      "fail": 0,
+      "skip": 0
+    },
+    "HR Management": {
+      "pass": 40,
+      "fail": 2,
+      "skip": 2
+    }
+  },
+  "results": [
+    {
+      "id": "AUTH-N01",
+      "section": "Auth / Access",
+      "type": "Negative",
+      "name": "Unauthenticated inventory list rejected",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "INV-P01",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "Create category",
+      "status": "PASS",
+      "detail": "6aaac42fda66f475b3e62536"
+    },
+    {
+      "id": "INV-P02",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "Create product",
+      "status": "PASS",
+      "detail": "6aaac430da66f475b3e6253b"
+    },
+    {
+      "id": "INV-P03",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "Create variant",
+      "status": "PASS",
+      "detail": "6aaac430da66f475b3e62540"
+    },
+    {
+      "id": "INV-P04",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List categories",
+      "status": "PASS",
+      "detail": "13 rows"
+    },
+    {
+      "id": "INV-P05",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List products",
+      "status": "PASS",
+      "detail": "12 rows"
+    },
+    {
+      "id": "INV-P06",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List variants",
+      "status": "PASS",
+      "detail": "11 rows"
+    },
+    {
+      "id": "INV-P07",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List stock",
+      "status": "PASS",
+      "detail": "11 rows"
+    },
+    {
+      "id": "INV-P08",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List quarantine lots",
+      "status": "PASS",
+      "detail": "3 rows"
+    },
+    {
+      "id": "INV-P09",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "List production orders",
+      "status": "PASS",
+      "detail": "9 rows"
+    },
+    {
+      "id": "INV-P10",
+      "section": "Products & Inventory",
+      "type": "Positive",
+      "name": "Get category by id",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "INV-N01",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Reject empty category",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "INV-N02",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Reject empty product",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "INV-N03",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Reject empty variant",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "INV-N04",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Get missing category",
+      "status": "PASS",
+      "detail": "Category not found."
+    },
+    {
+      "id": "INV-N05",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Product with fake category",
+      "status": "FAIL",
+      "detail": "accepted invalid categoryId"
+    },
+    {
+      "id": "INV-N06",
+      "section": "Products & Inventory",
+      "type": "Negative",
+      "name": "Reject empty production",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "INV-R01",
+      "section": "Products & Inventory",
+      "type": "Regression",
+      "name": "Duplicate category name blocked",
+      "status": "PASS",
+      "detail": "A category with this name already exists."
+    },
+    {
+      "id": "INV-R02",
+      "section": "Products & Inventory",
+      "type": "Regression",
+      "name": "Duplicate SKU blocked",
+      "status": "PASS",
+      "detail": "A variant with this SKU already exists."
+    },
+    {
+      "id": "INV-R03",
+      "section": "Products & Inventory",
+      "type": "Regression",
+      "name": "Update category",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "INV-R04",
+      "section": "Products & Inventory",
+      "type": "Regression",
+      "name": "Search categories after mutations",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "INV-R05",
+      "section": "Products & Inventory",
+      "type": "Regression",
+      "name": "Product list still works after negatives",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "WH-P01",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "Create warehouse A",
+      "status": "FAIL",
+      "detail": "An unexpected error occurred. E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code: \"WH-0003\" }"
+    },
+    {
+      "id": "WH-P02",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "Create warehouse B",
+      "status": "FAIL",
+      "detail": "An unexpected error occurred. E11000 duplicate key error collection: al_qadar_erp.warehouse index: adminId_1_merchantId_1_code_1 dup key: { adminId: ObjectId('6a6a53e81016361eaae559d5'), merchantId: null, code: \"WH-0003\" }"
+    },
+    {
+      "id": "WH-P03",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "List warehouses",
+      "status": "PASS",
+      "detail": "3 rows"
+    },
+    {
+      "id": "WH-P04",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "List stock transfers",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "WH-P05",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "List stock issues",
+      "status": "PASS",
+      "detail": "17 rows"
+    },
+    {
+      "id": "WH-P06",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "List warehouse stock",
+      "status": "PASS",
+      "detail": "11 rows"
+    },
+    {
+      "id": "WH-P07",
+      "section": "Warehouse",
+      "type": "Positive",
+      "name": "Get warehouse by id",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "WH-N01",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Reject empty warehouse",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "WH-N02",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Reject empty transfer",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "WH-N03",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Reject empty stock issue",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "WH-N04",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Get missing warehouse",
+      "status": "PASS",
+      "detail": "Warehouse not found."
+    },
+    {
+      "id": "WH-N05",
+      "section": "Warehouse",
+      "type": "Negative",
+      "name": "Same-warehouse transfer blocked",
+      "status": "PASS",
+      "detail": "Source and destination warehouse cannot be the same."
+    },
+    {
+      "id": "WH-R01",
+      "section": "Warehouse",
+      "type": "Regression",
+      "name": "Search warehouses",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "WH-R02",
+      "section": "Warehouse",
+      "type": "Regression",
+      "name": "Warehouse list after failed creates",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "WH-R03",
+      "section": "Warehouse",
+      "type": "Regression",
+      "name": "Transfer with missing batch / no stock blocked",
+      "status": "PASS",
+      "detail": "Insufficient stock available: SecProd-mu4bhjp5ntri — Std (SKU-mu4bhjp5ntri) — available 0, requested 1;  [batch 000000000000000000000000] — available 0, requested 1 [object Object],[object Object]"
+    },
+    {
+      "id": "CV-P01",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "Create customer",
+      "status": "PASS",
+      "detail": "6aaac43dda66f475b3e625cc"
+    },
+    {
+      "id": "CV-P02",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "Create supplier",
+      "status": "PASS",
+      "detail": "6aaac43eda66f475b3e625d8"
+    },
+    {
+      "id": "CV-P03",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List customers",
+      "status": "PASS",
+      "detail": "12 rows"
+    },
+    {
+      "id": "CV-P04",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List suppliers",
+      "status": "PASS",
+      "detail": "9 rows"
+    },
+    {
+      "id": "CV-P05",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List sales invoices",
+      "status": "PASS",
+      "detail": "20 rows"
+    },
+    {
+      "id": "CV-P06",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List quotations",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "CV-P07",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List credit notes",
+      "status": "PASS",
+      "detail": "10 rows"
+    },
+    {
+      "id": "CV-P08",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List purchase invoices",
+      "status": "PASS",
+      "detail": "20 rows"
+    },
+    {
+      "id": "CV-P09",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "List debit notes",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "CV-P10",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "Get customer by id",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CV-P11",
+      "section": "Clients & Vendors",
+      "type": "Positive",
+      "name": "Customer ledger",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CV-N01",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Reject empty customer",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "CV-N02",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Reject empty supplier",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "CV-N03",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Duplicate customer phone blocked",
+      "status": "PASS",
+      "detail": "This phone number already exists. Please use a unique phone number."
+    },
+    {
+      "id": "CV-N04",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Get missing customer",
+      "status": "PASS",
+      "detail": "Customer not found."
+    },
+    {
+      "id": "CV-N05",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Reject empty sale invoice",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "CV-N06",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Reject empty purchase invoice",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "CV-N07",
+      "section": "Clients & Vendors",
+      "type": "Negative",
+      "name": "Reject empty quotation",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "CV-R01",
+      "section": "Clients & Vendors",
+      "type": "Regression",
+      "name": "Overpay customer opening balance blocked",
+      "status": "PASS",
+      "detail": "Payment amount exceeds the outstanding balance due."
+    },
+    {
+      "id": "CV-R02",
+      "section": "Clients & Vendors",
+      "type": "Regression",
+      "name": "Search customers",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CV-R03",
+      "section": "Clients & Vendors",
+      "type": "Regression",
+      "name": "Supplier list after failed creates",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CV-R04",
+      "section": "Clients & Vendors",
+      "type": "Regression",
+      "name": "Sale without stock blocked",
+      "status": "PASS",
+      "detail": "Insufficient stock available for this action. Std: 0 available, requested 1"
+    },
+    {
+      "id": "FIN-P01",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Create expense COA",
+      "status": "PASS",
+      "detail": "6aaac446da66f475b3e6262e"
+    },
+    {
+      "id": "FIN-P02",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Create asset COA",
+      "status": "PASS",
+      "detail": "6aaac446da66f475b3e62632"
+    },
+    {
+      "id": "FIN-P03",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Create bank/cash account",
+      "status": "PASS",
+      "detail": "6aaac446da66f475b3e62637"
+    },
+    {
+      "id": "FIN-P04",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Create balanced journal",
+      "status": "PASS",
+      "detail": "JRN-000188"
+    },
+    {
+      "id": "FIN-P05",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List chart of accounts",
+      "status": "PASS",
+      "detail": "32 rows"
+    },
+    {
+      "id": "FIN-P06",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List journals",
+      "status": "PASS",
+      "detail": "20 rows"
+    },
+    {
+      "id": "FIN-P07",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List ledger",
+      "status": "PASS",
+      "detail": "20 rows"
+    },
+    {
+      "id": "FIN-P08",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List bank accounts",
+      "status": "PASS",
+      "detail": "1 rows"
+    },
+    {
+      "id": "FIN-P09",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List payments",
+      "status": "PASS",
+      "detail": "1 rows"
+    },
+    {
+      "id": "FIN-P10",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List AR invoices",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P11",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List AP bills",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P12",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List income entries",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P13",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List finance expenses",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P14",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List bank statement lines",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P15",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "List reconciliation sessions",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "FIN-P16",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Trial balance",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-P17",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Profit and loss",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-P18",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Balance sheet",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-P19",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Cash flow",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-P20",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "VAT summary",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-P21",
+      "section": "Finance Management",
+      "type": "Positive",
+      "name": "Ledger trial balance",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-N01",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject empty COA",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N02",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject journal with <2 lines",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N03",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject unbalanced journal",
+      "status": "PASS",
+      "detail": "Journal entry is not balanced: total debit must equal total credit."
+    },
+    {
+      "id": "FIN-N04",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject empty bank account",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N05",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject empty income entry",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N06",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject empty business expense",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N07",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Reject empty payment",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "FIN-N08",
+      "section": "Finance Management",
+      "type": "Negative",
+      "name": "Get missing COA",
+      "status": "PASS",
+      "detail": "Chart of Account entry not found."
+    },
+    {
+      "id": "FIN-R01",
+      "section": "Finance Management",
+      "type": "Regression",
+      "name": "Duplicate COA code blocked",
+      "status": "PASS",
+      "detail": "An account with this code already exists."
+    },
+    {
+      "id": "FIN-R02",
+      "section": "Finance Management",
+      "type": "Regression",
+      "name": "Search COA",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-R03",
+      "section": "Finance Management",
+      "type": "Regression",
+      "name": "Trial balance after failed journals",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "FIN-R04",
+      "section": "Finance Management",
+      "type": "Regression",
+      "name": "Journal list after negatives",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-P01",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Create department",
+      "status": "PASS",
+      "detail": "6aaac44fda66f475b3e6268b"
+    },
+    {
+      "id": "HR-P02",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Create designation",
+      "status": "FAIL",
+      "detail": "An unexpected error occurred. Designation validation failed: level: `null` is not a valid enum value for path `level`."
+    },
+    {
+      "id": "HR-P03",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Create employee",
+      "status": "FAIL",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-P04",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Create announcement",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-P05",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Create holiday",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-P07",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List departments",
+      "status": "PASS",
+      "detail": "3 rows"
+    },
+    {
+      "id": "HR-P08",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List designations",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "HR-P09",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List employees",
+      "status": "PASS",
+      "detail": "9 rows"
+    },
+    {
+      "id": "HR-P10",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List attendance",
+      "status": "PASS",
+      "detail": "7 rows"
+    },
+    {
+      "id": "HR-P11",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List leave",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "HR-P12",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List holidays",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "HR-P13",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List attendance policies",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "HR-P14",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List salaries",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "HR-P15",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List payroll runs",
+      "status": "PASS",
+      "detail": "15 rows"
+    },
+    {
+      "id": "HR-P16",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List PF accounts",
+      "status": "PASS",
+      "detail": "8 rows"
+    },
+    {
+      "id": "HR-P17",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List special payments",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "HR-P18",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List loans",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "HR-P19",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List HR expenses",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "HR-P20",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List employee requests",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "HR-P21",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List announcements",
+      "status": "PASS",
+      "detail": "1 rows"
+    },
+    {
+      "id": "HR-P22",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List jobs",
+      "status": "PASS",
+      "detail": "5 rows"
+    },
+    {
+      "id": "HR-P23",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List onboarding",
+      "status": "PASS",
+      "detail": "6 rows"
+    },
+    {
+      "id": "HR-P24",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List offboarding",
+      "status": "PASS",
+      "detail": "4 rows"
+    },
+    {
+      "id": "HR-P25",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "List leave types",
+      "status": "PASS",
+      "detail": "1 rows"
+    },
+    {
+      "id": "HR-P26",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "HR analytics",
+      "status": "PASS",
+      "detail": "empty"
+    },
+    {
+      "id": "HR-P27",
+      "section": "HR Management",
+      "type": "Positive",
+      "name": "Get department by id",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-N01",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty department",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N02",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty designation",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N03",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Designation with fake department",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "HR-N04",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty employee",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N05",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Employee with fake dept/desig",
+      "status": "PASS",
+      "detail": "Department does not exist."
+    },
+    {
+      "id": "HR-N06",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty announcement",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N07",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty holiday",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N08",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty loan",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N09",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty HR expense",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N10",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Get missing employee",
+      "status": "PASS",
+      "detail": "No Record Found."
+    },
+    {
+      "id": "HR-N11",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty job",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-N12",
+      "section": "HR Management",
+      "type": "Negative",
+      "name": "Reject empty offboarding",
+      "status": "PASS",
+      "detail": "Invalid Data."
+    },
+    {
+      "id": "HR-R01",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Duplicate department code blocked",
+      "status": "PASS",
+      "detail": "The email or phone number already exists. Please use a unique email and phone number."
+    },
+    {
+      "id": "HR-R02",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Search departments",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-R03",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Employee list after failed creates",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "HR-R04",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Loan apply for created employee",
+      "status": "SKIP",
+      "detail": "employee not created"
+    },
+    {
+      "id": "HR-R05",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Expense apply for created employee",
+      "status": "SKIP",
+      "detail": "employee not created"
+    },
+    {
+      "id": "HR-R06",
+      "section": "HR Management",
+      "type": "Regression",
+      "name": "Announcements list after negatives",
+      "status": "PASS",
+      "detail": ""
+    }
+  ]
+}
