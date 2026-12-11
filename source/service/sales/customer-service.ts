@@ -1,3 +1,5 @@
+import { transactional } from "../../utility/helper/transaction";
+import { positive, validEmail, nonNegative } from "../../utility/helper/input-guard";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
@@ -66,6 +68,8 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<CustomerResult> => {
+  validEmail(data.email);
+  nonNegative((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   const existing = await findDuplicatePhone(data.phone, scope);
   if (existing) {
     return { errorCode: "duplicate_phone", result: null };
@@ -495,6 +499,7 @@ const update = async (
   filter: Record<string, unknown>,
   updatedBy?: string
 ): Promise<CustomerResult> => {
+  validEmail(data.email);
   const customer = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!customer) {
     return { errorCode: "not_found", result: null };
@@ -560,6 +565,7 @@ const addOpeningPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<CustomerResult> => {
+  positive(data.amount, "Amount");
   const customer = await CustomerModel.findOne({ _id: id, ...filter });
   if (!customer) {
     return { errorCode: "not_found", result: null };
@@ -625,8 +631,15 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };
 
+// Every write path is one all-or-nothing transaction (document + stock +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const addOpeningPaymentTx = transactional(addOpeningPayment);
+const deleteByIDTx = transactional(deleteByID);
+
 export {
-  create,
+  createTx as create,
   getAll,
   get,
   getRaw,
@@ -635,7 +648,7 @@ export {
   getLedger,
   getBalance,
   getDebitCreditSummary,
-  update,
-  addOpeningPayment,
-  deleteByID,
+  updateTx as update,
+  addOpeningPaymentTx as addOpeningPayment,
+  deleteByIDTx as deleteByID,
 };

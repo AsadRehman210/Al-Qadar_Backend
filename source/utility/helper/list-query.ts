@@ -138,3 +138,36 @@ export const withEmployeeCounts = async <T extends { id?: string | null }>(
   const byId = new Map(counts.map((c) => [String(c._id), c.n]));
   return rows.map((r) => ({ ...r, employeeCount: byId.get(String(r.id)) || 0 }));
 };
+
+/**
+ * Search a document by its own fields OR by the name of records it references
+ * (sale invoice → customer name, purchase → supplier name, production →
+ * product/variant name, transfer → warehouse name …). Each `refs` entry finds
+ * matching ids in another collection (inside the same tenant) and matches the
+ * given field(s) of this document against them.
+ */
+export const buildRefSearch = async (
+  search: string | undefined | null,
+  ownFields: string[],
+  tenantFilter: Record<string, unknown>,
+  refs: { model: string; path: string; fields: string[]; on: string[] }[]
+): Promise<Record<string, unknown>> => {
+  if (!search || !search.trim()) return {};
+  const mongoose = require("mongoose");
+  const regex = new RegExp(escapeRegex(search.trim()), "i");
+  const tenant: Record<string, unknown> = {};
+  if (tenantFilter.adminId !== undefined) tenant.adminId = tenantFilter.adminId;
+  if (tenantFilter.merchantId !== undefined) tenant.merchantId = tenantFilter.merchantId;
+  const or: Record<string, unknown>[] = ownFields.map((f) => ({ [f]: regex }));
+  for (const ref of refs) {
+    const mod = require(ref.path)[ref.model];
+    const ids = await mod
+      .find({ ...tenant, $or: ref.fields.map((f) => ({ [f]: regex })) })
+      .select("_id")
+      .limit(500)
+      .lean();
+    if (ids.length) for (const field of ref.on) or.push({ [field]: { $in: ids.map((d: { _id: unknown }) => d._id) } });
+  }
+  void mongoose;
+  return { $or: or };
+};

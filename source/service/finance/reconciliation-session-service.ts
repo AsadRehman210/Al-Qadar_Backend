@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { ReconciliationSessionModel } from "../../model/finance/reconciliation-session-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import * as ledgerService from "./ledger-service";
@@ -122,4 +123,14 @@ const close = async (id: string, filter: Record<string, unknown>): Promise<Sessi
   return { errorCode: "success", result };
 };
 
-export { create, getAll, get, close };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const closeTx = transactional(close);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  closeTx as close,
+};

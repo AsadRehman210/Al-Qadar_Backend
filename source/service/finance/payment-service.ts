@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { PaymentModel, PaymentDirection } from "../../model/finance/payment-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { CustomerInvoiceModel } from "../../model/finance/customer-invoice-model";
@@ -9,6 +10,8 @@ import { paymentDto } from "../../utility/dtos/finance/payment-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/payment-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { createJournalEntry } from "./journal-service";
+import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
+import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 
 const POPULATE_FIELDS: [string, string][] = [
   ["bankAccountId", "name"],
@@ -208,13 +211,61 @@ const getAll = async (
     .populate("invoiceId", "invoiceNumber")
     .populate("billId", "billNumber")
     .populate("contraAccountId", "code name")
-    .skip(startIndex)
-    .limit(limit)
     .sort({ _id: -1 })
+    .limit(5000)
     .lean();
-  const count = await PaymentModel.countDocuments(query);
+  const rows: paymentDto[] = mapDbListToDtoList(data);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  // Payments recorded directly on a sale / purchase invoice live in that
+  // invoice's paymentHistory, not in this collection — merge them in so the
+  // Payments page shows ALL money in/out (QA M9). They're read-only here.
+  if (!options.bankAccountId) {
+    const inRange = (d: unknown) => {
+      const t = d ? new Date(d as string).getTime() : NaN;
+      if (options.fromDate && !(t >= new Date(options.fromDate).getTime())) return false;
+      if (options.toDate && !(t <= new Date(options.toDate).getTime())) return false;
+      return true;
+    };
+    const rx = options.search ? new RegExp(options.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
+    const sources: { model: any; party: string; dir: string; label: "invoice" | "bill" }[] = [];
+    if (!options.direction || options.direction === "receipt") sources.push({ model: SaleInvoiceModel, party: "customerId", dir: "receipt", label: "invoice" });
+    if (!options.direction || options.direction === "disbursement") sources.push({ model: PurchaseInvoiceModel, party: "supplierId", dir: "disbursement", label: "bill" });
+    for (const src of sources) {
+      const docs = await src.model
+        .find({ ...filter, "paymentHistory.0": { $exists: true } })
+        .select(`invoiceNumber paymentHistory ${src.party} adminId merchantId`)
+        .populate(src.party, "name")
+        .lean();
+      for (const doc of docs) {
+        (doc.paymentHistory || []).forEach((p: any, idx: number) => {
+          const partyName = doc[src.party]?.name || null;
+          if (!inRange(p.date)) return;
+          if (rx && !rx.test(String(partyName || "")) && !rx.test(String(p.reference || "")) && !rx.test(String(doc.invoiceNumber || ""))) return;
+          rows.push({
+            id: `${doc._id}-${idx}`,
+            date: p.date || null,
+            direction: src.dir,
+            amount: Number(p.amount) || 0,
+            method: p.method || null,
+            reference: p.reference || null,
+            party: partyName,
+            bankAccountId: null,
+            bankAccountName: p.method || null,
+            invoiceId: src.label === "invoice" ? String(doc._id) : null,
+            invoiceNumber: src.label === "invoice" ? doc.invoiceNumber || null : null,
+            billId: src.label === "bill" ? String(doc._id) : null,
+            billNumber: src.label === "bill" ? doc.invoiceNumber || null : null,
+            adminId: doc.adminId ? String(doc.adminId) : null,
+            merchantId: doc.merchantId ? String(doc.merchantId) : null,
+            createdAt: p.date || null,
+          } as paymentDto);
+        });
+      }
+    }
+  }
+
+  rows.sort((a, b) => new Date(String(b.date || 0)).getTime() - new Date(String(a.date || 0)).getTime());
+  return { totalCount: rows.length, result: rows.slice(startIndex, startIndex + limit) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<paymentDto | null> => {
@@ -227,4 +278,12 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<payment
   return data ? mapDbToDto(data) : null;
 };
 
-export { create, getAll, get };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+};

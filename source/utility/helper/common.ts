@@ -131,6 +131,13 @@ const successList = <T>(list: T[] = [], message: string, error_code: ErrorCode):
  */
 const classifyException = (raw: unknown): { code: ErrorCode; message: string; detail: string } | null => {
   const text = String((raw as { message?: string })?.message ?? raw ?? "");
+  // Thrown by utility/helper/input-guard.ts — the rest is the user message.
+  if (text.startsWith("VALIDATION:")) {
+    return { code: ErrorCode.failed, message: text.slice("VALIDATION:".length), detail: text.slice("VALIDATION:".length) };
+  }
+  if (text.startsWith("NOTFOUND:")) {
+    return { code: ErrorCode.not_exist, message: text.slice("NOTFOUND:".length), detail: text.slice("NOTFOUND:".length) };
+  }
   if (/Cast to ObjectId failed/i.test(text)) {
     return { code: ErrorCode.not_exist, message: message.Messages.MSG_NO_RECORD, detail: "Invalid id." };
   }

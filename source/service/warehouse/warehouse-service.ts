@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockLevelModel } from "../../model/warehouse/stock-level-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -175,4 +176,16 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(warehouse) };
 };
 
-export { create, getAll, get, update, deleteByID };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  deleteByIDTx as deleteByID,
+};

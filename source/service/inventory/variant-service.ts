@@ -1,3 +1,5 @@
+import { transactional } from "../../utility/helper/transaction";
+import { assertInTenant, nonNegative } from "../../utility/helper/input-guard";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { ProductModel } from "../../model/inventory/product-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -41,6 +43,10 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<VariantResult> => {
+  nonNegative(data.costPrice, "Cost price");
+  nonNegative(data.salePrice, "Sale price");
+  nonNegative(data.lowStockQty, "Low stock quantity");
+  await assertInTenant(ProductModel, data.productId, scope, "Product");
   const existing = await VariantModel.findOne({
     adminId: scope.adminId,
     merchantId: scope.merchantId,
@@ -153,6 +159,9 @@ const update = async (
   data: Partial<CreateVariantInput>,
   filter: Record<string, unknown>
 ): Promise<VariantResult> => {
+  nonNegative(data.costPrice, "Cost price");
+  nonNegative(data.salePrice, "Sale price");
+  nonNegative(data.lowStockQty, "Low stock quantity");
   if (data.sku) {
     const existing = await VariantModel.findOne({ ...filter, sku: data.sku, _id: { $ne: id } }).select("_id").lean();
     if (existing) {
@@ -248,4 +257,19 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(deleted) };
 };
 
-export { create, getAll, get, getByIds, update, updateCostWeightedAverage, reverseCostWeightedAverage, deleteByID };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  getByIds,
+  updateTx as update,
+  updateCostWeightedAverage,
+  reverseCostWeightedAverage,
+  deleteByIDTx as deleteByID,
+};

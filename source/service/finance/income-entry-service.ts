@@ -1,3 +1,5 @@
+import { transactional } from "../../utility/helper/transaction";
+import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
 import { IncomeEntryModel } from "../../model/finance/income-entry-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -35,6 +37,9 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<IncomeEntryResult> => {
+  positive(data.amount, "Amount");
+  notInFuture(data.date, "Date");
+  await assertAccountType(data.revenueAccountId, scope, ["Revenue"], "Revenue account");
   const bankAccount = await BankAccountModel.findOne({
     _id: data.bankAccountId,
     adminId: scope.adminId,
@@ -111,4 +116,12 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<incomeE
   return data ? mapDbToDto(data) : null;
 };
 
-export { create, getAll, get };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+};

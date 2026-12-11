@@ -1,3 +1,5 @@
+import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { JournalEntryModel } from "../../model/finance/journal-entry-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -50,15 +52,17 @@ interface PostMultiLineJournalInput {
 const toCents = (value: number): number => Math.round((Number(value) || 0) * 100);
 
 const generateJournalNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await JournalEntryModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `JRN-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: JournalEntryModel, field: "journalNo", prefix: "JRN-", pad: 6, scope: tenant });
 };
 
 // The one path anything in the system uses to write to Finance — validates
 // the entry is balanced (this is the "hard-coded offsetting account" bug the
 // frontend's own Journal Entries fake data has, avoided here for real) and
 // fans the header out into individual LedgerLine rows.
-const createJournalEntry = async (input: CreateJournalEntryInput) => {
+const createJournalEntry = async (input: CreateJournalEntryInput) =>
+  // Header + ledger lines are one unit: never a journal without its lines.
+  runInTransaction(async () => {
   // Compared in integer cents — summing float amounts (e.g. 0.1 + 0.2) made a
   // genuinely balanced multi-line entry fail a strict !== check.
   const totalDebit = input.lines.reduce((sum, line) => sum + toCents(line.debit || 0), 0);
@@ -101,7 +105,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) => {
   );
 
   return journal;
-};
+  });
 
 // Convenience wrapper for the common case: one debit account, one credit
 // account, looked up by code within the caller's own tenant. This is what
@@ -129,7 +133,10 @@ const resolveAccountByCode = async (tenant: TenantScope, code: string, createdBy
       createdBy,
     });
     return created.toObject();
-  } catch {
+  } catch (err) {
+    // Inside a transaction a failed write aborts it: let the error through so
+    // the transaction retries (the retry then finds the account).
+    if (inTransaction()) throw err;
     // Lost a race with a concurrent create (unique tenant+code index).
     return ChartOfAccountModel.findOne({ adminId: tenant.adminId, merchantId: tenant.merchantId, code }).lean();
   }
@@ -177,10 +184,9 @@ const postMultiLineJournal = async (input: PostMultiLineJournalInput): Promise<v
 };
 
 const postAutoJournal = async (input: PostAutoJournalInput): Promise<void> => {
-  const [debitAccount, creditAccount] = await Promise.all([
-    resolveAccountByCode(input.tenant, input.debitAccountCode, input.createdBy),
-    resolveAccountByCode(input.tenant, input.creditAccountCode, input.createdBy),
-  ]);
+  // Sequential, not Promise.all: a transaction cannot run operations in parallel.
+  const debitAccount = await resolveAccountByCode(input.tenant, input.debitAccountCode, input.createdBy);
+  const creditAccount = await resolveAccountByCode(input.tenant, input.creditAccountCode, input.createdBy);
 
   if (!debitAccount || !creditAccount) {
     const missingCode = !debitAccount ? input.debitAccountCode : input.creditAccountCode;
@@ -191,7 +197,9 @@ const postAutoJournal = async (input: PostAutoJournalInput): Promise<void> => {
     tenant: input.tenant,
     createdBy: input.createdBy,
     date: input.date,
-    memo: input.memo || input.source,
+    // The reference (loan no., PF account no., payment title) goes in the memo
+    // so the ledger line can be traced back to its source document.
+    memo: input.memo || [input.source, input.ref].filter(Boolean).join(" "),
     lines: [
       { accountId: String(debitAccount._id), debit: input.amount, credit: 0 },
       { accountId: String(creditAccount._id), debit: 0, credit: input.amount },

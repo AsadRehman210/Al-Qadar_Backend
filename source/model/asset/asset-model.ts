@@ -254,7 +254,10 @@ const assetSchema: Schema<IAssetModel> = new Schema(
     lastDepreciationThrough: { type: Date, default: null },
     paymentStatus: {
       type: String,
-      enum: ["Pending", "Partial", "Cleared"],
+      // null = not bought on credit (e.g. created from an Asset Purchase, which
+      // carries the payment itself). Without null here every asset created by
+      // posting a purchase failed validation (QA C2).
+      enum: ["Pending", "Partial", "Cleared", null],
       default: null,
     },
     paymentHistory: { type: [assetPaymentSchema], default: [] },

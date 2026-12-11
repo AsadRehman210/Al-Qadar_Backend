@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import mongoose from "mongoose";
 import { SpecialPaymentModel, ISpecialPaymentModel } from "../../model/payroll/special-payment-model";
 import { SpecialPaymentTypeModel } from "../../model/payroll/special-payment-type-model";
@@ -197,7 +198,8 @@ const markPaid = async (id: string, filter: Record<string, unknown>, actorId: st
         source: "Special Payment",
       });
     } catch (err) {
-      await releaseTransition(SpecialPaymentModel, payment._id, { status: "Approved", paidOn: null });
+      // Manual undo only without a transaction (inside one, the rollback undoes it).
+      if (!inTransaction()) await releaseTransition(SpecialPaymentModel, payment._id, { status: "Approved", paidOn: null });
       throw err;
     }
   }
@@ -285,4 +287,23 @@ const getSummary = async (filter: Record<string, unknown>): Promise<SpecialPayme
   };
 };
 
-export { create, submitForApproval, approve, reject, markPaid, cancel, getAll, getSummary, get };
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const submitForApprovalTx = transactional(submitForApproval);
+const approveTx = transactional(approve);
+const rejectTx = transactional(reject);
+const markPaidTx = transactional(markPaid);
+const cancelTx = transactional(cancel);
+
+export {
+  createTx as create,
+  submitForApprovalTx as submitForApproval,
+  approveTx as approve,
+  rejectTx as reject,
+  markPaidTx as markPaid,
+  cancelTx as cancel,
+  getAll,
+  getSummary,
+  get,
+};

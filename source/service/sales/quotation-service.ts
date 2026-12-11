@@ -1,10 +1,15 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { assertInTenant, assertAllInTenant, validateLines, notInPast, percent } from "../../utility/helper/input-guard";
+import { CustomerModel } from "../../model/sales/customer-model";
+import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { quotationDto } from "../../utility/dtos/sales/quotation-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/quotation-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { formatDateOnly } from "../../utility/helper/date-only";
 
 const POPULATE: [string, string][] = [
@@ -63,8 +68,8 @@ interface QuotationResult {
 }
 
 const generateQuoteNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await QuotationModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `QUO-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: QuotationModel, field: "quoteNumber", prefix: "QUO-", pad: 6, scope: tenant });
 };
 
 // Snapshots each line's current Variant/batch cost at build time (never
@@ -112,11 +117,24 @@ const computeTotals = (lines: { qty: number; price: number; taxAmount?: number |
   return { subtotal, taxAmount, total: subtotal + taxAmount };
 };
 
+const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: TenantScope, isCreate: boolean) => {
+  if (isCreate || data.lines !== undefined) validateLines(data.lines as any);
+  if (data.validUntil !== undefined) notInPast(data.validUntil, "Valid until");
+  percent(data.taxPercent, "Tax %");
+  await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
+  await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  if (data.lines) {
+    await assertAllInTenant(VariantModel, data.lines.map((l) => l.variantId), scope, "Product variant");
+    await assertAllInTenant(StockBatchModel, data.lines.map((l) => l.batchId), scope, "Stock batch");
+  }
+};
+
 const create = async (
   data: CreateQuotationInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<QuotationResult> => {
+  await validateQuoteInput(data, scope, true);
   const quoteNumber = await generateQuoteNo(scope);
   const lines = await buildLines(data.lines, data.taxPercent || 0);
   const { subtotal, taxAmount, total } = computeTotals(lines);
@@ -152,7 +170,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["quoteNumber"]),
+    ...(await buildRefSearch(options.search, ["quoteNumber"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId", status: "status" }),
   };
 
@@ -183,6 +201,7 @@ const update = async (
   if (quotation.status !== "Draft") {
     return { errorCode: "invalid_status", result: null };
   }
+  await validateQuoteInput(data, { adminId: quotation.adminId ? String(quotation.adminId) : null, merchantId: quotation.merchantId ? String(quotation.merchantId) : null } as TenantScope, false);
 
   if (data.customerId !== undefined) quotation.customerId = data.customerId as any;
   if (data.validUntil !== undefined) quotation.validUntil = formatDateOnly(data.validUntil);
@@ -243,6 +262,11 @@ const markConverted = async (
     return { errorCode: "not_found", result: null };
   }
   if (quotation.status === "Converted") {
+    // The sale invoice already claimed it — same invoice = idempotent success.
+    if (String(quotation.convertedInvoiceId || "") === String(invoiceId)) {
+      await populateAll(quotation);
+      return { errorCode: "success", result: mapDbToDto(quotation) };
+    }
     return { errorCode: "already_converted", result: null };
   }
 
@@ -266,4 +290,20 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(quotation) };
 };
 
-export { create, getAll, get, update, updateStatus, markConverted, deleteByID };
+// Every write path is one all-or-nothing transaction (document + stock +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const updateStatusTx = transactional(updateStatus);
+const markConvertedTx = transactional(markConverted);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  updateStatusTx as updateStatus,
+  markConvertedTx as markConverted,
+  deleteByIDTx as deleteByID,
+};

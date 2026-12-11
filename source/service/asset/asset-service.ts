@@ -1,3 +1,6 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { positive, nonNegative, invalid } from "../../utility/helper/input-guard";
 import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -108,8 +111,7 @@ interface AssetResult {
 
 const generateAssetTag = async (scope: TenantScope): Promise<string> => {
   const year = new Date().getFullYear();
-  const count = await AssetModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `AST-${year}-${String(count + 1).padStart(3, "0")}`;
+  return nextCode({ model: AssetModel, field: "assetTag", prefix: `AST-${year}-`, pad: 3, scope });
 };
 
 const getRetainedEarnings = async (scope: TenantScope) =>
@@ -124,6 +126,15 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AssetResult> => {
+  nonNegative(data.purchaseCost, "Purchase cost");
+  nonNegative(data.salvageValue, "Salvage value");
+  nonNegative(data.currentValue, "Current value");
+  if (data.usefulLifeYears !== undefined && data.usefulLifeYears !== null && !(Number(data.usefulLifeYears) > 0)) {
+    invalid("Useful life must be greater than zero.");
+  }
+  if (data.salvageValue && data.purchaseCost !== undefined && Number(data.salvageValue) > Number(data.purchaseCost)) {
+    invalid("Salvage value cannot be more than the purchase cost.");
+  }
   const category = await AssetCategoryModel.findOne({ _id: data.categoryId, ...inTenant(scope) }).lean();
   if (!category) {
     return { errorCode: "category_not_found", result: null };
@@ -929,12 +940,15 @@ export const createFromAssetPurchase = async (
   journalEntryId?: string
 ): Promise<void> => {
   const purchaseDate = invoice.date ? String(invoice.date).slice(0, 10) : undefined;
+  // All-or-nothing: if any unit fails, remove the units this call already
+  // created so a failed post leaves no half-made assets behind.
+  try {
   for (const line of lines) {
     const units = Math.max(1, Math.round(Number(line.qty) || 1));
     const unitCost = round2(line.unitCost || 0);
     for (let i = 0; i < units; i++) {
       const suffix = units > 1 ? ` (${i + 1}/${units})` : "";
-      await create(
+      const res = await create(
         {
           name: `${line.name || "Asset"}${suffix}`,
           categoryId: line.categoryId,
@@ -952,8 +966,39 @@ export const createFromAssetPurchase = async (
         scope,
         createdBy
       );
+      if (res.errorCode !== "success") {
+        invalid(`Asset "${line.name || "Asset"}" could not be created (${res.errorCode}).`);
+      }
     }
   }
+  } catch (err) {
+    // Inside a transaction the rollback removes them (and a write after a
+    // failed one would itself fail and hide the real error).
+    if (!inTransaction()) await removeAssetsOfPurchase(invoice.id, scope);
+    throw err;
+  }
+};
+
+const purchaseAssetsFilter = (assetPurchaseId: string, scope: TenantScope) => ({
+  assetPurchaseId,
+  adminId: scope.adminId,
+  merchantId: scope.merchantId,
+});
+
+/** Undo assets created by a purchase post that did not complete. */
+export const removeAssetsOfPurchase = async (assetPurchaseId: string, scope: TenantScope): Promise<void> => {
+  await AssetModel.deleteMany(purchaseAssetsFilter(assetPurchaseId, scope));
+};
+
+/** Link assets created by a purchase post to the acquisition journal posted after them. */
+export const linkPurchaseAssetsToJournal = async (
+  assetPurchaseId: string,
+  scope: TenantScope,
+  journalEntryId: string
+): Promise<void> => {
+  await AssetModel.updateMany(purchaseAssetsFilter(assetPurchaseId, scope), {
+    $set: { acquisitionJournalEntryId: journalEntryId },
+  });
 };
 
 interface ValuationInput {
@@ -1115,6 +1160,7 @@ const addPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<AssetResult> => {
+  positive((data as { amount?: unknown }).amount, "Amount");
   const amount = round2(data.amount);
   if (amount <= 0) {
     return { errorCode: "invalid_amount", result: null };
@@ -1199,25 +1245,42 @@ const addPayment = async (
   return { errorCode: "success", result: mapDbToDto(asset) };
 };
 
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const assignTx = transactional(assign);
+const returnAssetTx = transactional(returnAsset);
+const addMaintenanceTx = transactional(addMaintenance);
+const updateMaintenanceTx = transactional(updateMaintenance);
+const updateInsuranceTx = transactional(updateInsurance);
+const transferLocationTx = transactional(transferLocation);
+const addDocumentTx = transactional(addDocument);
+const removeDocumentTx = transactional(removeDocument);
+const disposeTx = transactional(dispose);
+const postDepreciationTx = transactional(postDepreciation);
+const postAppreciationTx = transactional(postAppreciation);
+const addPaymentTx = transactional(addPayment);
+
 export {
-  create,
+  createTx as create,
   getAll,
   get,
-  update,
-  assign,
-  returnAsset,
-  addMaintenance,
-  updateMaintenance,
-  updateInsurance,
-  transferLocation,
-  addDocument,
-  removeDocument,
-  dispose,
+  updateTx as update,
+  assignTx as assign,
+  returnAssetTx as returnAsset,
+  addMaintenanceTx as addMaintenance,
+  updateMaintenanceTx as updateMaintenance,
+  updateInsuranceTx as updateInsurance,
+  transferLocationTx as transferLocation,
+  addDocumentTx as addDocument,
+  removeDocumentTx as removeDocument,
+  disposeTx as dispose,
   getDistinctLocations,
   getDistinctLocationsPaged,
   getSummary,
-  postDepreciation,
-  postAppreciation,
-  addPayment,
+  postDepreciationTx as postDepreciation,
+  postAppreciationTx as postAppreciation,
+  addPaymentTx as addPayment,
   suggestMonthlyDepreciation,
 };

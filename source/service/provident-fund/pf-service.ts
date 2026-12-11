@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { PFAccountModel, IPFAccountModel } from "../../model/provident-fund/pf-account-model";
@@ -412,6 +413,9 @@ const creditInterestForPayroll = async (
     for (const acc of accounts) {
       const amount = round2(((acc.currentBalance || 0) * periodRate) / 100);
       if (!(amount > 0)) continue;
+      // Already credited for this period? Checked up front: inside a
+      // transaction a duplicate-key error would abort the whole transaction.
+      if (await PFInterestCreditModel.exists({ ...inTenant(scope), pfAccountId: acc._id, period })) continue;
       let credit;
       try {
         credit = await PFInterestCreditModel.create({
@@ -428,14 +432,16 @@ const creditInterestForPayroll = async (
           merchantId: scope.merchantId,
           createdBy: actorId,
         });
-      } catch {
+      } catch (dupErr) {
+        if (inTransaction()) throw dupErr; // a concurrent credit: let the transaction retry
         continue; // this period already credited for this account
       }
       await PFAccountModel.updateOne({ _id: acc._id }, { $inc: { currentBalance: amount, totalInterest: amount } });
       credits.push({ creditId: String(credit._id), accountId: String(acc._id), employeeId: String(acc.employeeId), amount });
     }
   } catch (err) {
-    await revertPayrollInterest(credits);
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) await revertPayrollInterest(credits);
     throw err;
   }
   return { credits, total: round2(credits.reduce((s, c) => s + c.amount, 0)) };
@@ -601,8 +607,11 @@ const markWithdrawalPaid = async (
       source: "Provident Fund Withdrawal",
     });
   } catch (err) {
-    await PFAccountModel.updateOne({ _id: account._id }, { $inc: { currentBalance: amount, totalWithdrawn: -amount } });
-    await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) {
+      await PFAccountModel.updateOne({ _id: account._id }, { $inc: { currentBalance: amount, totalWithdrawn: -amount } });
+      await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });
+    }
     throw err;
   }
 
@@ -706,13 +715,21 @@ const getWithdrawalsByEmployee = async (
   return mapWithdrawalListToDtoList(data);
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const postContributionTx = transactional(postContribution);
+const applyWithdrawalTx = transactional(applyWithdrawal);
+const approveWithdrawalTx = transactional(approveWithdrawal);
+const rejectWithdrawalTx = transactional(rejectWithdrawal);
+const markWithdrawalPaidTx = transactional(markWithdrawalPaid);
+
 export {
-  postContribution,
+  postContributionTx as postContribution,
   postContributionFromPayroll,
-  applyWithdrawal,
-  approveWithdrawal,
-  rejectWithdrawal,
-  markWithdrawalPaid,
+  applyWithdrawalTx as applyWithdrawal,
+  approveWithdrawalTx as approveWithdrawal,
+  rejectWithdrawalTx as rejectWithdrawal,
+  markWithdrawalPaidTx as markWithdrawalPaid,
   previewExitPayout,
   applyExitPayout,
   creditInterestForPayroll,

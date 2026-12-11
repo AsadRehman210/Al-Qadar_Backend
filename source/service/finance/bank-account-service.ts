@@ -1,3 +1,5 @@
+import { transactional } from "../../utility/helper/transaction";
+import { positive, nonNegative, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
 import mongoose from "mongoose";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -36,6 +38,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BankAccountResult> => {
+  nonNegative(data.openingBalance, "Opening balance");
   const code = `BK${String(Date.now()).slice(-8)}`;
   const chartAccount = await ChartOfAccountModel.create({
     code,
@@ -196,6 +199,9 @@ const postEntry = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<PostEntryResult> => {
+  positive(input.amount, "Amount");
+  notInFuture(input.date, "Date");
+  await assertInTenant(ChartOfAccountModel, input.contraAccountId, scope, "Contra account");
   const bankAccount = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
   if (!bankAccount) {
     return { errorCode: "not_found" };
@@ -226,4 +232,16 @@ const postEntry = async (
   return { errorCode: "success" };
 };
 
-export { create, getAll, get, update, postEntry };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const postEntryTx = transactional(postEntry);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  postEntryTx as postEntry,
+};

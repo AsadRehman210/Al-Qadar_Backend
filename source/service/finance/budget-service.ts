@@ -1,3 +1,4 @@
+import { invalid, nonNegative } from "../../utility/helper/input-guard";
 import { BudgetModel } from "../../model/finance/budget-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -33,6 +34,8 @@ const upsert = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BudgetResult> => {
+  nonNegative(data.budgetAmount, "Budget amount");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(data.period || ""))) invalid("Period must be a valid month (YYYY-MM).");
   const account = await ChartOfAccountModel.findOne({
     _id: data.accountId,
     adminId: scope.adminId,

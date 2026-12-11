@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -275,10 +276,13 @@ const markReimbursed = async (
       memo: `Expense Reimbursement ${claimed.expenseNumber || ""}`.trim(),
     });
   } catch (err) {
-    await ExpenseModel.updateOne(
-      { _id: claimed._id },
-      { $set: { paymentStatus: expense.paymentStatus || "Pending" }, $pop: { paymentHistory: 1 } }
-    );
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) {
+      await ExpenseModel.updateOne(
+        { _id: claimed._id },
+        { $set: { paymentStatus: expense.paymentStatus || "Pending" }, $pop: { paymentHistory: 1 } }
+      );
+    }
     throw err;
   }
 
@@ -342,13 +346,22 @@ const getByEmployee = async (employeeId: string, filter: Record<string, unknown>
   return mapDbListToDtoList(data);
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const applyTx = transactional(apply);
+const managerApproveTx = transactional(managerApprove);
+const managerRejectTx = transactional(managerReject);
+const hrApproveTx = transactional(hrApprove);
+const hrRejectTx = transactional(hrReject);
+const markReimbursedTx = transactional(markReimbursed);
+
 export {
-  apply,
-  managerApprove,
-  managerReject,
-  hrApprove,
-  hrReject,
-  markReimbursed,
+  applyTx as apply,
+  managerApproveTx as managerApprove,
+  managerRejectTx as managerReject,
+  hrApproveTx as hrApprove,
+  hrRejectTx as hrReject,
+  markReimbursedTx as markReimbursed,
   getAll,
   get,
   getByEmployee,

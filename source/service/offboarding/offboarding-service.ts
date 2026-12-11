@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import mongoose from "mongoose";
 import { ExitModel, IExitModel, ClearanceSection, ISettlement } from "../../model/offboarding/exit-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
@@ -78,16 +79,18 @@ const toDto = async (exit: IExitModel): Promise<exitDto> => {
   const dto = mapDbToDto(exit);
   const clearance = (dto.clearance || {}) as Record<string, Record<string, unknown> | undefined>;
   const sections: Record<string, unknown> = {};
-  await Promise.all(
-    Object.entries(clearance).map(async ([key, item]) => {
+  // Sequential: runs at the end of write paths, inside a transaction, which
+  // cannot run operations in parallel.
+  for (const [key, item] of Object.entries(clearance)) {
+    await (async () => {
       if (!item) return;
       const plain = typeof (item as { toObject?: () => unknown }).toObject === "function"
         ? ((item as { toObject: () => Record<string, unknown> }).toObject())
         : { ...item };
       const by = plain.clearedBy ? String(plain.clearedBy) : null;
       sections[key] = { ...plain, clearedByName: by ? await lookupActorName(by) : null };
-    })
-  );
+    })();
+  }
   return { ...dto, clearance: dto.clearance ? (sections as exitDto["clearance"]) : dto.clearance };
 };
 
@@ -442,7 +445,8 @@ const markSettlementProcessed = async (
     });
     posted = true;
   } finally {
-    if (!posted) {
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!posted && !inTransaction()) {
       await revertPayrollInstallments(paidInstallments);
       await pfRevert();
       await releaseTransition(ExitModel, exit._id, { status: "Settlement", settlement: before.settlement || null });
@@ -615,14 +619,24 @@ const getByEmployee = async (employeeId: string, filter: Record<string, unknown>
   return mapDbListToDtoList(data);
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const initiateExitTx = transactional(initiateExit);
+const updateClearanceItemTx = transactional(updateClearanceItem);
+const saveExitInterviewTx = transactional(saveExitInterview);
+const computeSettlementTx = transactional(computeSettlement);
+const markSettlementProcessedTx = transactional(markSettlementProcessed);
+const setNoticeDecisionTx = transactional(setNoticeDecision);
+const cancelExitTx = transactional(cancelExit);
+
 export {
-  initiateExit,
-  updateClearanceItem,
-  saveExitInterview,
-  computeSettlement,
-  markSettlementProcessed,
-  setNoticeDecision,
-  cancelExit,
+  initiateExitTx as initiateExit,
+  updateClearanceItemTx as updateClearanceItem,
+  saveExitInterviewTx as saveExitInterview,
+  computeSettlementTx as computeSettlement,
+  markSettlementProcessedTx as markSettlementProcessed,
+  setNoticeDecisionTx as setNoticeDecision,
+  cancelExitTx as cancelExit,
   getActiveForEmployee,
   getAll,
   getSummary,

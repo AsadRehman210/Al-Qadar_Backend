@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { PayrollRunModel, IPayrollRunModel, IPayrollLine } from "../../model/payroll/payroll-run-model";
@@ -572,7 +573,8 @@ const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: 
     });
     journalPosted = true;
   } finally {
-    if (!journalPosted) {
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!journalPosted && !inTransaction()) {
       await revertPayrollInterest(interestCredits);
       await revertPayrollInstallments(paidInstallments);
       await releaseTransition(PayrollRunModel, run._id, { status: priorStatus, processedOn: null });
@@ -673,7 +675,8 @@ const reverse = async (
       lines: (run.postedJournal || []).map((l) => ({ code: l.code || "", debit: l.credit || 0, credit: l.debit || 0 })),
     });
   } catch (err) {
-    await releaseTransition(PayrollRunModel, run._id, { status: "Paid", reversedOn: null, reversedBy: null, reversalReason: null });
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) await releaseTransition(PayrollRunModel, run._id, { status: "Paid", reversedOn: null, reversedBy: null, reversalReason: null });
     throw err;
   }
 
@@ -841,16 +844,28 @@ const getSummary = async (filter: Record<string, unknown>): Promise<PayrollRunSu
   return { totalRuns, pendingApproval, paidRuns: paid.count, totalNetPaid: paid.totalNetPaid || 0 };
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const recomputeLineTx = transactional(recomputeLine);
+const submitForApprovalTx = transactional(submitForApproval);
+const approveTx = transactional(approve);
+const rejectTx = transactional(reject);
+const processTx = transactional(process_);
+const markAsPaidTx = transactional(markAsPaid);
+const reverseTx = transactional(reverse);
+const cancelTx = transactional(cancel);
+
 export {
-  create,
-  recomputeLine,
-  submitForApproval,
-  approve,
-  reject,
-  process_ as process,
-  markAsPaid,
-  reverse,
-  cancel,
+  createTx as create,
+  recomputeLineTx as recomputeLine,
+  submitForApprovalTx as submitForApproval,
+  approveTx as approve,
+  rejectTx as reject,
+  processTx as process,
+  markAsPaidTx as markAsPaid,
+  reverseTx as reverse,
+  cancelTx as cancel,
   getAll,
   getSummary,
   get,

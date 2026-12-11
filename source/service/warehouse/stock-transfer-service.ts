@@ -1,3 +1,6 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { validateLines, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
 import { StockTransferModel } from "../../model/warehouse/stock-transfer-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
@@ -5,7 +8,7 @@ import { VariantModel } from "../../model/inventory/variant-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { stockTransferDto } from "../../utility/dtos/warehouse/stock-transfer-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/stock-transfer-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock, getStockMapForWarehouse } from "./stock-level-service";
 import { consumeBatch, addStockBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
@@ -64,8 +67,8 @@ interface StockTransferResult {
 type UpdateStockTransferInput = CreateStockTransferInput;
 
 const generateTransferNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await StockTransferModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `TRF-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: StockTransferModel, field: "transferNo", prefix: "TRF-", pad: 6, scope: tenant });
 };
 
 const shortageLabel = (s: TransferShortage): string => {
@@ -185,14 +188,16 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<StockTransferResult> => {
+  validateLines(data.items as any);
+  notInFuture(data.date, "Transfer date");
+  await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), scope, "Product variant");
   if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
     return { errorCode: "same_warehouse", result: null };
   }
 
-  const [fromWarehouse, toWarehouse] = await Promise.all([
-    WarehouseModel.findOne({ _id: data.fromWarehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean(),
-    WarehouseModel.findOne({ _id: data.toWarehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean(),
-  ]);
+  // Sequential: a transaction cannot run operations in parallel.
+  const fromWarehouse = await WarehouseModel.findOne({ _id: data.fromWarehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
+  const toWarehouse = await WarehouseModel.findOne({ _id: data.toWarehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
   if (!fromWarehouse || !toWarehouse) {
     return { errorCode: "warehouse_not_found", result: null };
   }
@@ -228,7 +233,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["transferNo"]),
+    ...(await buildRefSearch(options.search, ["transferNo", "notes"], filter, [{ model: "WarehouseModel", path: "../../model/warehouse/warehouse-model", fields: ["name", "code"], on: ["fromWarehouseId", "toWarehouseId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, {
       status: "status",
       fromWarehouseId: "fromWarehouseId",
@@ -265,18 +270,17 @@ const update = async (
     return { errorCode: "same_warehouse", result: null };
   }
 
-  const [fromWarehouse, toWarehouse] = await Promise.all([
-    WarehouseModel.findOne({
+  // Sequential: a transaction cannot run operations in parallel.
+  const fromWarehouse = await WarehouseModel.findOne({
       _id: data.fromWarehouseId,
       adminId: transfer.adminId,
       merchantId: transfer.merchantId,
-    }).lean(),
-    WarehouseModel.findOne({
+    }).lean();
+  const toWarehouse = await WarehouseModel.findOne({
       _id: data.toWarehouseId,
       adminId: transfer.adminId,
       merchantId: transfer.merchantId,
-    }).lean(),
-  ]);
+    }).lean();
   if (!fromWarehouse || !toWarehouse) {
     return { errorCode: "warehouse_not_found", result: null };
   }
@@ -393,4 +397,19 @@ const approve = async (
   return { errorCode: "success", result: mapDbToDto(transfer) };
 };
 
-export { create, getAll, get, update, deleteByID, approve, formatShortageMessage };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const deleteByIDTx = transactional(deleteByID);
+const approveTx = transactional(approve);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  deleteByIDTx as deleteByID,
+  approveTx as approve,
+  formatShortageMessage,
+};

@@ -1,3 +1,7 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { invalid, assertInTenant, validateLines } from "../../utility/helper/input-guard";
+import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
 import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
@@ -105,8 +109,8 @@ const getAlreadyDebitedMap = async (originalInvoiceId: string): Promise<Map<stri
 };
 
 const generateDnNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await DebitNoteModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `DN-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: DebitNoteModel, field: "dnNumber", prefix: "DN-", pad: 6, scope: tenant });
 };
 
 // A line's own tax rate if it's carrying an override, otherwise the shared
@@ -150,11 +154,16 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<DebitNoteResult> => {
+  validateLines(data.products as any);
+  await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   const originalInvoice = await PurchaseInvoiceModel.findOne({
     _id: data.originalInvoiceId,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
   }).lean();
+  if (originalInvoice && data.supplierId && String(data.supplierId) !== String(originalInvoice.supplierId)) {
+    invalid("The party on this note must match the original invoice.");
+  }
   if (!originalInvoice) {
     return { errorCode: "invoice_not_found", result: null };
   }
@@ -458,4 +467,15 @@ const updateStatus = async (
   return { errorCode: "success", result: mapDbToDto(dn) };
 };
 
-export { create, getAll, get, getReturnableLines, updateStatus };
+// Every write path is one all-or-nothing transaction (document + stock +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateStatusTx = transactional(updateStatus);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  getReturnableLines,
+  updateStatusTx as updateStatus,
+};

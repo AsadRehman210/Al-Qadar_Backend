@@ -1,3 +1,4 @@
+import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import moment from "moment";
@@ -287,7 +288,8 @@ const disburse = async (id: string, filter: Record<string, unknown>, actorId: st
       source: "Loan Disbursement",
     });
   } catch (err) {
-    await releaseTransition(LoanModel, disbursed._id, { status: "Approved", emiSchedule: [], monthlyDeduction: 0 });
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) await releaseTransition(LoanModel, disbursed._id, { status: "Approved", emiSchedule: [], monthlyDeduction: 0 });
     throw err;
   }
 
@@ -364,7 +366,8 @@ const recordRepayment = async (
       ],
     });
   } catch (err) {
-    await unpayInstallment(loan._id, installmentNo);
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) await unpayInstallment(loan._id, installmentNo);
     throw err;
   }
 
@@ -428,7 +431,8 @@ const preClose = async (
       ],
     });
   } catch (err) {
-    await releaseTransition(LoanModel, closed._id, {
+    // Manual undo only without a transaction (inside one, the rollback undoes it).
+    if (!inTransaction()) await releaseTransition(LoanModel, closed._id, {
       status: "Ongoing",
       emiSchedule: schedule.map((row) => (typeof (row as any).toObject === "function" ? (row as any).toObject() : row)),
       preClosureAmount: null,
@@ -530,15 +534,26 @@ const getByEmployee = async (employeeId: string, filter: Record<string, unknown>
   return mapDbListToDtoList(data);
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const applyTx = transactional(apply);
+const managerApproveTx = transactional(managerApprove);
+const managerRejectTx = transactional(managerReject);
+const hrApproveTx = transactional(hrApprove);
+const hrRejectTx = transactional(hrReject);
+const disburseTx = transactional(disburse);
+const recordRepaymentTx = transactional(recordRepayment);
+const preCloseTx = transactional(preClose);
+
 export {
-  apply,
-  managerApprove,
-  managerReject,
-  hrApprove,
-  hrReject,
-  disburse,
-  recordRepayment,
-  preClose,
+  applyTx as apply,
+  managerApproveTx as managerApprove,
+  managerRejectTx as managerReject,
+  hrApproveTx as hrApprove,
+  hrRejectTx as hrReject,
+  disburseTx as disburse,
+  recordRepaymentTx as recordRepayment,
+  preCloseTx as preClose,
   markNextInstallmentsPaidFromPayroll,
   revertPayrollInstallments,
   payInstallmentsOnExit,

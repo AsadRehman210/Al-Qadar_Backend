@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import mongoose from "mongoose";
 import { ChartOfAccountModel, ChartOfAccountType } from "../../model/finance/chart-of-account-model";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
@@ -139,4 +140,15 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-export { seedDefaultChartOfAccounts, create, getAll, get, update };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+
+export {
+  seedDefaultChartOfAccounts,
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+};

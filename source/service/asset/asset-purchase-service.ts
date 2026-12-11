@@ -1,3 +1,6 @@
+import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { positive } from "../../utility/helper/input-guard";
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -13,7 +16,7 @@ import {
   ensureVatReceivable,
   ensureFixedAssetsAccount,
 } from "../../utility/helper/finance-accounts";
-import { createFromAssetPurchase } from "./asset-service";
+import { createFromAssetPurchase, removeAssetsOfPurchase, linkPurchaseAssetsToJournal } from "./asset-service";
 
 const POPULATE: [string, string][] = [
   ["supplierId", "name"],
@@ -78,8 +81,8 @@ interface Result {
 }
 
 const generateNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await AssetPurchaseModel.countDocuments(inTenant(scope));
-  return `AP-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: AssetPurchaseModel, field: "purchaseNumber", prefix: "AP-", pad: 6, scope: scope });
 };
 
 const computeTotals = (lines: LineInput[], invoiceTaxPercent = 0) => {
@@ -362,18 +365,9 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
     }
   }
 
-  const journal = await createJournalEntry({
-    tenant: scope,
-    createdBy: actor,
-    date: new Date(),
-    memo: `Asset Purchase ${doc.purchaseNumber}`,
-    lines: [
-      { accountId: String(fixedAssets._id), debit: assetDebit, credit: 0 },
-      ...vatLines,
-      { accountId: String(accountsPayable._id), debit: 0, credit: doc.total || 0 },
-    ],
-  });
-
+  // Assets first, journal second: if the assets cannot be created nothing is
+  // posted to the ledger at all; if the journal then fails, the just-created
+  // assets are removed. Either way a failed post leaves no trace (QA C2).
   await createFromAssetPurchase(
     { id: String(doc._id), purchaseNumber: doc.purchaseNumber, date: doc.date },
     (doc.lines || []).map((line) => ({
@@ -386,9 +380,27 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
       usefulLifeYears: line.usefulLifeYears || undefined,
     })),
     scope,
-    actor,
-    journal?._id ? String(journal._id) : undefined
+    actor
   );
+
+  let journal;
+  try {
+    journal = await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: new Date(),
+      memo: `Asset Purchase ${doc.purchaseNumber}`,
+      lines: [
+        { accountId: String(fixedAssets._id), debit: assetDebit, credit: 0 },
+        ...vatLines,
+        { accountId: String(accountsPayable._id), debit: 0, credit: doc.total || 0 },
+      ],
+    });
+  } catch (err) {
+    if (!inTransaction()) await removeAssetsOfPurchase(String(doc._id), scope);
+    throw err;
+  }
+  await linkPurchaseAssetsToJournal(String(doc._id), scope, String(journal._id));
 
   doc.status = "Posted";
   doc.posted = true;
@@ -445,6 +457,7 @@ async function addPayment(
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<Result> {
+  positive(data.amount, "Amount");
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (!doc.posted) return { errorCode: "not_posted", result: null };
@@ -561,4 +574,22 @@ const listOpenPayables = async (
   return rows;
 };
 
-export { create, getAll, get, update, post, addPayment, deleteByID, listOpenPayables };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const postTx = transactional(post);
+const addPaymentTx = transactional(addPayment);
+const deleteByIDTx = (...args: Parameters<typeof deleteByID>) =>
+  runInTransaction(() => deleteByID(...args), { abortIf: (code) => code !== "success" });
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  postTx as post,
+  addPaymentTx as addPayment,
+  deleteByIDTx as deleteByID,
+  listOpenPayables,
+};

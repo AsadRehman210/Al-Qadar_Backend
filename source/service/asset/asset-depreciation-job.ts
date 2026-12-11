@@ -1,3 +1,4 @@
+import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { Job } from "agenda";
 import { agenda } from "../../config/agenda";
 import { AssetModel } from "../../model/asset/asset-model";
@@ -37,8 +38,94 @@ const resolveActor = (asset: {
 };
 
 /**
+ * Depreciate one asset for one YYYY-MM. Runs inside runInTransaction; without
+ * a replica set it falls back to the old claim + manual revert.
+ */
+const depreciateOne = async (asset: any, yearMonth: string): Promise<"posted" | "skipped"> => {
+  const previousMonth = asset.lastDepreciationMonth || null;
+  const calc = computeMonthDepreciation(asset as any, yearMonth);
+  if (calc.skip || !calc.amount || !calc.periodEnd || !calc.periodStart) return "skipped";
+
+  // Claim the month so concurrent workers cannot double-post.
+  const claimed = await AssetModel.findOneAndUpdate(
+    {
+      _id: asset._id,
+      status: { $ne: "Disposed" },
+      $or: [{ lastDepreciationMonth: { $ne: yearMonth } }, { lastDepreciationMonth: null }],
+    },
+    { $set: { lastDepreciationMonth: yearMonth } },
+    { new: true }
+  );
+  if (!claimed) return "skipped";
+
+  // In a transaction a rollback undoes the claim; otherwise undo it by hand.
+  const releaseClaim = async () => {
+    if (inTransaction()) return;
+    await AssetModel.updateOne({ _id: asset._id }, { $set: { lastDepreciationMonth: previousMonth } });
+  };
+
+  try {
+    const scope: TenantScope = {
+      adminId: claimed.adminId ? String(claimed.adminId) : null,
+      merchantId: claimed.merchantId ? String(claimed.merchantId) : null,
+    };
+    const actor = resolveActor(claimed);
+    const depExpense = await ensureDepreciationExpense(scope, actor);
+    const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
+
+    const bookBefore = round2(claimed.currentValue || 0);
+    const salvage = round2(claimed.salvageValue || 0);
+    let amount = round2(calc.amount);
+    if (bookBefore - amount < salvage) {
+      amount = round2(bookBefore - salvage);
+    }
+    if (amount < 0.01) {
+      await releaseClaim();
+      return "skipped";
+    }
+    const bookAfter = round2(Math.max(salvage, bookBefore - amount));
+
+    const journal = await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: calc.periodEnd,
+      memo: `Auto depreciation ${claimed.assetTag} — ${yearMonth} (${calc.days}d)`,
+      lines: [
+        { accountId: String(depExpense._id), debit: amount, credit: 0 },
+        { accountId: String(accumulatedDep._id), debit: 0, credit: amount },
+      ],
+    });
+
+    const startStr = formatDateOnlySafe(calc.periodStart);
+    const endStr = formatDateOnlySafe(calc.periodEnd);
+    claimed.currentValue = bookAfter;
+    claimed.postedDepreciationAmount = round2((claimed.postedDepreciationAmount || 0) + amount);
+    claimed.lastDepreciationMonth = yearMonth;
+    claimed.lastDepreciationThrough = calc.periodEnd as any;
+    claimed.valuationHistory = [
+      {
+        type: "depreciation",
+        amount,
+        date: calc.periodEnd,
+        bookValueBefore: bookBefore,
+        bookValueAfter: bookAfter,
+        notes: `Auto month-end depreciation (IAS 16 daily pro-rata). ${startStr} to ${endStr} (${calc.days} day(s)); daily ≈ ${calc.dailyRate}.`,
+        journalEntryId: journal._id as any,
+        createdBy: actor as any,
+      },
+      ...(claimed.valuationHistory || []),
+    ] as any;
+    await claimed.save();
+    return "posted";
+  } catch (inner: any) {
+    await releaseClaim();
+    throw inner;
+  }
+};
+
+/**
  * Post IAS 16 daily pro-rata depreciation for every eligible asset for one YYYY-MM.
- * Idempotent per asset via lastDepreciationMonth claim + revert on failure.
+ * Idempotent per asset: each asset is claimed, journaled and updated in one transaction.
  */
 export const runAutoDepreciationForMonth = async (
   yearMonth: string
@@ -59,94 +146,15 @@ export const runAutoDepreciationForMonth = async (
 
   for await (const asset of cursor) {
     result.scanned += 1;
-    const previousMonth = asset.lastDepreciationMonth || null;
-
     try {
-      const calc = computeMonthDepreciation(asset as any, yearMonth);
-      if (calc.skip || !calc.amount || !calc.periodEnd || !calc.periodStart) {
-        result.skipped += 1;
-        continue;
-      }
-
-      // Claim the month so concurrent workers cannot double-post.
-      const claimed = await AssetModel.findOneAndUpdate(
-        {
-          _id: asset._id,
-          status: { $ne: "Disposed" },
-          $or: [{ lastDepreciationMonth: { $ne: yearMonth } }, { lastDepreciationMonth: null }],
-        },
-        { $set: { lastDepreciationMonth: yearMonth } },
-        { new: true }
-      );
-      if (!claimed) {
-        result.skipped += 1;
-        continue;
-      }
-
-      try {
-        const scope: TenantScope = {
-          adminId: claimed.adminId ? String(claimed.adminId) : null,
-          merchantId: claimed.merchantId ? String(claimed.merchantId) : null,
-        };
-        const actor = resolveActor(claimed);
-        const depExpense = await ensureDepreciationExpense(scope, actor);
-        const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
-
-        const bookBefore = round2(claimed.currentValue || 0);
-        const salvage = round2(claimed.salvageValue || 0);
-        let amount = round2(calc.amount);
-        if (bookBefore - amount < salvage) {
-          amount = round2(bookBefore - salvage);
-        }
-        if (amount < 0.01) {
-          await AssetModel.updateOne(
-            { _id: claimed._id },
-            { $set: { lastDepreciationMonth: previousMonth } }
-          );
-          result.skipped += 1;
-          continue;
-        }
-        const bookAfter = round2(Math.max(salvage, bookBefore - amount));
-
-        const journal = await createJournalEntry({
-          tenant: scope,
-          createdBy: actor,
-          date: calc.periodEnd,
-          memo: `Auto depreciation ${claimed.assetTag} — ${yearMonth} (${calc.days}d)`,
-          lines: [
-            { accountId: String(depExpense._id), debit: amount, credit: 0 },
-            { accountId: String(accumulatedDep._id), debit: 0, credit: amount },
-          ],
-        });
-
-        const startStr = formatDateOnlySafe(calc.periodStart);
-        const endStr = formatDateOnlySafe(calc.periodEnd);
-        claimed.currentValue = bookAfter;
-        claimed.postedDepreciationAmount = round2((claimed.postedDepreciationAmount || 0) + amount);
-        claimed.lastDepreciationMonth = yearMonth;
-        claimed.lastDepreciationThrough = calc.periodEnd as any;
-        claimed.valuationHistory = [
-          {
-            type: "depreciation",
-            amount,
-            date: calc.periodEnd,
-            bookValueBefore: bookBefore,
-            bookValueAfter: bookAfter,
-            notes: `Auto month-end depreciation (IAS 16 daily pro-rata). ${startStr} to ${endStr} (${calc.days} day(s)); daily ≈ ${calc.dailyRate}.`,
-            journalEntryId: journal._id as any,
-            createdBy: actor as any,
-          },
-          ...(claimed.valuationHistory || []),
-        ] as any;
-        await claimed.save();
-        result.posted += 1;
-      } catch (inner: any) {
-        await AssetModel.updateOne(
-          { _id: asset._id },
-          { $set: { lastDepreciationMonth: previousMonth } }
-        );
-        throw inner;
-      }
+      // One asset = one transaction: claim + journal + asset update commit
+      // together, so a journal can never be posted without its asset update
+      // (which would let the next run post the same month again).
+      const outcome = await runInTransaction(() => depreciateOne(asset, yearMonth), {
+        abortIf: (r) => r === "skipped",
+      });
+      if (outcome === "posted") result.posted += 1;
+      else result.skipped += 1;
     } catch (err: any) {
       result.failed += 1;
       result.errors.push({

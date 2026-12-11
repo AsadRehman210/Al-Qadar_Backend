@@ -1,3 +1,5 @@
+import { invalid, assertAllInTenant, notInFuture } from "../../utility/helper/input-guard";
+import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { Request, Response } from "express";
 import * as journalService from "../../service/finance/journal-service";
 import { success, error, pagination } from "../../utility/helper/common";
@@ -18,6 +20,17 @@ const create = async (req: Request, res: Response): Promise<Response> => {
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
+    // Manual entries: every line is one-sided and non-negative, the date is
+    // real and not in the future, and every account is this tenant's own (QA C1/M5).
+    notInFuture(date, "Journal date");
+    lines.forEach((l, i) => {
+      const dr = Number(l.debit) || 0;
+      const cr = Number(l.credit) || 0;
+      if (dr < 0 || cr < 0) invalid(`Line ${i + 1}: amounts cannot be negative.`);
+      if (dr > 0 && cr > 0) invalid(`Line ${i + 1}: enter either a debit or a credit, not both.`);
+      if (dr === 0 && cr === 0) invalid(`Line ${i + 1}: enter a debit or a credit amount.`);
+    });
+    await assertAllInTenant(ChartOfAccountModel, lines.map((l) => l.accountId), scope, "Account");
     const journal = await journalService.createJournalEntry({
       tenant: scope,
       createdBy: user.id,

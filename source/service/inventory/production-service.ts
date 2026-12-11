@@ -1,3 +1,6 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { invalid, positive, nonNegative, assertAllInTenant } from "../../utility/helper/input-guard";
 import { ProductionOrderModel } from "../../model/inventory/production-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
@@ -5,7 +8,7 @@ import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { productionOrderDto } from "../../utility/dtos/inventory/production-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/production-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock, getStockByVariant, getStockMapForWarehouse } from "../warehouse/stock-level-service";
 import { consumeBatch, addStockBatch, releaseBatch } from "./stock-batch-service";
 import { consume as consumeQuarantineLot, get as getQuarantineLot, restore as restoreQuarantineLot } from "./quarantine-lot-service";
@@ -260,8 +263,8 @@ const normalizeCreatePayload = (
 };
 
 const generateOrderNumber = async (tenant: TenantScope): Promise<string> => {
-  const count = await ProductionOrderModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `PRD-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: ProductionOrderModel, field: "orderNumber", prefix: "PRD-", pad: 6, scope: tenant });
 };
 
 const create = async (
@@ -274,6 +277,15 @@ const create = async (
     return { errorCode: "invalid", result: null };
   }
   const { rawLines, outputLines, outputQuantity } = normalized;
+  // A product can't be produced from itself, every quantity is positive, extra
+  // costs aren't negative, and every variant belongs to this tenant (QA M4/C1).
+  if (rawLines.some((r) => String(r.variantId) === String(data.outputVariantId))) {
+    invalid("The output product can't also be a raw material of the same order.");
+  }
+  rawLines.forEach((r, i) => positive(r.quantity, `Raw line ${i + 1} quantity`));
+  outputLines.forEach((o, i) => positive(o.quantity, `Output line ${i + 1} quantity`));
+  (data.otherCostLines || []).forEach((c, i) => nonNegative(c.amount, `Other cost ${i + 1}`));
+  await assertAllInTenant(VariantModel, [data.outputVariantId, ...rawLines.map((r) => r.variantId)], scope, "Product variant");
 
   const warehouseIds = collectWarehouseIds(rawLines, outputLines);
   for (const wid of warehouseIds) {
@@ -378,7 +390,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query: Record<string, unknown> = {
     ...filter,
-    ...buildSearchCondition(options.search, ["orderNumber"]),
+    ...(await buildRefSearch(options.search, ["orderNumber", "outputBatchNo"], filter, [{ model: "VariantModel", path: "../../model/inventory/variant-model", fields: ["variantName", "sku"], on: ["outputVariantId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { status: "status" }),
   };
   if (options.warehouseId) {
@@ -898,4 +910,20 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(order) };
 };
 
-export { create, getAll, get, update, complete, reverse, deleteByID };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const completeTx = transactional(complete);
+const reverseTx = transactional(reverse);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  completeTx as complete,
+  reverseTx as reverse,
+  deleteByIDTx as deleteByID,
+};

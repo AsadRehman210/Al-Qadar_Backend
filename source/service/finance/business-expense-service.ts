@@ -1,3 +1,5 @@
+import { transactional } from "../../utility/helper/transaction";
+import { positive, notInFuture, assertAccountType, accountBalance, invalid } from "../../utility/helper/input-guard";
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -35,6 +37,9 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BusinessExpenseResult> => {
+  positive(data.amount, "Amount");
+  notInFuture(data.date, "Date");
+  await assertAccountType(data.expenseAccountId, scope, ["Expense"], "Expense account");
   const bankAccount = await BankAccountModel.findOne({
     _id: data.bankAccountId,
     adminId: scope.adminId,
@@ -42,6 +47,10 @@ const create = async (
   }).lean();
   if (!bankAccount) {
     return { errorCode: "not_found", result: null };
+  }
+  // Cash can't go below zero (a bank account may run an overdraft).
+  if (bankAccount.type === "Cash" && (await accountBalance(bankAccount.chartAccountId, scope)) < Number(data.amount)) {
+    invalid("Not enough cash in this account for this expense.");
   }
 
   const journal = await createJournalEntry({
@@ -111,4 +120,12 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<busines
   return data ? mapDbToDto(data) : null;
 };
 
-export { create, getAll, get };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+};

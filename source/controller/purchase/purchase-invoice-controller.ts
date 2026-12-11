@@ -30,6 +30,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search?: string;
       supplierId?: string;
       status?: string;
+      paymentStatus?: string;
       fromDate?: string;
       toDate?: string;
     };
@@ -41,6 +42,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search: query.search,
       supplierId: query.supplierId,
       status: query.status,
+      paymentStatus: typeof query.paymentStatus === "string" ? query.paymentStatus : undefined,
       fromDate: query.fromDate,
       toDate: query.toDate,
     });

@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { AccountModel } from "../../model/account/account-model";
 import { ProductModel } from "../../model/inventory/product-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -452,4 +453,12 @@ const importRows = async (
   };
 };
 
-export { getStatus, importRows, resolveImportScope };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const importRowsTx = transactional(importRows);
+
+export {
+  getStatus,
+  importRowsTx as importRows,
+  resolveImportScope,
+};

@@ -1,3 +1,6 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { validateLines, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
 import { StockIssueModel } from "../../model/warehouse/stock-issue-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
@@ -5,7 +8,7 @@ import { VariantModel } from "../../model/inventory/variant-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { stockIssueDto } from "../../utility/dtos/warehouse/stock-issue-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/stock-issue-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock, getStockMapForWarehouse } from "./stock-level-service";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
@@ -86,8 +89,8 @@ export interface StockIssueResult {
 }
 
 const generateIssueNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await StockIssueModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `ISS-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: StockIssueModel, field: "issueNo", prefix: "ISS-", pad: 6, scope: tenant });
 };
 
 const enrichShortageVariants = async (shortages: IssueShortage[]): Promise<void> => {
@@ -188,6 +191,9 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<StockIssueResult> => {
+  validateLines(data.items as any);
+  notInFuture(data.date, "Issue date");
+  await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), scope, "Product variant");
   const warehouse = await WarehouseModel.findOne({
     _id: data.warehouseId,
     adminId: scope.adminId,
@@ -269,7 +275,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["issueNo"]),
+    ...(await buildRefSearch(options.search, ["issueNo", "issuedTo", "reference"], filter, [{ model: "WarehouseModel", path: "../../model/warehouse/warehouse-model", fields: ["name", "code"], on: ["warehouseId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, {
       warehouseId: "warehouseId",
       issueType: "issueType",
@@ -371,4 +377,14 @@ const reverse = async (
   return { errorCode: "success", result: mapDbToDto(issue) };
 };
 
-export { create, getAll, get, reverse };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const reverseTx = transactional(reverse);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  reverseTx as reverse,
+};

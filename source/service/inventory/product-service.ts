@@ -1,3 +1,6 @@
+import { transactional, runInTransaction } from "../../utility/helper/transaction";
+import { assertInTenant } from "../../utility/helper/input-guard";
+import { CategoryModel } from "../../model/inventory/category-model";
 import { ProductModel, ProductType } from "../../model/inventory/product-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -33,6 +36,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<ProductResult> => {
+  await assertInTenant(CategoryModel, data.categoryId, scope, "Category");
   const product = await ProductModel.create({
     productName: data.productName,
     categoryId: data.categoryId,
@@ -118,6 +122,10 @@ const update = async (
   data: Partial<CreateProductInput>,
   filter: Record<string, unknown>
 ): Promise<ProductResult> => {
+  if (data.categoryId !== undefined) {
+    const owner = await ProductModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();
+    if (owner) await assertInTenant(CategoryModel, data.categoryId, owner, "Category");
+  }
   const updatePayload: Record<string, unknown> = {};
   if (data.productName !== undefined) updatePayload.productName = data.productName;
   if (data.categoryId !== undefined) updatePayload.categoryId = data.categoryId;
@@ -171,4 +179,18 @@ const createBulk = async (
   return mapDbListToDtoList(docs as any);
 };
 
-export { create, getAll, get, update, deleteByID, createBulk };
+// Every write path is one all-or-nothing transaction (document + stock +
+// batches + journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const deleteByIDTx = transactional(deleteByID);
+const createBulkTx = (...args: Parameters<typeof createBulk>) => runInTransaction(() => createBulk(...args));
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  deleteByIDTx as deleteByID,
+  createBulkTx as createBulk,
+};

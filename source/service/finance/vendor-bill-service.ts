@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { VendorBillModel } from "../../model/finance/vendor-bill-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { VatConfigModel } from "../../model/finance/vat-config-model";
@@ -202,4 +203,18 @@ const cancel = async (id: string, filter: Record<string, unknown>): Promise<Vend
   return { errorCode: "success", result: mapDbToDto(bill) };
 };
 
-export { create, getAll, get, update, approve, cancel };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const approveTx = transactional(approve);
+const cancelTx = transactional(cancel);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  updateTx as update,
+  approveTx as approve,
+  cancelTx as cancel,
+};

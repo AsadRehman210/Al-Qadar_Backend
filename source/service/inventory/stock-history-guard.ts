@@ -24,11 +24,10 @@ const variantIdsWithStockHistory = async (
   if (!ids.length) return found;
 
   const stockFilter = { variantId: { $in: ids }, ...filter };
-  const [batches, levels, lots] = await Promise.all([
-    StockBatchModel.find(stockFilter).select("variantId").lean(),
-    StockLevelModel.find(stockFilter).select("variantId").lean(),
-    QuarantineLotModel.find(stockFilter).select("variantId").lean(),
-  ]);
+  // Sequential: may run inside a transaction, which cannot run parallel operations.
+  const batches = await StockBatchModel.find(stockFilter).select("variantId").lean();
+  const levels = await StockLevelModel.find(stockFilter).select("variantId").lean();
+  const lots = await QuarantineLotModel.find(stockFilter).select("variantId").lean();
   for (const row of [...batches, ...levels, ...lots]) {
     if (row.variantId) found.add(String(row.variantId));
   }

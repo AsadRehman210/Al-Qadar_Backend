@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { BankStatementLineModel } from "../../model/finance/bank-statement-line-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -112,4 +113,15 @@ const unmatch = async (id: string, filter: Record<string, unknown>): Promise<Ban
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-export { create, getAll, match, unmatch };
+// Every write path is one all-or-nothing transaction (document + journal +
+// related records commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const matchTx = transactional(match);
+const unmatchTx = transactional(unmatch);
+
+export {
+  createTx as create,
+  getAll,
+  matchTx as match,
+  unmatchTx as unmatch,
+};

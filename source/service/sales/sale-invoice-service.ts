@@ -1,3 +1,9 @@
+import { transactional, inTransaction } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { invalid, assertInTenant, assertAllInTenant, validateLines, percent } from "../../utility/helper/input-guard";
+import { WarehouseModel } from "../../model/warehouse/warehouse-model";
+import { QuotationModel } from "../../model/sales/quotation-model";
+import { positive } from "../../utility/helper/input-guard";
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { CustomerModel } from "../../model/sales/customer-model";
@@ -7,7 +13,7 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { saleInvoiceDto } from "../../utility/dtos/sales/sale-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/sale-invoice-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { sumOpeningPayments } from "../../utility/helper/customer-balance";
 import { adjustStock, getStockMapForWarehouse } from "../warehouse/stock-level-service";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
@@ -161,8 +167,8 @@ interface SaleInvoiceResult {
 }
 
 const generateInvoiceNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await SaleInvoiceModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `INV-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: SaleInvoiceModel, field: "invoiceNumber", prefix: "INV-", pad: 6, scope: tenant });
 };
 
 interface StockLineRef {
@@ -348,7 +354,66 @@ const findStockShortages = async (
   return shortages;
 };
 
+/** Lines, tax and every referenced id must be valid and belong to this tenant (QA C1/H3). */
+const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: TenantScope, isCreate: boolean) => {
+  if (isCreate || data.products !== undefined) validateLines(data.products as any);
+  percent(data.taxPercent, "Tax %");
+  await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
+  await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  if (data.products) {
+    await assertAllInTenant(VariantModel, data.products.map((l) => l.variantId), scope, "Product variant");
+    await assertAllInTenant(StockBatchModel, data.products.map((l) => l.batchId), scope, "Stock batch");
+    const missing = data.products.filter((l) => !l.unit);
+    if (missing.length) {
+      const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } }).select("unit").lean();
+      const unitOf = new Map(vs.map((v: any) => [String(v._id), v.unit]));
+      for (const l of missing) l.unit = unitOf.get(String(l.variantId)) || undefined;
+    }
+  }
+};
+
 const create = async (
+  data: CreateSaleInvoiceInput,
+  scope: TenantScope,
+  createdBy: string
+): Promise<SaleInvoiceResult> => {
+  await validateSaleInput(data, scope, true);
+  // A quotation converts once: claim it atomically before the invoice is
+  // created, so a second conversion of the same quotation is refused (QA M10).
+  let claimedQuotation: string | null = null;
+  if (data.convertedFromQuotationId) {
+    const claimed = await QuotationModel.findOneAndUpdate(
+      {
+        _id: data.convertedFromQuotationId,
+        adminId: scope.adminId,
+        merchantId: scope.merchantId,
+        status: { $nin: ["Converted", "Rejected", "Expired"] },
+      },
+      { $set: { status: "Converted" } },
+      { new: true }
+    ).lean();
+    if (!claimed) invalid("This quotation was already converted, or is rejected/expired.");
+    claimedQuotation = String(data.convertedFromQuotationId);
+  }
+  try {
+    const out = await createSaleInvoice(data, scope, createdBy);
+    if (claimedQuotation) {
+      if (out.errorCode === "success" && out.result?.id) {
+        await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { convertedInvoiceId: out.result.id } });
+      } else {
+        await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: "Accepted" } });
+      }
+    }
+    return out;
+  } catch (err) {
+    // Inside a transaction the rollback already restores the quotation (and a
+    // write after a failed one would itself fail and hide the real error).
+    if (claimedQuotation && !inTransaction()) await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: "Accepted" } });
+    throw err;
+  }
+};
+
+const createSaleInvoice = async (
   data: CreateSaleInvoiceInput,
   scope: TenantScope,
   createdBy: string
@@ -427,7 +492,7 @@ const getAll = async (
 
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, {
       customerId: "customerId",
       deliveryStatus: "deliveryStatus",
@@ -469,7 +534,7 @@ const getCollectedTaxReport = async (
     // moment it's cancelled) — it collected no tax, so it has no business
     // showing up here.
     deliveryStatus: { $ne: "Cancelled" },
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
     ...(Object.keys(dateFilter).length ? { createdAt: dateFilter } : {}),
   };
@@ -500,7 +565,7 @@ const getReceivables = async (
   const query = {
     ...filter,
     deliveryStatus: { $ne: "Cancelled" },
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
   };
 
@@ -636,6 +701,7 @@ const update = async (
     adminId: invoice.adminId ? String(invoice.adminId) : null,
     merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
   };
+  await validateSaleInput(data, scope, false);
 
   if (data.products !== undefined) {
     const newWarehouseId = data.warehouseId !== undefined ? data.warehouseId : String(invoice.warehouseId);
@@ -798,6 +864,7 @@ const addPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SaleInvoiceResult> => {
+  positive((data as { amount?: unknown }).amount, "Amount");
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -851,6 +918,7 @@ const addRefund = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SaleInvoiceResult> => {
+  positive((data as { amount?: unknown }).amount, "Amount");
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -926,4 +994,28 @@ const deleteByID = async (id: string, filter: Record<string, unknown>, actor: st
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };
 
-export { create, getAll, get, getReceivables, getCollectedTaxReport, getRawByCustomer, update, updateDeliveryStatus, addPayment, addRefund, deleteByID, getCreditedAmounts, applyReturnFigures };
+// Every write path is one all-or-nothing transaction: the invoice, its stock
+// movements/batches and its journal commit together, or none of them do.
+// A non-"success" result (e.g. insufficient_stock) also rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const updateDeliveryStatusTx = transactional(updateDeliveryStatus);
+const addPaymentTx = transactional(addPayment);
+const addRefundTx = transactional(addRefund);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  getReceivables,
+  getCollectedTaxReport,
+  getRawByCustomer,
+  updateTx as update,
+  updateDeliveryStatusTx as updateDeliveryStatus,
+  addPaymentTx as addPayment,
+  addRefundTx as addRefund,
+  deleteByIDTx as deleteByID,
+  getCreditedAmounts,
+  applyReturnFigures,
+};

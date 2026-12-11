@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import { QuarantineLotModel } from "../../model/inventory/quarantine-lot-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -52,11 +53,8 @@ export interface QuarantineResult {
 }
 
 const generateLotNumber = async (tenant: TenantScope): Promise<string> => {
-  const count = await QuarantineLotModel.countDocuments({
-    adminId: tenant.adminId,
-    merchantId: tenant.merchantId,
-  });
-  return `QL-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: QuarantineLotModel, field: "lotNumber", prefix: "QL-", pad: 6, scope: tenant });
 };
 
 const addLots = async (

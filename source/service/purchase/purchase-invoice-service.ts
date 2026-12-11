@@ -1,3 +1,8 @@
+import { transactional } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
+import { invalid, assertInTenant, assertAllInTenant, validateLines, notInFuture, percent, positive } from "../../utility/helper/input-guard";
+import { WarehouseModel } from "../../model/warehouse/warehouse-model";
+import { VariantModel } from "../../model/inventory/variant-model";
 import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
 import { SupplierModel } from "../../model/purchase/supplier-model";
@@ -5,7 +10,7 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { purchaseInvoiceDto } from "../../utility/dtos/purchase/purchase-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/purchase/purchase-invoice-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { sumOpeningPayments } from "../../utility/helper/supplier-balance";
 import { adjustStock, getStockByVariant } from "../warehouse/stock-level-service";
 import { updateCostWeightedAverage } from "../inventory/variant-service";
@@ -77,6 +82,7 @@ const applyReturnFigures = (dto: purchaseInvoiceDto, debitedAmount: number): pur
 };
 
 export interface PurchaseInvoiceListOptions {
+  paymentStatus?: string;
   search?: string;
   supplierId?: string;
   status?: string;
@@ -129,8 +135,8 @@ interface PurchaseInvoiceResult {
 }
 
 const generateInvoiceNo = async (tenant: TenantScope): Promise<string> => {
-  const count = await PurchaseInvoiceModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
-  return `PO-${String(count + 1).padStart(6, "0")}`;
+  // Atomic per-tenant counter: never repeats a number, even after a delete.
+  return nextCode({ model: PurchaseInvoiceModel, field: "invoiceNumber", prefix: "PO-", pad: 6, scope: tenant });
 };
 
 const computeTotals = (products: PurchaseLineInput[], invoiceTaxPercent = 0) => {
@@ -171,11 +177,39 @@ const withLineTaxAmounts = (products: PurchaseLineInput[], invoiceTaxPercent: nu
 
 // Draft/Ordered/Transit carry no liability yet — created freely, no ledger
 // entry until Received (see updateStatus).
+/** Lines, dates, tax and every referenced id must be valid and in this tenant. */
+const validatePurchaseInput = async (data: Partial<CreatePurchaseInvoiceInput>, scope: TenantScope, isCreate: boolean) => {
+  if (isCreate || data.products !== undefined) validateLines(data.products as any);
+  if (data.date !== undefined) notInFuture(data.date, "Invoice date");
+  percent(data.taxPercent, "Tax %");
+  await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
+  await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  if (data.products) {
+    await assertAllInTenant(VariantModel, data.products.map((l) => l.variantId), scope, "Product variant");
+    await fillUnitsFromVariant(data.products);
+  }
+};
+
+/** A line with no unit takes its variant's unit (was hard-defaulting to "pcs"). */
+const fillUnitsFromVariant = async (lines: { variantId?: unknown; unit?: string }[]) => {
+  const missing = lines.filter((l) => !l.unit);
+  if (!missing.length) return;
+  const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } }).select("unit").lean();
+  const unitOf = new Map(vs.map((v: any) => [String(v._id), v.unit]));
+  for (const l of missing) l.unit = unitOf.get(String(l.variantId)) || undefined;
+};
+
+const lineSig = (lines: { variantId?: unknown; qty?: unknown; price?: unknown; taxPercent?: unknown }[] | undefined) =>
+  JSON.stringify(
+    (lines || []).map((l) => [String((l.variantId as { _id?: unknown })?._id ?? l.variantId), Number(l.qty), Number(l.price), Number(l.taxPercent ?? 0)])
+  );
+
 const create = async (
   data: CreatePurchaseInvoiceInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
+  await validatePurchaseInput(data, scope, true);
   const invoiceNumber = await generateInvoiceNo(scope);
   const taxRecoverable = data.taxRecoverable !== false;
   const { subtotal, taxAmount, total } = computeTotals(data.products, data.taxPercent || 0);
@@ -221,8 +255,8 @@ const getAll = async (
 
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
-    ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId", status: "status" }),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
+    ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId", status: "status", paymentStatus: "paymentStatus" }),
     ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}),
   };
 
@@ -280,7 +314,7 @@ const getRecoverableTaxReport = async (
     status: "Received",
     taxRecoverable: { $ne: false },
     taxAmount: { $gt: 0 },
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
     ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}),
   };
@@ -331,7 +365,7 @@ const getPayables = async (
 ): Promise<{ totalCount: number; totalBalanceDue: number; totalRefundDue: number; result: purchaseInvoiceDto[] }> => {
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["invoiceNumber"]),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
 
@@ -460,6 +494,21 @@ const update = async (
     adminId: invoice.adminId ? String(invoice.adminId) : null,
     merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
   };
+  await validatePurchaseInput(data, scope, false);
+  // Once received, the goods are in stock and AP is posted against these
+  // exact items — changing them here would leave stock/AP out of step with
+  // the document (QA H1). Returns go through a debit note instead.
+  if (wasReceived) {
+    const changes =
+      (data.products !== undefined && lineSig(data.products) !== lineSig(invoice.products as any)) ||
+      (data.supplierId !== undefined && String(data.supplierId) !== String(invoice.supplierId)) ||
+      (data.warehouseId !== undefined && String(data.warehouseId) !== String(invoice.warehouseId)) ||
+      (data.taxPercent !== undefined && Number(data.taxPercent) !== Number(invoice.taxPercent || 0)) ||
+      (data.taxRecoverable !== undefined && Boolean(data.taxRecoverable) !== Boolean(invoice.taxRecoverable));
+    if (changes) {
+      invalid("This invoice is already received — its items, supplier, warehouse and tax can't change. Use a debit note to return goods.");
+    }
+  }
 
   if (data.supplierId !== undefined) invoice.supplierId = data.supplierId as any;
   if (data.date !== undefined) invoice.date = toDateOnly(data.date);
@@ -624,6 +673,7 @@ const addPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
+  positive((data as { amount?: unknown }).amount, "Amount");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -676,6 +726,7 @@ const addRefund = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
+  positive((data as { amount?: unknown }).amount, "Amount");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -730,4 +781,27 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };
 
-export { create, getAll, get, getPayables, getRecoverableTaxReport, getRawBySupplier, update, updateStatus, addPayment, addRefund, deleteByID, getDebitedAmounts, applyReturnFigures };
+// Every write path is one all-or-nothing transaction (document + stock +
+// journal commit together or not at all); a non-"success" result rolls back.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+const updateStatusTx = transactional(updateStatus);
+const addPaymentTx = transactional(addPayment);
+const addRefundTx = transactional(addRefund);
+const deleteByIDTx = transactional(deleteByID);
+
+export {
+  createTx as create,
+  getAll,
+  get,
+  getPayables,
+  getRecoverableTaxReport,
+  getRawBySupplier,
+  updateTx as update,
+  updateStatusTx as updateStatus,
+  addPaymentTx as addPayment,
+  addRefundTx as addRefund,
+  deleteByIDTx as deleteByID,
+  getDebitedAmounts,
+  applyReturnFigures,
+};

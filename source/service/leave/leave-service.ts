@@ -1,3 +1,4 @@
+import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { LeaveModel, ILeaveModel } from "../../model/leave/leave-model";
@@ -559,14 +560,23 @@ const previewDays = async (
   return countLeaveDays(employee, from, to, halfDay, scope);
 };
 
+// Every write path is one all-or-nothing transaction (document + balances +
+// journal commit together or not at all); a non-"success" result rolls back.
+const applyTx = transactional(apply);
+const managerApproveTx = transactional(managerApprove);
+const managerRejectTx = transactional(managerReject);
+const hrApproveTx = transactional(hrApprove);
+const hrRejectTx = transactional(hrReject);
+const cancelTx = transactional(cancel);
+
 export {
   previewDays,
-  apply,
-  managerApprove,
-  managerReject,
-  hrApprove,
-  hrReject,
-  cancel,
+  applyTx as apply,
+  managerApproveTx as managerApprove,
+  managerRejectTx as managerReject,
+  hrApproveTx as hrApprove,
+  hrRejectTx as hrReject,
+  cancelTx as cancel,
   getAll,
   getSummary,
   get,
