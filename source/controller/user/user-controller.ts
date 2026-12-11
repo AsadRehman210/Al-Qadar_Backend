@@ -17,8 +17,14 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_role") {
       return res.json(error(Messages.MSG_ROLE_NOT_EXIST, Enums.ErrorCode.failed));
     }
+    if (result.errorCode === "invalid_employee") {
+      return res.json(error(Messages.MSG_EMPLOYEE_NOT_EXIST, Enums.ErrorCode.invalid_id));
+    }
+    if (result.errorCode === "employee_already_linked") {
+      return res.json(error(Messages.MSG_EMPLOYEE_ALREADY_LINKED, Enums.ErrorCode.duplicate_entry));
+    }
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_EMAIL_PHONE, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_SUCCESS, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
@@ -85,8 +91,14 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_role") {
       return res.json(error(Messages.MSG_ROLE_NOT_EXIST, Enums.ErrorCode.failed));
     }
+    if (result.errorCode === "invalid_employee") {
+      return res.json(error(Messages.MSG_EMPLOYEE_NOT_EXIST, Enums.ErrorCode.invalid_id));
+    }
+    if (result.errorCode === "employee_already_linked") {
+      return res.json(error(Messages.MSG_EMPLOYEE_ALREADY_LINKED, Enums.ErrorCode.duplicate_entry));
+    }
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_EMAIL_PHONE, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {

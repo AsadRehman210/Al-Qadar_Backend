@@ -4,7 +4,6 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { onboardingDto } from "../../utility/dtos/onboarding/onboarding-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/onboarding/onboarding-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import * as employeeService from "../employee/employee-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 
 export interface OnboardingListOptions {
@@ -33,8 +32,10 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
+// An empty checklist (no templates set up yet) is not a finished onboarding —
+// `[].every()` would otherwise mark every such new hire Completed on day one.
 const computeStatus = (tasks: IOnboardingTask[]): "In Progress" | "Completed" =>
-  tasks.filter((t) => t.required).every((t) => t.done) ? "Completed" : "In Progress";
+  tasks.length > 0 && tasks.filter((t) => t.required).every((t) => t.done) ? "Completed" : "In Progress";
 
 /** Snapshots the tenant's currently-active templates into task rows for a new onboarding record. */
 const snapshotTasks = async (scope: TenantScope): Promise<IOnboardingTask[]> => {
@@ -78,9 +79,9 @@ const findOnboarding = async (id: string, filter: Record<string, unknown>) =>
 
 /**
  * Flips one task's done state and recomputes the record's overall status.
- * When every required task becomes done, this is what actually takes the
- * linked employee off probation — mirroring how Offboarding drives employee
- * status in the other direction.
+ * Completing onboarding no longer ends probation (HR audit 10.1/10.2):
+ * probation ends only when HR confirms the employee (or extends it) —
+ * see employee-service confirmProbation / extendProbation.
  */
 const toggleTask = async (
   id: string,
@@ -91,7 +92,6 @@ const toggleTask = async (
   const onboarding = await findOnboarding(id, filter);
   if (!onboarding) return { errorCode: "not_found", result: null };
 
-  const wasCompleted = onboarding.status === "Completed";
   const tasks = (onboarding.tasks || []).map((t) => {
     if (String(t.templateId) !== templateId) return t;
     const done = !t.done;
@@ -109,15 +109,17 @@ const toggleTask = async (
   onboarding.status = computeStatus(tasks);
   await onboarding.save();
 
-  if (!wasCompleted && onboarding.status === "Completed") {
-    const employee = await EmployeeModel.findOne({ _id: onboarding.employeeId, ...inTenant(scope) }).lean();
-    if (employee?.status === "probation") {
-      await employeeService.update(String(onboarding.employeeId), { status: "active" }, filter, scope);
-    }
-  }
-
   return { errorCode: "success", result: mapDbToDto(onboarding) };
 };
+
+// Records saved before the empty-checklist fix were stored as "Completed"
+// with no tasks at all; correct them (tenant-scoped) before reading so the
+// list, filters and stat tiles agree with computeStatus().
+const healEmptyCompleted = (filter: Record<string, unknown>) =>
+  OnboardingModel.updateMany(
+    { ...filter, isDeleted: { $ne: true }, status: "Completed", tasks: { $size: 0 } },
+    { $set: { status: "In Progress" } }
+  );
 
 const getAll = async (
   filter: Record<string, unknown>,
@@ -125,6 +127,7 @@ const getAll = async (
   limit: number,
   options: OnboardingListOptions = {}
 ): Promise<{ totalCount: number; result: onboardingDto[] }> => {
+  await healEmptyCompleted(filter);
   const startIndex = (page - 1) * limit;
   const query: Record<string, unknown> = {
     ...filter,
@@ -153,6 +156,9 @@ const getAll = async (
     .limit(limit)
     .sort({ _id: -1 })
     .lean();
+  // Same as the detail view: records with no tasks pick up the checklist
+  // once templates exist, so the cards' progress isn't stuck at 0/0.
+  await Promise.all(data.map((doc) => fillEmptyChecklist(doc)));
   const count = await OnboardingModel.countDocuments(query);
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
@@ -166,6 +172,7 @@ interface OnboardingSummary {
 // Tenant-wide totals independent of pagination/search — used for the list
 // page's stat cards.
 const getSummary = async (filter: Record<string, unknown>): Promise<OnboardingSummary> => {
+  await healEmptyCompleted(filter);
   const base = { ...filter, isDeleted: { $ne: true } };
   const [total, inProgress, completed] = await Promise.all([
     OnboardingModel.countDocuments(base),
@@ -175,14 +182,40 @@ const getSummary = async (filter: Record<string, unknown>): Promise<OnboardingSu
   return { total, inProgress, completed };
 };
 
+/**
+ * A record created before any checklist template existed has no tasks. Once
+ * templates are set up, pull them in when the record is opened so it can
+ * actually be worked through and completed.
+ */
+const fillEmptyChecklist = async (doc: any): Promise<void> => {
+  if (!doc || (doc.tasks || []).length) return;
+  const tasks = await snapshotTasks({ adminId: doc.adminId ?? null, merchantId: doc.merchantId ?? null } as TenantScope);
+  if (!tasks.length) {
+    // Still no template: an empty checklist is never "Completed" (older
+    // records were saved that way) — heal it wherever it's opened.
+    if (doc.status === "Completed") {
+      await OnboardingModel.updateOne({ _id: doc._id }, { $set: { status: "In Progress" } });
+      doc.status = "In Progress";
+    }
+    return;
+  }
+  await OnboardingModel.updateOne({ _id: doc._id }, { $set: { tasks, status: computeStatus(tasks) } });
+  doc.tasks = tasks;
+  doc.status = computeStatus(tasks);
+};
+
 const get = async (id: string, filter: Record<string, unknown>): Promise<onboardingDto | null> => {
   const data = await findOnboarding(id, filter);
-  return data ? mapDbToDto(data) : null;
+  if (!data) return null;
+  await fillEmptyChecklist(data);
+  return mapDbToDto(data);
 };
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<onboardingDto | null> => {
   const data = await OnboardingModel.findOne({ employeeId, ...filter, isDeleted: { $ne: true } }).lean();
-  return data ? mapDbToDto(data) : null;
+  if (!data) return null;
+  await fillEmptyChecklist(data);
+  return mapDbToDto(data);
 };
 
 const getByCandidate = async (candidateId: string, filter: Record<string, unknown>): Promise<onboardingDto | null> => {

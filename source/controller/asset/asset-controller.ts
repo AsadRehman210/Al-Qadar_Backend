@@ -317,7 +317,21 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
 const getDistinctLocations = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const query = req.query as { adminId?: string; merchantId?: string; page?: string; limit?: string; search?: string };
+    const filter = buildScopeFilter(user, query);
+    // `page`/`limit` → paginated + searchable (location filter dropdown);
+    // without them, every distinct location as before.
+    if (query.page || query.limit) {
+      const page = !query.page || isNaN(Number(query.page)) ? 1 : Math.max(1, Number(query.page));
+      const limit = !query.limit || isNaN(Number(query.limit)) ? 50 : Math.max(1, Number(query.limit));
+      const paged = await assetService.getDistinctLocationsPaged(
+        filter,
+        page,
+        limit,
+        typeof query.search === "string" ? query.search : undefined
+      );
+      return res.json(pagination(paged.result, paged.totalCount, page, limit));
+    }
     const result = await assetService.getDistinctLocations(filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {

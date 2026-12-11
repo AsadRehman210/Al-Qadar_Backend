@@ -21,3 +21,35 @@ export const formatDateOnly = (value: Date | string | null | undefined): string 
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString().slice(0, 10);
 };
+
+// Calendar-day normalizer for day-keyed records (Attendance, ...): a plain
+// "YYYY-MM-DD" string is taken literally; anything carrying a time (a Date,
+// or an ISO timestamp) is first read as a calendar day in the SERVER's local
+// timezone — the same reading moment(x).startOf("day") used to give — and
+// then stored at midnight UTC. Unlike storing local midnight, a UTC-midnight
+// value lands inside the same UTC month window payroll and analytics query
+// with (`YYYY-MM-01T00:00:00Z` ..), so the 1st of a month is no longer
+// counted in the previous month on a UTC+N server.
+const PLAIN_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export const toCalendarDate = (value: string | Date): Date => {
+  if (typeof value === "string") {
+    const m = PLAIN_DATE.exec(value.trim());
+    if (m) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  }
+  const d = new Date(value);
+  // Already a UTC-midnight calendar value (what this helper stores) — keep it.
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0) {
+    return d;
+  }
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+};
+
+/** Today's calendar date (server-local day) as a UTC-midnight Date. */
+export const todayCalendarDate = (): Date => toCalendarDate(new Date());
+
+/** Inclusive bounds of one calendar day stored via toCalendarDate(). */
+export const calendarDayBounds = (value?: string | Date): { $gte: Date; $lte: Date } => {
+  const start = value ? toCalendarDate(value) : todayCalendarDate();
+  return { $gte: start, $lte: new Date(start.getTime() + 24 * 60 * 60 * 1000 - 1) };
+};

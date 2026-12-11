@@ -3,7 +3,7 @@ import * as requestService from "../../service/employee-request/employee-request
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
@@ -43,7 +43,7 @@ const managerApprove = async (req: Request, res: Response): Promise<Response> =>
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await requestService.managerApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await requestService.managerApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -59,7 +59,7 @@ const managerReject = async (req: Request, res: Response): Promise<Response> => 
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await requestService.managerReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await requestService.managerReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -75,7 +75,7 @@ const hrApprove = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await requestService.hrApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await requestService.hrApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -91,7 +91,7 @@ const hrReject = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await requestService.hrReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await requestService.hrReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

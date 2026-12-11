@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { create, getAll, get, update, deleteByID } from "../../controller/employee/employee-controller";
+import { create, getAll, get, update, deleteByID, confirmProbation, extendProbation } from "../../controller/employee/employee-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -14,6 +14,8 @@ employeeRoute
   .get("/", verifyToken, canRead, getAll)
   .get("/:id", verifyToken, canRead, get)
   .put("/:id", verifyToken, canWrite, update)
+  .patch("/:id/probation/confirm", verifyToken, canWrite, confirmProbation)
+  .patch("/:id/probation/extend", verifyToken, canWrite, extendProbation)
   .delete("/:id", verifyToken, canWrite, deleteByID);
 
 export default employeeRoute;

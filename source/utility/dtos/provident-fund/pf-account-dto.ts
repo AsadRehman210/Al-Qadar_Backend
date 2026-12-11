@@ -8,6 +8,7 @@ export interface pfAccountDto {
   totalEmployeeContrib?: number | null;
   totalEmployerContrib?: number | null;
   totalWithdrawn?: number | null;
+  totalInterest?: number | null;
   status?: string | null;
   adminId?: string | null;
   merchantId?: string | null;

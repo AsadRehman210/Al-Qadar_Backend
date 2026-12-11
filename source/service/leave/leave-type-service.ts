@@ -2,12 +2,15 @@ import { LeaveTypeModel } from "../../model/leave/leave-type-model";
 import { leaveTypeDto } from "../../utility/dtos/leave/leave-type-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/leave/leave-type-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { pickAllowed } from "../../utility/helper/pick";
+import { buildSearchCondition } from "../../utility/helper/list-query";
 
 interface CreateLeaveTypeInput {
   name: string;
   daysPerYear: number;
   carryForward?: number;
   paid?: boolean;
+  encashable?: boolean;
   requiresDocument?: boolean;
   minNoticeDays?: number;
   maxDaysAtOnce?: number;
@@ -16,20 +19,45 @@ interface CreateLeaveTypeInput {
 }
 
 interface LeaveTypeResult {
-  errorCode: "success" | "not_found";
+  errorCode: "success" | "not_found" | "duplicate_name" | "invalid_values";
   result: leaveTypeDto | null;
 }
+
+const escapeRx = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const nameTaken = async (name: string, scope: { adminId: unknown; merchantId: unknown }, excludeId?: string) =>
+  Boolean(
+    await LeaveTypeModel.exists({
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      isDeleted: { $ne: true },
+      name: new RegExp(`^${escapeRx(name.trim())}$`, "i"),
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    })
+  );
+
+/** Days, carry-forward, notice and max-at-once are non-negative; carry-forward can't exceed the yearly days. */
+const valuesInvalid = (v: { daysPerYear?: unknown; carryForward?: unknown; minNoticeDays?: unknown; maxDaysAtOnce?: unknown }) => {
+  const nums = [v.daysPerYear, v.carryForward, v.minNoticeDays, v.maxDaysAtOnce].filter((x) => x !== undefined && x !== null && x !== "");
+  if (nums.some((x) => isNaN(Number(x)) || Number(x) < 0)) return true;
+  if (v.daysPerYear !== undefined && v.carryForward !== undefined && Number(v.carryForward) > Number(v.daysPerYear)) return true;
+  return false;
+};
 
 const create = async (
   data: CreateLeaveTypeInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<LeaveTypeResult> => {
+  if (valuesInvalid(data)) return { errorCode: "invalid_values", result: null };
+  if (await nameTaken(String(data.name || ""), scope)) return { errorCode: "duplicate_name", result: null };
   const leaveType = await LeaveTypeModel.create({
     name: data.name,
     daysPerYear: data.daysPerYear,
     carryForward: data.carryForward || 0,
     paid: data.paid ?? true,
+    // Only paid leave can be cashed out on exit.
+    encashable: (data.paid ?? true) === false ? false : data.encashable ?? true,
     requiresDocument: data.requiresDocument ?? false,
     minNoticeDays: data.minNoticeDays || 0,
     maxDaysAtOnce: data.maxDaysAtOnce || 0,
@@ -45,10 +73,21 @@ const create = async (
 const getAll = async (
   filter: Record<string, unknown>,
   page: number,
-  limit: number
+  limit: number,
+  options: { search?: string; status?: string; gender?: string } = {}
 ): Promise<{ totalCount: number; result: leaveTypeDto[] }> => {
   const startIndex = (page - 1) * limit;
-  const query = { ...filter, isDeleted: { $ne: true } };
+  const query: Record<string, unknown> = {
+    ...filter,
+    isDeleted: { $ne: true },
+    ...buildSearchCondition(options.search, ["name"]),
+  };
+  // Plain string only — never let a parsed `status[$ne]=…` object through.
+  if (typeof options.status === "string" && options.status) query.status = options.status;
+  // For a specific employee: only the types that apply to their gender.
+  if (options.gender === "male" || options.gender === "female") {
+    query.applicableGender = { $in: ["all", options.gender, null] };
+  }
   const data = await LeaveTypeModel.find(query).skip(startIndex).limit(limit).sort({ _id: -1 }).lean();
   const count = await LeaveTypeModel.countDocuments(query);
   return { totalCount: count, result: mapDbListToDtoList(data) };
@@ -64,9 +103,26 @@ const update = async (
   data: Partial<CreateLeaveTypeInput>,
   filter: Record<string, unknown>
 ): Promise<LeaveTypeResult> => {
+  const current = await LeaveTypeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  const merged = {
+    daysPerYear: data.daysPerYear ?? current.daysPerYear,
+    carryForward: data.carryForward ?? current.carryForward,
+    minNoticeDays: data.minNoticeDays ?? current.minNoticeDays,
+    maxDaysAtOnce: data.maxDaysAtOnce ?? current.maxDaysAtOnce,
+  };
+  if (valuesInvalid(merged)) return { errorCode: "invalid_values", result: null };
+  if (data.name && (await nameTaken(data.name, { adminId: current.adminId, merchantId: current.merchantId }, id))) {
+    return { errorCode: "duplicate_name", result: null };
+  }
   const updated = await LeaveTypeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
-    { $set: data },
+    {
+      $set: pickAllowed(data.paid === false ? { ...data, encashable: false } : data, [
+        "name", "daysPerYear", "carryForward", "paid", "encashable", "requiresDocument", "minNoticeDays",
+        "maxDaysAtOnce", "applicableGender", "status",
+      ] as const),
+    },
     { new: true }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };

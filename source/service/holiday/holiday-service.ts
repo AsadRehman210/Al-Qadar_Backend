@@ -1,7 +1,9 @@
+import { toCalendarDate } from "../../utility/helper/date-only";
 import { HolidayModel } from "../../model/holiday/holiday-model";
 import { holidayDto } from "../../utility/dtos/holiday/holiday-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/holiday/holiday-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { stripProtected } from "../../utility/helper/pick";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 
 export interface HolidayListOptions {
@@ -18,7 +20,7 @@ interface CreateHolidayInput {
 }
 
 interface HolidayResult {
-  errorCode: "success" | "not_found";
+  errorCode: "success" | "not_found" | "duplicate";
   result: holidayDto | null;
 }
 
@@ -27,9 +29,18 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<HolidayResult> => {
+  const date = toCalendarDate(data.date);
+  const clash = await HolidayModel.exists({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+    date,
+    name: new RegExp(`^${String(data.name).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+  });
+  if (clash) return { errorCode: "duplicate", result: null };
   const holiday = await HolidayModel.create({
     name: data.name,
-    date: new Date(data.date),
+    date,
     type: data.type || "Public",
     recurring: data.recurring ?? true,
     adminId: scope.adminId,
@@ -95,7 +106,7 @@ const update = async (
   data: Partial<CreateHolidayInput>,
   filter: Record<string, unknown>
 ): Promise<HolidayResult> => {
-  const updatePayload: Record<string, unknown> = { ...data };
+  const updatePayload: Record<string, unknown> = stripProtected(data);
   if (data.date) updatePayload.date = new Date(data.date);
 
   const updated = await HolidayModel.findOneAndUpdate(

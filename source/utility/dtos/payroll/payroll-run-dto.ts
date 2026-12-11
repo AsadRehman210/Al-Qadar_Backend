@@ -6,6 +6,8 @@ export interface payrollLineDto {
   transport?: number | null;
   food?: number | null;
   mobile?: number | null;
+  travel?: number | null;
+  otherAllowances?: number | null;
   overtimeHours?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
@@ -21,6 +23,13 @@ export interface payrollLineDto {
   loanDeduction?: number | null;
   advance?: number | null;
   attendanceDeduction?: number | null;
+  employedDays?: number | null;
+  daysInMonth?: number | null;
+  absentDays?: number | null;
+  unpaidLeaveDays?: number | null;
+  halfDays?: number | null;
+  lateMinutes?: number | null;
+  lateDeduction?: number | null;
   otherDeductions?: number | null;
   totalDeductions?: number | null;
   netPay?: number | null;
@@ -55,6 +64,9 @@ export interface payrollRunDto {
   approvedBy?: string | null;
   approvedOn?: Date | null;
   processedOn?: Date | null;
+  reversedOn?: Date | null;
+  reversalReason?: string | null;
+  reversible?: boolean;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

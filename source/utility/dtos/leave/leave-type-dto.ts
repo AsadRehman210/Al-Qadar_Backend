@@ -4,6 +4,7 @@ export interface leaveTypeDto {
   daysPerYear?: number | null;
   carryForward?: number | null;
   paid?: boolean | null;
+  encashable?: boolean | null;
   requiresDocument?: boolean | null;
   minNoticeDays?: number | null;
   maxDaysAtOnce?: number | null;

@@ -1,6 +1,10 @@
 import moment from "moment";
+import { toCalendarDate, calendarDayBounds, todayCalendarDate } from "../../utility/helper/date-only";
+import { ExitModel } from "../../model/offboarding/exit-model";
+import { loadHolidayKeys, scheduledDay, isWorkingDay } from "./work-calendar";
+import { pickAllowed } from "../../utility/helper/pick";
 import { AttendanceModel, AttendanceStatus, AttendanceShiftType } from "../../model/attendance/attendance-model";
-import { EmployeeModel, WeekDay } from "../../model/employee/employee-model";
+import { EmployeeModel } from "../../model/employee/employee-model";
 import { AttendancePolicyModel } from "../../model/attendance/attendance-policy-model";
 import { attendanceDto } from "../../utility/dtos/attendance/attendance-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-mapper";
@@ -15,6 +19,8 @@ interface MarkAttendanceInput {
   checkOut?: string | null;
   shiftType?: AttendanceShiftType | null;
   notes?: string | null;
+  lateApproved?: boolean;
+  earlyApproved?: boolean;
 }
 
 interface BulkMarkInput {
@@ -28,22 +34,23 @@ interface BulkMarkInput {
   employeeTimes?: Record<string, { checkIn?: string; checkOut?: string }>;
 }
 
-type AttendanceErrorCode = "success" | "not_found" | "invalid_employee";
+type AttendanceErrorCode =
+  | "success"
+  | "not_found"
+  | "invalid_employee"
+  | "future_date"
+  | "before_joining"
+  | "after_exit"
+  | "leave_day"
+  | "invalid_time"
+  | "already_marked";
+
+const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
 
 interface AttendanceResult {
   errorCode: AttendanceErrorCode;
   result: attendanceDto | null;
 }
-
-const employeeExists = async (employeeId: string, scope: TenantScope): Promise<boolean> => {
-  const employee = await EmployeeModel.findOne({
-    _id: employeeId,
-    adminId: scope.adminId,
-    merchantId: scope.merchantId,
-    isDeleted: { $ne: true },
-  }).select("_id").lean();
-  return Boolean(employee);
-};
 
 const parseHHMM = (value: string): number => {
   const [h, m] = value.split(":").map((v) => Number(v));
@@ -69,8 +76,6 @@ interface ComputedFields {
 
 const ZERO_COMPUTED: ComputedFields = { overtimeHours: 0, lateMinutes: 0, earlyLeaveMinutes: 0 };
 
-// Sun=0..Sat=6, matching both JS Date.getDay() and moment's .day().
-const DAY_KEYS: WeekDay[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 // Attendance marking must never hard-fail just because an employee's
 // schedule/Policy setup is incomplete — falls back to all-zero computed
@@ -93,19 +98,32 @@ const computeFields = async (
     merchantId: scope.merchantId,
     isDeleted: { $ne: true },
   }).lean();
-  if (!employee || !employee.weekly_schedule?.length) return ZERO_COMPUTED;
+  if (!employee) return ZERO_COMPUTED;
 
-  const dayKey = DAY_KEYS[moment(date).day()];
-  const daySchedule = employee.weekly_schedule.find((d) => d.day === dayKey);
-  if (!daySchedule || !daySchedule.isWorking || !daySchedule.start || !daySchedule.end) {
+  const day = toCalendarDate(date as string | Date);
+  const holidays = await loadHolidayKeys(scope, day, day);
+  // Work on a weekly-off day or a holiday: every hour worked is overtime
+  // (previously this returned zero, so off-day work was never paid).
+  if (!isWorkingDay(employee, day, holidays)) {
+    const worked = durationMinutesWrapping(checkIn, checkOut);
+    return { overtimeHours: Math.round((worked / 60) * 100) / 100, lateMinutes: 0, earlyLeaveMinutes: 0 };
+  }
+  // The schedule that was in effect on that date, not today's.
+  const daySchedule = scheduledDay(employee, day);
+  if (!daySchedule || !daySchedule.start || !daySchedule.end) {
     return ZERO_COMPUTED;
   }
 
-  const policy = await AttendancePolicyModel.findOne({
-    adminId: scope.adminId,
-    merchantId: scope.merchantId,
-    endDate: null,
-  }).lean();
+  // The policy that was in effect on that date.
+  const policy =
+    (await AttendancePolicyModel.findOne({
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      implementedDate: { $lte: day },
+    })
+      .sort({ implementedDate: -1 })
+      .lean()) ||
+    (await AttendancePolicyModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, endDate: null }).lean());
 
   const scheduledMinutes = durationMinutesWrapping(daySchedule.start, daySchedule.end);
   const workedMinutes = durationMinutesWrapping(checkIn, checkOut);
@@ -123,6 +141,66 @@ const computeFields = async (
   return { overtimeHours, lateMinutes, earlyLeaveMinutes };
 };
 
+/**
+ * Guards for a manual attendance mark (HR audit Phase 3):
+ *  - no future dates, nothing before the employee's joining date;
+ *  - an inactive (exited) employee only up to their last working day;
+ *  - a day written by an approved leave can't be overwritten — cancel the
+ *    leave instead;
+ *  - check-out before check-in is only an overnight shift when the shift is
+ *    a Night shift or the scheduled hours themselves cross midnight —
+ *    otherwise it's a typo that used to turn into ~20 hours of overtime.
+ */
+const validateMark = async (
+  employeeId: string,
+  date: Date,
+  checkIn: string | null | undefined,
+  checkOut: string | null | undefined,
+  shiftType: AttendanceShiftType | null | undefined,
+  scope: TenantScope
+): Promise<AttendanceErrorCode> => {
+  const employee = await EmployeeModel.findOne({
+    _id: employeeId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+  }).lean();
+  if (!employee) return "invalid_employee";
+  if (Number.isNaN(date.getTime())) return "invalid_time";
+  if (date > todayCalendarDate()) return "future_date";
+  if (employee.joining_date && date < toCalendarDate(employee.joining_date)) return "before_joining";
+  if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || ""))) {
+    const exit = await ExitModel.findOne({
+      employeeId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      status: { $ne: "Cancelled" },
+      isDeleted: { $ne: true },
+    })
+      .sort({ _id: -1 })
+      .select("lastWorkingDay")
+      .lean();
+    if (!exit?.lastWorkingDay || date > toCalendarDate(exit.lastWorkingDay)) return "after_exit";
+  }
+  const existing = await AttendanceModel.findOne({
+    employeeId,
+    date,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+  })
+    .select("leaveId")
+    .lean();
+  if (existing?.leaveId) return "leave_day";
+
+  if (checkIn && checkOut && parseHHMM(checkOut) < parseHHMM(checkIn)) {
+    const day = scheduledDay(employee, date);
+    const scheduleCrossesMidnight = Boolean(day?.start && day?.end && parseHHMM(day.end) < parseHHMM(day.start));
+    if (shiftType !== "Night" && !scheduleCrossesMidnight) return "invalid_time";
+  }
+  return "success";
+};
+
 // Upserts on {employeeId, date} — marking the same employee+date again
 // corrects the existing record instead of creating a duplicate.
 const markAttendance = async (
@@ -130,12 +208,25 @@ const markAttendance = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AttendanceResult> => {
-  if (!(await employeeExists(data.employeeId, scope))) {
-    return { errorCode: "invalid_employee", result: null };
+  const dateOnly = toCalendarDate(data.date);
+  const check = await validateMark(data.employeeId, dateOnly, data.checkIn, data.checkOut, data.shiftType, scope);
+  if (check !== "success") return { errorCode: check, result: null };
+
+  // A second single entry for the same employee + day used to silently
+  // overwrite the first. Now it's refused unless the caller explicitly asks
+  // to replace it (the form confirms with the user first).
+  if (!(data as { overwrite?: boolean }).overwrite) {
+    const existing = await AttendanceModel.exists({
+      employeeId: data.employeeId,
+      date: dateOnly,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      isDeleted: { $ne: true },
+    });
+    if (existing) return { errorCode: "already_marked", result: null };
   }
 
   const computed = await computeFields(data.employeeId, data.date, data.checkIn, data.checkOut, scope);
-  const dateOnly = moment(data.date).startOf("day").toDate();
 
   const updated = await AttendanceModel.findOneAndUpdate(
     { employeeId: data.employeeId, date: dateOnly, adminId: scope.adminId, merchantId: scope.merchantId },
@@ -149,6 +240,8 @@ const markAttendance = async (
         overtimeHours: computed.overtimeHours,
         lateMinutes: computed.lateMinutes,
         earlyLeaveMinutes: computed.earlyLeaveMinutes,
+        lateApproved: Boolean(data.lateApproved),
+        earlyApproved: Boolean(data.earlyApproved),
         isDeleted: false,
         adminId: scope.adminId,
         merchantId: scope.merchantId,
@@ -170,20 +263,36 @@ const markAttendanceBulk = async (
   createdBy: string
 ): Promise<attendanceDto[]> => {
   const dates: string[] = [];
-  let cursor = moment(data.startDate).startOf("day");
-  const last = moment(data.endDate).startOf("day");
+  let cursor = moment.utc(toCalendarDate(data.startDate));
+  const last = moment.utc(toCalendarDate(data.endDate));
   while (cursor.isSameOrBefore(last)) {
     dates.push(cursor.format("YYYY-MM-DD"));
     cursor = cursor.add(1, "day");
   }
 
   const results: attendanceDto[] = [];
+  const holidays = dates.length
+    ? await loadHolidayKeys(scope, toCalendarDate(dates[0]), toCalendarDate(dates[dates.length - 1]))
+    : new Set<string>();
   for (const employeeId of data.employeeIds) {
     const times = data.employeeTimes?.[employeeId];
     const checkIn = times?.checkIn ?? data.checkIn ?? null;
     const checkOut = times?.checkOut ?? data.checkOut ?? null;
+    const employee = await EmployeeModel.findOne({
+      _id: employeeId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      isDeleted: { $ne: true },
+    })
+      .select("weekly_schedule weeklyScheduleHistory")
+      .lean();
+    if (!employee) continue;
 
     for (const date of dates) {
+      // Weekly-offs and holidays are skipped (they used to be overwritten
+      // with the bulk status); days that fail validation — future, before
+      // joining, after exit, approved-leave days — are skipped, not errors.
+      if (!isWorkingDay(employee, toCalendarDate(date), holidays)) continue;
       const outcome = await markAttendance(
         { employeeId, date, status: data.status, checkIn, checkOut, shiftType: data.shiftType || null },
         scope,
@@ -212,14 +321,14 @@ const buildDateRangeQuery = (listFilters: ListFilters): Record<string, unknown> 
   if (listFilters.startDate && listFilters.endDate) {
     return {
       date: {
-        $gte: moment(listFilters.startDate).startOf("day").toDate(),
-        $lte: moment(listFilters.endDate).endOf("day").toDate(),
+        $gte: calendarDayBounds(listFilters.startDate).$gte,
+        $lte: calendarDayBounds(listFilters.endDate).$lte,
       },
     };
   }
   if (listFilters.month && listFilters.year) {
-    const monthStart = moment(`${listFilters.year}-${listFilters.month}-01`, "YYYY-MM-DD").startOf("month").toDate();
-    const monthEnd = moment(`${listFilters.year}-${listFilters.month}-01`, "YYYY-MM-DD").endOf("month").toDate();
+    const monthStart = moment.utc(`${listFilters.year}-${listFilters.month}-01`, "YYYY-MM-DD").startOf("month").toDate();
+    const monthEnd = moment.utc(`${listFilters.year}-${listFilters.month}-01`, "YYYY-MM-DD").endOf("month").toDate();
     return { date: { $gte: monthStart, $lte: monthEnd } };
   }
   return {};
@@ -271,8 +380,7 @@ interface TodayStats {
 // Tenant-wide "today" counts, independent of pagination/search — used for
 // the list page's stat cards.
 const getTodayStats = async (filter: Record<string, unknown>): Promise<TodayStats> => {
-  const todayStart = moment().startOf("day").toDate();
-  const todayEnd = moment().endOf("day").toDate();
+  const { $gte: todayStart, $lte: todayEnd } = calendarDayBounds();
   const base = { ...filter, isDeleted: { $ne: true }, date: { $gte: todayStart, $lte: todayEnd } };
 
   const [presentToday, absentToday, onLeaveToday] = await Promise.all([
@@ -290,8 +398,8 @@ const getSummary = async (
   year: string,
   filter: Record<string, unknown>
 ): Promise<Record<string, number>> => {
-  const monthStart = moment(`${year}-${month}-01`, "YYYY-MM-DD").startOf("month").toDate();
-  const monthEnd = moment(`${year}-${month}-01`, "YYYY-MM-DD").endOf("month").toDate();
+  const monthStart = moment.utc(`${year}-${month}-01`, "YYYY-MM-DD").startOf("month").toDate();
+  const monthEnd = moment.utc(`${year}-${month}-01`, "YYYY-MM-DD").endOf("month").toDate();
 
   const records = await AttendanceModel.find({
     ...filter,
@@ -311,7 +419,9 @@ const getSummary = async (
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<attendanceDto | null> => {
-  const data = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  const data = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
+    .populate("employeeId", "first_name last_name employeeCode")
+    .lean();
   return data ? mapDbToDto(data) : null;
 };
 
@@ -322,23 +432,35 @@ const update = async (
   scope: TenantScope
 ): Promise<AttendanceResult> => {
   const existing = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
-    .select("employeeId checkIn checkOut date")
+    .select("employeeId checkIn checkOut date leaveId shiftType")
     .lean();
   if (!existing) {
     return { errorCode: "not_found", result: null };
   }
+  // A day written by an approved leave is owned by that leave.
+  if (existing.leaveId) return { errorCode: "leave_day", result: null };
 
   const employeeId = existing.employeeId ? String(existing.employeeId) : "";
   const checkIn = data.checkIn ?? existing.checkIn;
   const checkOut = data.checkOut ?? existing.checkOut;
   const date = data.date ?? existing.date ?? undefined;
+  if (data.date && toCalendarDate(data.date) > todayCalendarDate()) return { errorCode: "future_date", result: null };
+  if (checkIn && checkOut && parseHHMM(checkOut) < parseHHMM(checkIn)) {
+    const employee = await EmployeeModel.findOne({ _id: employeeId }).select("weekly_schedule weeklyScheduleHistory").lean();
+    const day = employee && date ? scheduledDay(employee, toCalendarDate(date)) : undefined;
+    const crosses = Boolean(day?.start && day?.end && parseHHMM(day.end) < parseHHMM(day.start));
+    if ((data.shiftType ?? existing.shiftType) !== "Night" && !crosses) return { errorCode: "invalid_time", result: null };
+  }
   const computed = await computeFields(employeeId, date, checkIn, checkOut, scope);
 
   const updated = await AttendanceModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     {
       $set: {
-        ...data,
+        // Allow-list: employeeId / tenant fields / isDeleted can't be
+        // reassigned through an attendance edit.
+        ...pickAllowed(data, ["status", "checkIn", "checkOut", "shiftType", "notes", "lateApproved", "earlyApproved"] as const),
+        ...(data.date ? { date: toCalendarDate(data.date) } : {}),
         overtimeHours: computed.overtimeHours,
         lateMinutes: computed.lateMinutes,
         earlyLeaveMinutes: computed.earlyLeaveMinutes,

@@ -1,3 +1,5 @@
+import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { ExpenseModel, IExpenseModel } from "../../model/expense/expense-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
@@ -6,8 +8,9 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/expense/exp
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { postAutoJournal } from "../finance/journal-service";
 import { EXPENSE_TYPE_ACCOUNT_CODE, DEFAULT_EXPENSE_ACCOUNT_CODE } from "../../utility/helper/default-chart-of-accounts";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildEmployeeOwnedSearch } from "../../utility/helper/list-query";
 import { getTenantCurrency } from "../account/account-service";
+import { lookupActorName } from "../../utility/helper/audit";
 
 export interface ExpenseListOptions {
   search?: string;
@@ -35,7 +38,19 @@ type ExpenseErrorCode =
   | "invalid_employee"
   | "invalid_status"
   | "invalid_amount"
+  | "invalid_type"
+  | "future_date"
   | "already_reimbursed";
+
+// Must match the frontend's EXPENSE_TYPE_IDS (global/constant.js) — the list
+// filters and labels only know these keys, so anything else is unfindable.
+export const EXPENSE_TYPE_IDS = [
+  "travel_transportation", "office_supplies", "meals_refreshments", "equipment_machinery",
+  "miscellaneous_operational", "client_entertainment", "travel_lodging", "mobile_internet_allowance",
+  "marketing_promotion", "gifts_incentives", "training_certification", "hardware_purchase",
+  "software_licenses", "cloud_hosting", "bank_charges", "accounting_software", "travel_audit_finance",
+  "communication_costs", "travel_client_visits", "training_workshops",
+];
 
 interface ExpenseResult {
   errorCode: ExpenseErrorCode;
@@ -53,10 +68,8 @@ const employeeExists = async (employeeId: string, scope: TenantScope): Promise<b
   return Boolean(employee);
 };
 
-const generateExpenseNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await ExpenseModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `EXP-${String(count + 1).padStart(4, "0")}`;
-};
+const generateExpenseNumber = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: ExpenseModel, field: "expenseNumber", prefix: "EXP-", pad: 4, scope });
 
 const findExpense = async (id: string, filter: Record<string, unknown>): Promise<IExpenseModel | null> => {
   return ExpenseModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
@@ -74,11 +87,22 @@ const apply = async (data: CreateExpenseInput, scope: TenantScope, createdBy: st
   if (!(data.amount > 0)) {
     return { errorCode: "invalid_amount", result: null };
   }
+  if (!EXPENSE_TYPE_IDS.includes(String(data.expenseType))) {
+    return { errorCode: "invalid_type", result: null };
+  }
+  if (data.expenseDate && toCalendarDate(data.expenseDate) > todayCalendarDate()) {
+    return { errorCode: "future_date", result: null };
+  }
 
   const expenseNumber = await generateExpenseNumber(scope);
+  // No manager on file -> the manager step can never be taken by anyone
+  // legitimate, so a self-service request goes straight to HR instead of
+  // sitting in "Pending Manager" forever.
+  const applicant = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).select("managerEmployeeId").lean();
+  const hasManager = Boolean(applicant?.managerEmployeeId);
   const isSelfService = data.appliedVia === "employee";
-  const approvalStatus = isSelfService ? "Pending Manager" : "Approved";
-  const managerApproval = isSelfService ? { status: "Pending" as const } : { status: "Skipped" as const };
+  const approvalStatus = isSelfService ? (hasManager ? "Pending Manager" : "Pending HR") : "Approved";
+  const managerApproval = isSelfService && hasManager ? { status: "Pending" as const } : { status: "Skipped" as const };
 
   const currency = await getTenantCurrency(scope);
   const expense = await ExpenseModel.create({
@@ -101,7 +125,11 @@ const apply = async (data: CreateExpenseInput, scope: TenantScope, createdBy: st
         status: approvalStatus,
         date: new Date(),
         by: new mongoose.Types.ObjectId(createdBy),
-        comments: isSelfService ? "Submitted, awaiting manager approval." : "Created by HR — auto-approved.",
+        comments: isSelfService
+          ? hasManager
+            ? "Submitted, awaiting manager approval."
+            : "Submitted — employee has no manager, awaiting HR approval."
+          : "Created by HR — auto-approved.",
       },
     ],
     paymentHistory: [],
@@ -212,28 +240,49 @@ const markReimbursed = async (
   if (expense.paymentStatus === "Reimbursed") return { errorCode: "already_reimbursed", result: null };
 
   const amount = expense.amount || 0;
+  const historyEntry = { date: new Date(), amount, method: expense.paymentMethod || "Bank", status: "Reimbursed" };
 
-  expense.paymentStatus = "Reimbursed";
-  expense.paymentHistory = [
-    ...(expense.paymentHistory || []),
-    { date: new Date(), amount, method: expense.paymentMethod || "Bank", status: "Reimbursed" },
-  ];
-  await expense.save();
+  // Atomic claim: only the request that still sees a non-reimbursed,
+  // approved expense gets to flip it — a double click can't reimburse twice.
+  const claimed = await ExpenseModel.findOneAndUpdate(
+    {
+      _id: expense._id,
+      isDeleted: { $ne: true },
+      approvalStatus: "Approved",
+      paymentStatus: { $ne: "Reimbursed" },
+    },
+    { $set: { paymentStatus: "Reimbursed" }, $push: { paymentHistory: historyEntry } },
+    { new: true }
+  );
+  if (!claimed) return { errorCode: "already_reimbursed", result: null };
 
-  const debitAccountCode = EXPENSE_TYPE_ACCOUNT_CODE[expense.expenseType || ""] || DEFAULT_EXPENSE_ACCOUNT_CODE;
+  const debitAccountCode = EXPENSE_TYPE_ACCOUNT_CODE[claimed.expenseType || ""] || DEFAULT_EXPENSE_ACCOUNT_CODE;
+  // Paid in cash comes out of Cash on Hand (1000); Bank / Card / Online are
+  // bank-settled (1010). Previously everything credited 1010, so cash in
+  // hand never went down and the bank balance was understated.
+  const creditAccountCode = claimed.paymentMethod === "Cash" ? "1000" : "1010";
 
-  await postAutoJournal({
-    tenant: tenantOfExpense(expense),
-    createdBy: actorId,
-    date: new Date(),
-    debitAccountCode,
-    creditAccountCode: "1010",
-    amount,
-    ref: expense.expenseNumber || "",
-    source: "Expense Reimbursement",
-  });
+  try {
+    await postAutoJournal({
+      tenant: tenantOfExpense(claimed),
+      createdBy: actorId,
+      date: new Date(),
+      debitAccountCode,
+      creditAccountCode,
+      amount,
+      ref: claimed.expenseNumber || "",
+      source: "Expense Reimbursement",
+      memo: `Expense Reimbursement ${claimed.expenseNumber || ""}`.trim(),
+    });
+  } catch (err) {
+    await ExpenseModel.updateOne(
+      { _id: claimed._id },
+      { $set: { paymentStatus: expense.paymentStatus || "Pending" }, $pop: { paymentHistory: 1 } }
+    );
+    throw err;
+  }
 
-  return { errorCode: "success", result: mapDbToDto(expense) };
+  return { errorCode: "success", result: mapDbToDto(claimed) };
 };
 
 const getAll = async (
@@ -246,7 +295,7 @@ const getAll = async (
   const query = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["expenseNumber"]),
+    ...(await buildEmployeeOwnedSearch(options.search, ["expenseNumber"], filter)),
     ...buildExactFilters(options as Record<string, unknown>, {
       approvalStatus: "approvalStatus",
       expenseType: "expenseType",
@@ -272,7 +321,20 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<expenseDto | null> => {
   const data = await findExpense(id, filter);
-  return data ? mapDbToDto(data) : null;
+  if (!data) return null;
+  const dto = mapDbToDto(data) as expenseDto & { approvedBy?: string | null; approvalDate?: Date | null };
+  // History rows store the actor's id — show who it was.
+  const history = await Promise.all(
+    (dto.approvalHistory || []).map(async (h: any) => ({
+      ...(h.toObject ? h.toObject() : h),
+      by: h.by ? (await lookupActorName(String(h.by))) || String(h.by) : null,
+    }))
+  );
+  dto.approvalHistory = history;
+  const finalApproval = [...history].reverse().find((h) => h.status === "Approved");
+  dto.approvedBy = finalApproval?.by || null;
+  dto.approvalDate = finalApproval?.date || null;
+  return dto;
 };
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<expenseDto[]> => {

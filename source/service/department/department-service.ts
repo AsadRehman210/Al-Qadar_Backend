@@ -3,7 +3,8 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { departmentDto } from "../../utility/dtos/department/department-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/department/department-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { stripProtected } from "../../utility/helper/pick";
+import { buildSearchCondition, buildExactFilters, withEmployeeCounts } from "../../utility/helper/list-query";
 
 export interface DepartmentListOptions {
   search?: string;
@@ -102,14 +103,14 @@ const getAll = async (
     .lean();
   const count = await DepartmentModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await withEmployeeCounts(mapDbListToDtoList(data), "departmentId") };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<departmentDto | null> => {
   const data = await DepartmentModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
     .populate("hodEmployeeId", "first_name last_name email phone status")
     .lean();
-  return data ? mapDbToDto(data) : null;
+  return data ? (await withEmployeeCounts([mapDbToDto(data)], "departmentId"))[0] : null;
 };
 
 const update = async (
@@ -121,7 +122,7 @@ const update = async (
     return { errorCode: "invalid_hod", result: null };
   }
 
-  const updatePayload: Record<string, unknown> = { ...data };
+  const updatePayload: Record<string, unknown> = stripProtected(data);
   if (data.establishedDate) {
     updatePayload.establishedDate = new Date(data.establishedDate);
   }

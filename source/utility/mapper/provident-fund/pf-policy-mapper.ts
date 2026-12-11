@@ -10,6 +10,7 @@ const mapDbToDto = (dbModel: IPFPolicyModel): pfPolicyDto => ({
   minServiceMonths: dbModel.minServiceMonths ?? null,
   vestingYears: dbModel.vestingYears ?? null,
   interestRate: dbModel.interestRate ?? null,
+  interestCreditFrequency: dbModel.interestCreditFrequency === "monthly" ? "monthly" : "yearly",
   policyHistory: (dbModel.policyHistory || []).map((h) => ({
     employeeRate: h.employeeRate ?? null,
     employerRate: h.employerRate ?? null,
@@ -17,6 +18,7 @@ const mapDbToDto = (dbModel: IPFPolicyModel): pfPolicyDto => ({
     minServiceMonths: h.minServiceMonths ?? null,
     vestingYears: h.vestingYears ?? null,
     interestRate: h.interestRate ?? null,
+    interestCreditFrequency: h.interestCreditFrequency ?? null,
     effectiveFrom: h.effectiveFrom,
   })),
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,

@@ -10,6 +10,13 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (!req.body.name || req.body.amountValue === undefined) {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
+    {
+      const mode = String(req.body.amountMode || "fixed");
+      const v = req.body.amountValue;
+      if (v !== undefined && (isNaN(Number(v)) || Number(v) < 0 || (mode !== "fixed" && Number(v) > 100))) {
+        return res.json(error(Messages.MSG_SP_TYPE_INVALID_AMOUNT, Enums.ErrorCode.failed));
+      }
+    }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await typeService.create(req.body, scope, user.id);
@@ -22,12 +29,14 @@ const create = async (req: Request, res: Response): Promise<Response> => {
 const getAll = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string };
+    const query = req.query as { page?: string; limit?: string; search?: string; adminId?: string; merchantId?: string };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
 
     const filter = buildScopeFilter(user, query);
-    const result = await typeService.getAll(filter, page, limit);
+    const result = await typeService.getAll(filter, page, limit, {
+      search: typeof query.search === "string" ? query.search : undefined,
+    });
 
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
@@ -54,6 +63,13 @@ const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    if (req.body.amountValue !== undefined) {
+      const mode = String(req.body.amountMode || "fixed");
+      const v = req.body.amountValue;
+      if (v !== undefined && (isNaN(Number(v)) || Number(v) < 0 || (mode !== "fixed" && Number(v) > 100))) {
+        return res.json(error(Messages.MSG_SP_TYPE_INVALID_AMOUNT, Enums.ErrorCode.failed));
+      }
+    }
     const result = await typeService.update(req.params.id, req.body, filter);
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

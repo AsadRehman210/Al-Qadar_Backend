@@ -14,6 +14,12 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await leaveTypeService.create(req.body, scope, user.id);
+    if (result.errorCode === "duplicate_name") {
+      return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));
+    }
+    if (result.errorCode === "invalid_values") {
+      return res.json(error(Messages.MSG_LEAVE_TYPE_INVALID_VALUES, Enums.ErrorCode.failed));
+    }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
@@ -23,12 +29,24 @@ const create = async (req: Request, res: Response): Promise<Response> => {
 const getAll = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string };
+    const query = req.query as {
+      page?: string;
+      limit?: string;
+      search?: string;
+      status?: string;
+      gender?: string;
+      adminId?: string;
+      merchantId?: string;
+    };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
 
     const filter = buildScopeFilter(user, query);
-    const result = await leaveTypeService.getAll(filter, page, limit);
+    const result = await leaveTypeService.getAll(filter, page, limit, {
+      search: query.search,
+      status: query.status,
+      gender: typeof query.gender === "string" ? query.gender : undefined,
+    });
 
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
@@ -59,6 +77,12 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await leaveTypeService.update(req.params.id, req.body, filter);
+    if (result.errorCode === "duplicate_name") {
+      return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));
+    }
+    if (result.errorCode === "invalid_values") {
+      return res.json(error(Messages.MSG_LEAVE_TYPE_INVALID_VALUES, Enums.ErrorCode.failed));
+    }
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

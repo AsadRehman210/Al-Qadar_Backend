@@ -1,7 +1,9 @@
+import { buildSearchCondition } from "../../utility/helper/list-query";
 import { SpecialPaymentTypeModel } from "../../model/payroll/special-payment-type-model";
 import { specialPaymentTypeDto } from "../../utility/dtos/payroll/special-payment-type-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/payroll/special-payment-type-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { pickAllowed } from "../../utility/helper/pick";
 
 interface CreateTypeInput {
   name: string;
@@ -16,11 +18,15 @@ interface TypeResult {
   result: specialPaymentTypeDto | null;
 }
 
+/** The icon is a single emoji/symbol — letters, digits or long text are dropped. */
+const cleanIcon = (icon: unknown): string | null =>
+  typeof icon === "string" && /^[^\p{L}\p{N}\s]{1,8}$/u.test(icon.trim()) ? icon.trim() : null;
+
 const create = async (data: CreateTypeInput, scope: TenantScope, createdBy: string): Promise<TypeResult> => {
   const type = await SpecialPaymentTypeModel.create({
     name: data.name,
     description: data.description || null,
-    icon: data.icon || null,
+    icon: cleanIcon(data.icon),
     amountMode: data.amountMode || "fixed",
     amountValue: data.amountValue,
     adminId: scope.adminId,
@@ -33,10 +39,11 @@ const create = async (data: CreateTypeInput, scope: TenantScope, createdBy: stri
 const getAll = async (
   filter: Record<string, unknown>,
   page: number,
-  limit: number
+  limit: number,
+  options: { search?: string } = {}
 ): Promise<{ totalCount: number; result: specialPaymentTypeDto[] }> => {
   const startIndex = (page - 1) * limit;
-  const query = { ...filter, isDeleted: { $ne: true } };
+  const query = { ...filter, isDeleted: { $ne: true }, ...buildSearchCondition(options.search, ["name"]) };
   const data = await SpecialPaymentTypeModel.find(query).skip(startIndex).limit(limit).sort({ _id: -1 }).lean();
   const count = await SpecialPaymentTypeModel.countDocuments(query);
   return { totalCount: count, result: mapDbListToDtoList(data) };
@@ -54,7 +61,11 @@ const update = async (
 ): Promise<TypeResult> => {
   const updated = await SpecialPaymentTypeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
-    { $set: data },
+    {
+      $set: pickAllowed(data.icon !== undefined ? { ...data, icon: cleanIcon(data.icon) ?? undefined } : data, [
+        "name", "description", "icon", "amountMode", "amountValue",
+      ] as const),
+    },
     { new: true }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };

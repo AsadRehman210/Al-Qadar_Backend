@@ -15,6 +15,12 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_PF_DUPLICATE_CONTRIBUTION, code: Enums.ErrorCode.duplicate_entry };
     case "no_current_salary":
       return { message: Messages.MSG_PF_NO_CURRENT_SALARY, code: Enums.ErrorCode.failed };
+    case "covered_by_payroll":
+      return { message: Messages.MSG_PF_COVERED_BY_PAYROLL, code: Enums.ErrorCode.duplicate_entry };
+    case "min_service_not_met":
+      return { message: Messages.MSG_PF_MIN_SERVICE_NOT_MET, code: Enums.ErrorCode.failed };
+    case "zero_contribution":
+      return { message: Messages.MSG_PF_ZERO_CONTRIBUTION, code: Enums.ErrorCode.failed };
     case "account_not_found":
       return { message: Messages.MSG_PF_ACCOUNT_NOT_EXIST, code: Enums.ErrorCode.not_exist };
     case "insufficient_balance":
@@ -44,6 +50,33 @@ const postContribution = async (req: Request, res: Response): Promise<Response> 
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const getInterestCredits = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const rows = await pfService.getInterestCredits(filter, (req.query.employeeId as string) || undefined);
+    return res.json(
+      success(
+        Messages.MSG_LIST,
+        Enums.ErrorCode.success,
+        rows.map((r) => ({
+          id: String(r._id),
+          employeeId: r.employeeId ? String(r.employeeId) : null,
+          period: r.period,
+          frequency: r.frequency,
+          rate: r.rate,
+          openingBalance: r.openingBalance,
+          amount: r.amount,
+          balanceAfter: r.balanceAfter,
+          createdAt: r.createdAt,
+        }))
+      )
+    );
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
@@ -231,6 +264,7 @@ const getWithdrawalsByEmployee = async (req: Request, res: Response): Promise<Re
 
 export {
   postContribution,
+  getInterestCredits,
   applyWithdrawal,
   approveWithdrawal,
   rejectWithdrawal,

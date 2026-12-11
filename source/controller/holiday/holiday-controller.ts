@@ -14,6 +14,9 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await holidayService.create(req.body, scope, user.id);
+    if (result.errorCode === "duplicate") {
+      return res.json(error(Messages.MSG_HOLIDAY_DUPLICATE, Enums.ErrorCode.duplicate_entry));
+    }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

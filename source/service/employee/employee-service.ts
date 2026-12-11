@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import {
   EmployeeModel,
   IEducation,
@@ -12,10 +13,15 @@ import {
 import { DepartmentModel } from "../../model/department/department-model";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { SalaryModel } from "../../model/salary/salary-model";
+import { LoanModel } from "../../model/loan/loan-model";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
+import { ExitModel } from "../../model/offboarding/exit-model";
+import mongoose from "mongoose";
 import { employeeDto } from "../../utility/dtos/employee/employee-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/employee/employee-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildPersonSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { pickAllowed } from "../../utility/helper/pick";
 
 interface CreateEmployeeInput {
   employeeCode?: string;
@@ -57,6 +63,18 @@ interface CreateEmployeeInput {
   documents?: IEmployeeDocuments;
 }
 
+// Every field the Add/Edit Employee form may change — tenant fields,
+// isDeleted, createdBy and weeklyScheduleHistory are deliberately absent.
+const EMPLOYEE_EDITABLE_FIELDS = [
+  "employeeCode", "first_name", "last_name", "email", "phone", "gender", "dob", "address",
+  "emergency_contact", "blood_group", "marital_status", "nationality", "national_id",
+  "national_id_expiry", "nationality_type", "work_permit_no", "work_permit_expiry", "image",
+  "departmentId", "designationId", "weekly_schedule", "joining_date", "managerEmployeeId",
+  "work_location", "employment_type", "probation_end", "status", "resignation_date",
+  "retirement_date", "termination_date", "last_seen_date", "education", "certificates",
+  "skills", "documents",
+] as const;
+
 type EmployeeErrorCode =
   | "success"
   | "not_found"
@@ -65,7 +83,22 @@ type EmployeeErrorCode =
   | "invalid_manager"
   | "manager_cycle"
   | "invalid_weekly_schedule"
-  | "duplicate_entry";
+  | "duplicate_entry"
+  | "use_offboarding"
+  | "invalid_status"
+  | "invalid_date"
+  | "has_open_loan"
+  | "in_open_payroll"
+  | "has_active_exit"
+  | "inactive_department"
+  | "designation_mismatch"
+  | "duplicate_email"
+  | "duplicate_phone"
+  | "duplicate_national_id";
+
+// Leaving statuses are set ONLY by Offboarding (final settlement), so
+// clearance / settlement can't be bypassed by editing the status (HR audit 1.2).
+const EXIT_STATUSES = ["resigned", "retired", "terminated", "absconding", "contract_ended"];
 
 interface EmployeeResult {
   errorCode: EmployeeErrorCode;
@@ -147,9 +180,72 @@ const wouldCreateManagerCycle = async (
   return false;
 };
 
-const generateEmployeeCode = async (scope: TenantScope): Promise<string> => {
-  const count = await EmployeeModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `EMP-${String(count + 1).padStart(4, "0")}`;
+const generateEmployeeCode = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: EmployeeModel, field: "employeeCode", prefix: "EMP-", pad: 4, scope });
+
+const sameId = (a: unknown, b: unknown): boolean => a != null && b != null && String(a) === String(b);
+
+/**
+ * A new placement must go into an Active department, and the designation must
+ * belong to that department. Only enforced when the department / designation
+ * actually changes, so editing other fields of an employee whose department was
+ * later deactivated keeps working.
+ */
+const validateDepartmentAndDesignation = async (
+  data: Partial<CreateEmployeeInput>,
+  scope: TenantScope,
+  employeeId?: string
+): Promise<EmployeeErrorCode | null> => {
+  if (!data.departmentId && !data.designationId) return null;
+  const current = employeeId
+    ? await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).select("departmentId designationId").lean()
+    : null;
+  const deptId = data.departmentId ?? current?.departmentId;
+  const desigId = data.designationId ?? current?.designationId;
+  const deptChanged = !current || !sameId(deptId, current.departmentId);
+  const desigChanged = !current || !sameId(desigId, current.designationId);
+  if (deptId && deptChanged) {
+    const dept = await DepartmentModel.findOne({ _id: deptId, ...inTenant(scope) }).select("status").lean();
+    if (dept && dept.status === "Inactive") return "inactive_department";
+  }
+  if (deptId && desigId && (deptChanged || desigChanged)) {
+    const desig = await DesignationModel.findOne({ _id: desigId, ...inTenant(scope) }).select("departmentId").lean();
+    if (desig && desig.departmentId && !sameId(desig.departmentId, deptId)) return "designation_mismatch";
+  }
+  return null;
+};
+
+/** Email, phone and National ID identify a person — no two employees of a tenant may share them. */
+const findDuplicateIdentity = async (
+  data: Partial<CreateEmployeeInput>,
+  scope: TenantScope,
+  employeeId?: string
+): Promise<EmployeeErrorCode | null> => {
+  const base: Record<string, unknown> = {
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+    ...(employeeId ? { _id: { $ne: employeeId } } : {}),
+  };
+  // On edit only a value that actually CHANGES is checked — records that
+  // already share a value (data from before this rule) must stay editable.
+  const current = employeeId
+    ? await EmployeeModel.findOne({ _id: employeeId }).select("email phone national_id").lean()
+    : null;
+  const changed = (field: "email" | "phone" | "national_id") =>
+    !current || String(current[field] ?? "").trim().toLowerCase() !== String(data[field] ?? "").trim().toLowerCase();
+  const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const email = typeof data.email === "string" ? data.email.trim() : "";
+  if (email && changed("email") && (await EmployeeModel.exists({ ...base, email: new RegExp(`^${escape(email)}$`, "i") }))) {
+    return "duplicate_email";
+  }
+  const phone = typeof data.phone === "string" ? data.phone.replace(/[\s-]/g, "") : "";
+  if (phone && changed("phone") && (await EmployeeModel.exists({ ...base, phone: data.phone }))) return "duplicate_phone";
+  const nid = typeof data.national_id === "string" ? data.national_id.trim() : "";
+  if (nid && changed("national_id") && (await EmployeeModel.exists({ ...base, national_id: new RegExp(`^${escape(nid)}$`, "i") }))) {
+    return "duplicate_national_id";
+  }
+  return null;
 };
 
 const validateReferences = async (
@@ -163,6 +259,10 @@ const validateReferences = async (
   if (data.designationId && !(await designationExists(data.designationId, scope))) {
     return "invalid_designation";
   }
+  const orgError = await validateDepartmentAndDesignation(data, scope, employeeId);
+  if (orgError) return orgError;
+  const dupError = await findDuplicateIdentity(data, scope, employeeId);
+  if (dupError) return dupError;
   if (data.managerEmployeeId && !(await managerExists(data.managerEmployeeId, scope))) {
     return "invalid_manager";
   }
@@ -180,6 +280,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<EmployeeResult> => {
+  data = pickAllowed(data, EMPLOYEE_EDITABLE_FIELDS) as CreateEmployeeInput;
   const invalidRef = await validateReferences(data, scope);
   if (invalidRef) {
     return { errorCode: invalidRef, result: null };
@@ -229,13 +330,17 @@ const getAll = async (
   const query = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["first_name", "last_name", "employeeCode", "email"]),
+    ...buildPersonSearchCondition(options.search, ["first_name", "last_name", "employeeCode", "email"]),
     ...buildExactFilters(options as Record<string, unknown>, {
       status: "status",
       departmentId: "departmentId",
       designationId: "designationId",
     }),
-  };
+  } as Record<string, unknown>;
+  // `status=active,probation` → any of those statuses.
+  if (typeof query.status === "string" && query.status.includes(",")) {
+    query.status = { $in: query.status.split(",").map((s) => s.trim()).filter(Boolean) };
+  }
 
   const data = await EmployeeModel.find(query)
     .populate("departmentId", "name")
@@ -266,7 +371,12 @@ const getAll = async (
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<employeeDto | null> => {
-  const data = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  // Populated only for the names (departmentName/designationName) — the
+  // mapper still returns plain id strings for departmentId/designationId.
+  const data = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
+    .populate("departmentId", "name")
+    .populate("designationId", "title")
+    .lean();
   return data ? mapDbToDto(data) : null;
 };
 
@@ -274,11 +384,35 @@ const update = async (
   id: string,
   data: Partial<CreateEmployeeInput>,
   filter: Record<string, unknown>,
-  scope: TenantScope
+  scope: TenantScope,
+  options: { fromOffboarding?: boolean } = {}
 ): Promise<EmployeeResult> => {
+  data = pickAllowed(data as CreateEmployeeInput, EMPLOYEE_EDITABLE_FIELDS);
+  if (data.status && !options.fromOffboarding) {
+    const current = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).select("status").lean();
+    if (!current) return { errorCode: "not_found", result: null };
+    const changing = current.status !== data.status;
+    // Into a leaving status, or back out of one: only through Offboarding.
+    if (changing && (EXIT_STATUSES.includes(String(data.status)) || EXIT_STATUSES.includes(String(current.status)))) {
+      return { errorCode: "use_offboarding", result: null };
+    }
+  }
   const invalidRef = await validateReferences(data, scope, id);
   if (invalidRef) {
     return { errorCode: invalidRef, result: null };
+  }
+
+  if (data.employeeCode) {
+    const clash = await EmployeeModel.findOne({
+      _id: { $ne: id },
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      employeeCode: data.employeeCode,
+      isDeleted: { $ne: true },
+    }).select("_id").lean();
+    if (clash) {
+      return { errorCode: "duplicate_entry", result: null };
+    }
   }
 
   const updateData: Partial<CreateEmployeeInput> & { weeklyScheduleHistory?: IWeeklyScheduleHistoryEntry[] } = { ...data };
@@ -329,13 +463,93 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<boolean> => {
+/**
+ * Delete (soft) an employee — refused while something still depends on them
+ * (HR audit 1.1): an open loan, a payroll run that isn't finished, or an
+ * exit in progress. Their direct reports move up to their own manager, and
+ * any department they head loses them as HOD.
+ */
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<{ errorCode: "success" | "not_found" | "has_open_loan" | "in_open_payroll" | "has_active_exit" }> => {
+  const employee = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  if (!employee) return { errorCode: "not_found" };
+  const tenant = { adminId: employee.adminId, merchantId: employee.merchantId };
+  if (await LoanModel.exists({ employeeId: id, ...tenant, status: { $in: ["Pending Manager", "Pending HR", "Pending", "Approved", "Ongoing"] }, isDeleted: { $ne: true } })) {
+    return { errorCode: "has_open_loan" };
+  }
+  if (await PayrollRunModel.exists({ ...tenant, status: { $in: ["Draft", "Pending Approval", "Approved", "Processing"] }, "employees.employeeId": employee._id, isDeleted: { $ne: true } })) {
+    return { errorCode: "in_open_payroll" };
+  }
+  if (await ExitModel.exists({ employeeId: id, ...tenant, status: { $in: ["Notice Period", "Clearance", "Settlement"] }, isDeleted: { $ne: true } })) {
+    return { errorCode: "has_active_exit" };
+  }
   const result = await EmployeeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
     { new: true }
   ).select("_id").lean();
-  return Boolean(result);
+  if (!result) return { errorCode: "not_found" };
+  await reassignReports(String(employee._id), employee.managerEmployeeId ? String(employee.managerEmployeeId) : null, tenant);
+  return { errorCode: "success" };
 };
 
-export { create, getAll, get, update, deleteByID };
+/** Direct reports move up to the leaver's manager; HOD posts are cleared. */
+const reassignReports = async (
+  employeeId: string,
+  newManagerId: string | null,
+  tenant: { adminId?: unknown; merchantId?: unknown }
+): Promise<void> => {
+  await EmployeeModel.updateMany(
+    { managerEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId },
+    { $set: { managerEmployeeId: newManagerId } }
+  );
+  await DepartmentModel.updateMany(
+    { hodEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId },
+    { $set: { hodEmployeeId: null } }
+  );
+};
+
+/**
+ * Probation never ends by itself (tenant decision) — HR either confirms the
+ * employee or extends probation to a new date.
+ */
+const confirmProbation = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<EmployeeResult> => {
+  const updated = await EmployeeModel.findOneAndUpdate(
+    { _id: id, ...filter, isDeleted: { $ne: true }, status: "probation" },
+    { $set: { status: "active", confirmedOn: new Date(), confirmedBy: new mongoose.Types.ObjectId(actorId) } },
+    { new: true }
+  ).lean();
+  if (!updated) {
+    const exists = await EmployeeModel.exists({ _id: id, ...filter, isDeleted: { $ne: true } });
+    return { errorCode: exists ? "invalid_status" : "not_found", result: null };
+  }
+  return { errorCode: "success", result: mapDbToDto(updated) };
+};
+
+const extendProbation = async (
+  id: string,
+  filter: Record<string, unknown>,
+  data: { newEndDate?: string; reason?: string },
+  actorId: string
+): Promise<EmployeeResult> => {
+  const employee = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
+  if (!employee) return { errorCode: "not_found", result: null };
+  if (employee.status !== "probation") return { errorCode: "invalid_status", result: null };
+  const newEnd = data.newEndDate ? new Date(data.newEndDate) : null;
+  if (!newEnd || Number.isNaN(newEnd.getTime())) return { errorCode: "invalid_date", result: null };
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const floor = employee.probation_end && employee.probation_end > today ? employee.probation_end : today;
+  if (newEnd <= floor) return { errorCode: "invalid_date", result: null };
+  employee.probationHistory = [
+    ...(employee.probationHistory || []),
+    { previousEnd: employee.probation_end || null, newEnd, reason: data.reason || null, by: new mongoose.Types.ObjectId(actorId), on: new Date() },
+  ];
+  employee.probation_end = newEnd;
+  await employee.save();
+  return { errorCode: "success", result: mapDbToDto(employee) };
+};
+
+export { create, getAll, get, update, deleteByID, confirmProbation, extendProbation, reassignReports };

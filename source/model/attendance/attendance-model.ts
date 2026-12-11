@@ -14,6 +14,13 @@ export interface IAttendanceModel extends Document {
   overtimeHours?: number | null;
   lateMinutes?: number | null;
   earlyLeaveMinutes?: number | null;
+  /** Set when this day was written by an approved Leave (see leave-service). */
+  leaveId?: mongoose.Types.ObjectId | null;
+  /** That leave's type is paid — no payroll deduction for the day. */
+  leavePaid?: boolean | null;
+  /** Manager approved the late arrival / early checkout (policy rule). */
+  lateApproved?: boolean | null;
+  earlyApproved?: boolean | null;
   notes?: string | null;
   isDeleted?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
@@ -38,6 +45,10 @@ const attendanceSchema: Schema<IAttendanceModel> = new Schema(
     overtimeHours: { type: Number, default: 0 },
     lateMinutes: { type: Number, default: 0 },
     earlyLeaveMinutes: { type: Number, default: 0 },
+    leaveId: { type: Schema.Types.ObjectId, ref: "Leave", default: null },
+    leavePaid: { type: Boolean, default: null },
+    lateApproved: { type: Boolean, default: false },
+    earlyApproved: { type: Boolean, default: false },
     notes: { type: String, required: false },
     isDeleted: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

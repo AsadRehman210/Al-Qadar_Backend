@@ -8,6 +8,7 @@ export interface userDto {
     // password is deliberately absent — it must never be returned to a client.
     cnic?: string | null;
     roleId?: string | null;
+    employeeId?: string | null;
     roleName?: string | null;
     permissions?: string[];
     status?: string | null;

@@ -1,7 +1,29 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type PayrollRunStatus = "Draft" | "Pending Approval" | "Approved" | "Processing" | "Paid" | "Cancelled";
+export type PayrollRunStatus = "Draft" | "Pending Approval" | "Approved" | "Processing" | "Paid" | "Cancelled" | "Reversed";
+
+/** One loan installment a payroll line recovers (exact, due-dated). */
+export interface IPayrollLoanInstallment {
+  loanId?: mongoose.Types.ObjectId | null;
+  installmentNo?: number | null;
+  amount?: number | null;
+}
+
+/** A journal line as posted, kept so a Paid run can be reversed exactly. */
+export interface IPostedJournalLine {
+  code?: string | null;
+  debit?: number | null;
+  credit?: number | null;
+}
+
+/** A loan installment payroll actually settled when the run was paid. */
+export interface IPayrollLoanSettlement {
+  loanId?: string | null;
+  installmentNo?: number | null;
+  principal?: number | null;
+  interest?: number | null;
+}
 
 export interface IPayrollLine {
   employeeId?: mongoose.Types.ObjectId | null;
@@ -11,6 +33,8 @@ export interface IPayrollLine {
   transport?: number | null;
   food?: number | null;
   mobile?: number | null;
+  travel?: number | null;
+  otherAllowances?: number | null;
   overtimeHours?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
@@ -31,11 +55,20 @@ export interface IPayrollLine {
   loanDeduction?: number | null;
   advance?: number | null;
   attendanceDeduction?: number | null;
+  /** Days of the month the person was employed (joining / exit proration). */
+  employedDays?: number | null;
+  daysInMonth?: number | null;
+  absentDays?: number | null;
+  unpaidLeaveDays?: number | null;
+  halfDays?: number | null;
+  lateMinutes?: number | null;
+  lateDeduction?: number | null;
+  loanInstallments?: IPayrollLoanInstallment[];
   otherDeductions?: number | null;
   totalDeductions?: number | null;
   netPay?: number | null;
   employerCost?: number | null;
-  paymentStatus?: "Pending" | "Paid" | null;
+  paymentStatus?: "Pending" | "Paid" | "Reversed" | null;
   paymentDate?: Date | null;
   paymentRef?: string | null;
 }
@@ -49,6 +82,8 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     transport: { type: Number, default: 0 },
     food: { type: Number, default: 0 },
     mobile: { type: Number, default: 0 },
+    travel: { type: Number, default: 0 },
+    otherAllowances: { type: Number, default: 0 },
     overtimeHours: { type: Number, default: 0 },
     overtimeRate: { type: Number, default: 0 },
     overtime: { type: Number, default: 0 },
@@ -68,7 +103,18 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     totalDeductions: { type: Number, default: 0 },
     netPay: { type: Number, default: 0 },
     employerCost: { type: Number, default: 0 },
-    paymentStatus: { type: String, enum: ["Pending", "Paid"], default: "Pending" },
+    paymentStatus: { type: String, enum: ["Pending", "Paid", "Reversed"], default: "Pending" },
+    employedDays: { type: Number, default: null },
+    daysInMonth: { type: Number, default: null },
+    absentDays: { type: Number, default: 0 },
+    unpaidLeaveDays: { type: Number, default: 0 },
+    halfDays: { type: Number, default: 0 },
+    lateMinutes: { type: Number, default: 0 },
+    lateDeduction: { type: Number, default: 0 },
+    loanInstallments: {
+      type: [new Schema({ loanId: { type: Schema.Types.ObjectId, ref: "Loan" }, installmentNo: Number, amount: Number }, { _id: false })],
+      default: [],
+    },
     paymentDate: { type: Date, default: null },
     paymentRef: { type: String, default: null },
   },
@@ -88,6 +134,11 @@ export interface IPayrollRunModel extends Document {
   approvedBy?: mongoose.Types.ObjectId | null;
   approvedOn?: Date | null;
   processedOn?: Date | null;
+  postedJournal?: IPostedJournalLine[];
+  loanSettlements?: IPayrollLoanSettlement[];
+  reversedOn?: Date | null;
+  reversedBy?: mongoose.Types.ObjectId | null;
+  reversalReason?: string | null;
   isDeleted?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -102,7 +153,7 @@ const payrollRunSchema: Schema<IPayrollRunModel> = new Schema(
     month: { type: String, required: true }, // "YYYY-MM"
     status: {
       type: String,
-      enum: ["Draft", "Pending Approval", "Approved", "Processing", "Paid", "Cancelled"],
+      enum: ["Draft", "Pending Approval", "Approved", "Processing", "Paid", "Cancelled", "Reversed"],
       default: "Draft",
     },
     employees: { type: [payrollLineSchema], default: [] },
@@ -114,6 +165,17 @@ const payrollRunSchema: Schema<IPayrollRunModel> = new Schema(
     approvedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     approvedOn: { type: Date, default: null },
     processedOn: { type: Date, default: null },
+    postedJournal: {
+      type: [new Schema({ code: String, debit: Number, credit: Number }, { _id: false })],
+      default: [],
+    },
+    loanSettlements: {
+      type: [new Schema({ loanId: String, installmentNo: Number, principal: Number, interest: Number }, { _id: false })],
+      default: [],
+    },
+    reversedOn: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    reversalReason: { type: String, default: null },
     isDeleted: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

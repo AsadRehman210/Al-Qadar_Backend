@@ -1,10 +1,11 @@
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { EmployeeRequestModel, IEmployeeRequestModel } from "../../model/employee-request/employee-request-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { employeeRequestDto } from "../../utility/dtos/employee-request/employee-request-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/employee-request/employee-request-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildEmployeeOwnedSearch } from "../../utility/helper/list-query";
 
 export interface EmployeeRequestListOptions {
   search?: string;
@@ -34,10 +35,8 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
-const generateRequestNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await EmployeeRequestModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `REQ-${String(count + 1).padStart(4, "0")}`;
-};
+const generateRequestNumber = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: EmployeeRequestModel, field: "requestNumber", prefix: "REQ-", pad: 4, scope });
 
 const findRequest = async (id: string, filter: Record<string, unknown>): Promise<IEmployeeRequestModel | null> => {
   return EmployeeRequestModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
@@ -48,7 +47,11 @@ const apply = async (data: CreateRequestInput, scope: TenantScope, createdBy: st
   if (!employee) return { errorCode: "invalid_employee", result: null };
 
   const requestNumber = await generateRequestNumber(scope);
+  // No manager on file -> the manager step can never be taken by anyone
+  // legitimate, so a self-service request goes straight to HR instead of
+  // sitting in "Pending Manager" forever.
   const isHr = data.appliedVia === "hr";
+  const hasManager = Boolean(employee.managerEmployeeId);
 
   const request = await EmployeeRequestModel.create({
     requestNumber,
@@ -58,10 +61,12 @@ const apply = async (data: CreateRequestInput, scope: TenantScope, createdBy: st
     details: data.details || {},
     summary: data.summary || null,
     appliedVia: data.appliedVia,
-    status: isHr ? "Approved" : "Pending Manager",
+    status: isHr ? "Approved" : hasManager ? "Pending Manager" : "Pending HR",
     managerApproval: isHr
       ? { status: "Skipped", comments: "Created directly by HR — manager approval not required." }
-      : { status: "Pending" },
+      : hasManager
+        ? { status: "Pending" }
+        : { status: "Skipped", comments: "Employee has no manager — sent straight to HR." },
     hrApproval: isHr
       ? { status: "Approved", approvedBy: new mongoose.Types.ObjectId(createdBy), approvedOn: new Date(), comments: "Auto-approved (HR entry)." }
       : { status: "Pending" },
@@ -179,7 +184,7 @@ const getAll = async (
   const query = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["requestNumber"]),
+    ...(await buildEmployeeOwnedSearch(options.search, ["requestNumber"], filter)),
     ...buildExactFilters(options as Record<string, unknown>, {
       status: "status",
       type: "type",

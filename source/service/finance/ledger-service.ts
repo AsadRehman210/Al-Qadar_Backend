@@ -3,6 +3,7 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { ledgerLineDto } from "../../utility/dtos/finance/ledger-line-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/ledger-line-mapper";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
+import { buildSearchCondition } from "../../utility/helper/list-query";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
 
 // Trial Balance is the single shared aggregation every other Finance report
@@ -16,6 +17,8 @@ export interface LedgerListOptions {
   source?: string;
   fromDate?: string;
   toDate?: string;
+  /** Free text over the line's ref + source (e.g. ledger-line pickers). */
+  search?: string;
 }
 
 // `toDate` is a calendar day, not a timestamp — a plain `new Date(toDate)`
@@ -42,9 +45,10 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query: Record<string, unknown> = {
     ...filter,
-    ...(options.accountId ? { accountId: options.accountId } : {}),
-    ...(options.source ? { source: options.source } : {}),
+    ...(typeof options.accountId === "string" && options.accountId ? { accountId: options.accountId } : {}),
+    ...(typeof options.source === "string" && options.source ? { source: options.source } : {}),
     ...buildDateFilter(options.fromDate, options.toDate),
+    ...buildSearchCondition(typeof options.search === "string" ? options.search : undefined, ["ref", "source"]),
   };
 
   // createdAt, not date — `date` is each source module's own business date

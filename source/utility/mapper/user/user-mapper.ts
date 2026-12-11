@@ -30,6 +30,7 @@ const mapDbToDto = (dbModel: IUserModel): userDto => {
     // password is intentionally NOT mapped — it must never be sent to the client.
     cnic: dbModel.cnic || null,
     roleId: role.id,
+    employeeId: dbModel.employeeId ? String((dbModel.employeeId as any)?._id || dbModel.employeeId) : null,
     roleName: role.name,
     permissions: role.permissions,
     status: dbModel.status || null,

@@ -2,6 +2,7 @@ import { OnboardingTemplateModel } from "../../model/onboarding/onboarding-templ
 import { onboardingTemplateDto } from "../../utility/dtos/onboarding/onboarding-template-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/onboarding/onboarding-template-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { pickAllowed } from "../../utility/helper/pick";
 
 interface CreateTemplateInput {
   label: string;
@@ -52,7 +53,7 @@ const update = async (
 ): Promise<TemplateResult> => {
   const updated = await OnboardingTemplateModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
-    { $set: data },
+    { $set: pickAllowed(data, ["label", "category", "required", "active"] as const) },
     { new: true }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };

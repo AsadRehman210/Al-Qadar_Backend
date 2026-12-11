@@ -29,6 +29,15 @@ export interface ISettlement {
   leaveEncashmentAmount?: number | null;
   loanOutstanding?: number | null;
   pfBalance?: number | null;
+  /** A payroll run for the exit month already covers this employee. */
+  payrollAlreadyRun?: boolean | null;
+  pfVested?: boolean | null;
+  pfPayout?: number | null;
+  pfForfeited?: number | null;
+  /** Part of pfForfeited cut because the notice period wasn't served. */
+  pfNoticeDeducted?: number | null;
+  loanRecovered?: number | null;
+  loanUnrecovered?: number | null;
   grossSettlement?: number | null;
   netSettlement?: number | null;
   status?: string | null;
@@ -50,6 +59,16 @@ export interface IExitModel extends Document {
   noticePeriodDays?: number | null;
   resignationDate?: Date | null;
   lastWorkingDay?: Date | null;
+  /**
+   * HR marks whether the notice period was served. When it wasn't, PF is
+   * forfeited at settlement — by default the whole payable balance, or the
+   * amount the admin sets in pfNoticeDeduction (0 = pay the PF anyway).
+   */
+  noticeServed?: boolean | null;
+  pfNoticeDeduction?: number | null;
+  noticeNote?: string | null;
+  noticeMarkedBy?: mongoose.Types.ObjectId | null;
+  noticeMarkedOn?: Date | null;
   status?: ExitStatus | null;
   clearance?: IClearance | null;
   settlement?: ISettlement | null;
@@ -92,6 +111,13 @@ const settlementSchema = new Schema<ISettlement>(
     leaveEncashmentAmount: { type: Number, default: 0 },
     loanOutstanding: { type: Number, default: 0 },
     pfBalance: { type: Number, default: 0 },
+    payrollAlreadyRun: { type: Boolean, default: false },
+    pfVested: { type: Boolean, default: true },
+    pfPayout: { type: Number, default: 0 },
+    pfForfeited: { type: Number, default: 0 },
+    pfNoticeDeducted: { type: Number, default: 0 },
+    loanRecovered: { type: Number, default: 0 },
+    loanUnrecovered: { type: Number, default: 0 },
     grossSettlement: { type: Number, default: 0 },
     netSettlement: { type: Number, default: 0 },
     status: { type: String, default: null },
@@ -123,6 +149,11 @@ const exitSchema: Schema<IExitModel> = new Schema(
     noticePeriodDays: { type: Number, default: 0 },
     resignationDate: { type: Date, required: false },
     lastWorkingDay: { type: Date, required: true },
+    noticeServed: { type: Boolean, default: true },
+    pfNoticeDeduction: { type: Number, default: null },
+    noticeNote: { type: String, default: null },
+    noticeMarkedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    noticeMarkedOn: { type: Date, default: null },
     status: {
       type: String,
       enum: ["Notice Period", "Clearance", "Settlement", "Completed", "Cancelled"],

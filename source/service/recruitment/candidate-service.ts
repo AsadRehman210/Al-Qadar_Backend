@@ -1,5 +1,6 @@
 import { CandidateModel } from "../../model/recruitment/candidate-model";
 import { JobModel } from "../../model/recruitment/job-model";
+import { EmployeeModel } from "../../model/employee/employee-model";
 import { candidateDto } from "../../utility/dtos/recruitment/candidate-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/recruitment/candidate-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -18,7 +19,19 @@ interface ApplyInput {
   notes?: string;
 }
 
-type CandidateErrorCode = "success" | "invalid_job" | "not_found";
+type CandidateErrorCode =
+  | "success"
+  | "invalid_job"
+  | "not_found"
+  | "job_closed"
+  | "duplicate_candidate"
+  | "invalid_stage"
+  | "hire_via_endpoint";
+
+// Pipeline order. A candidate moves forward (stages may be skipped) or to
+// Rejected; nothing comes back from Hired / Rejected, and Hired is only ever
+// set by hire(), which also creates the employee.
+const PIPELINE = ["Applied", "Screening", "Interview", "Offer"];
 
 interface CandidateResult {
   errorCode: CandidateErrorCode;
@@ -34,11 +47,26 @@ const inTenant = (scope: TenantScope) => ({
 const apply = async (data: ApplyInput, scope: TenantScope, createdBy: string): Promise<CandidateResult> => {
   const job = await JobModel.findOne({ _id: data.jobId, ...inTenant(scope) }).lean();
   if (!job) return { errorCode: "invalid_job", result: null };
+  // Only an Open job whose deadline hasn't passed takes applications.
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  if (job.status !== "Open" || (job.deadline && new Date(job.deadline) < today)) {
+    return { errorCode: "job_closed", result: null };
+  }
+  const email = (data.email || "").trim().toLowerCase();
+  if (email) {
+    // Case-insensitive match (older rows may not be lower-cased).
+    const dup = await CandidateModel.findOne({ jobId: data.jobId, ...inTenant(scope), email })
+      .collation({ locale: "en", strength: 2 })
+      .select("_id")
+      .lean();
+    if (dup) return { errorCode: "duplicate_candidate", result: null };
+  }
 
   const candidate = await CandidateModel.create({
     jobId: data.jobId,
     name: data.name,
-    email: data.email || null,
+    email: email || null,
     phone: data.phone || null,
     experience: data.experience || null,
     currentCompany: data.currentCompany || null,
@@ -88,10 +116,22 @@ const updateStage = async (
 ): Promise<CandidateResult> => {
   const candidate = await findCandidate(id, filter);
   if (!candidate) return { errorCode: "not_found", result: null };
+  if (stage === "Hired") return { errorCode: "hire_via_endpoint", result: null };
+  const from = candidate.stage || "Applied";
+  const fromIdx = PIPELINE.indexOf(from);
+  const toIdx = PIPELINE.indexOf(stage);
+  const allowed =
+    fromIdx >= 0 && (stage === "Rejected" || (toIdx >= 0 && toIdx > fromIdx));
+  if (!allowed) return { errorCode: "invalid_stage", result: null };
 
-  candidate.stage = stage as candidateDto["stage"];
-  await candidate.save();
-  return { errorCode: "success", result: mapDbToDto(candidate) };
+  // Conditional on the stage we validated against (two tabs can't race).
+  const updated = await CandidateModel.findOneAndUpdate(
+    { _id: candidate._id, stage: from },
+    { $set: { stage } },
+    { new: true }
+  );
+  if (!updated) return { errorCode: "invalid_stage", result: null };
+  return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
 interface HireInput {
@@ -108,7 +148,8 @@ type HireErrorCode =
   | "invalid_manager"
   | "manager_cycle"
   | "invalid_weekly_schedule"
-  | "duplicate_entry";
+  | "duplicate_entry"
+  | "not_at_offer";
 
 interface HireResult {
   errorCode: HireErrorCode;
@@ -116,10 +157,17 @@ interface HireResult {
 }
 
 /**
- * Orchestrates the Recruitment → Employee → Onboarding bridge: creates a
- * real Employee (status: probation) from the candidate's details, flips the
- * candidate to "Hired", and starts their onboarding checklist in one call —
- * this is the linked flow the Talent Cycle is built around.
+ * Orchestrates the Recruitment -> Employee -> Onboarding bridge (HR audit
+ * 9.1/9.3/9.4):
+ *  - only a candidate at the Offer stage can be hired;
+ *  - the candidate is CLAIMED (Offer -> Hired) atomically first, so a double
+ *    click can't create two employees, and the opening count can't be beaten;
+ *  - the created employee is stored on the candidate straight away, so if
+ *    onboarding fails, a retry reuses that employee instead of creating a
+ *    second one;
+ *  - the new employee is flagged setupPending (no salary / manager /
+ *    schedule yet) until HR completes the setup.
+ * If creating the employee fails, the claim is released (back to Offer).
  */
 const hire = async (
   id: string,
@@ -133,67 +181,69 @@ const hire = async (
   const job = await JobModel.findOne({ _id: candidate.jobId, ...inTenant(scope) }).lean();
   if (!job || !job.departmentId || !job.designationId) return { errorCode: "invalid_job", result: null };
 
-  const existingOnboarding = await onboardingService.getByCandidate(id, inTenant(scope));
-  if (existingOnboarding) {
-    return {
-      errorCode: "success",
-      result: { candidate: mapDbToDto(candidate), employeeId: existingOnboarding.employeeId || "", onboarding: existingOnboarding },
-    };
+  // Retry of a hire whose employee already exists: finish onboarding only.
+  if (candidate.stage === "Hired" && candidate.employeeId) {
+    const existing = await onboardingService.getByCandidate(id, inTenant(scope));
+    const onboarding =
+      existing ||
+      (
+        await onboardingService.create(
+          { employeeId: String(candidate.employeeId), candidateId: id, jobId: String(job._id), joiningDate: data.joiningDate },
+          scope,
+          createdBy
+        )
+      ).result;
+    return { errorCode: "success", result: { candidate: mapDbToDto(candidate), employeeId: String(candidate.employeeId), onboarding } };
   }
+  if (candidate.stage !== "Offer") return { errorCode: "not_at_offer", result: null };
 
-  // The job posting itself carries the designation/department the role was
-  // opened for — hiring can't put more people in a job than it has openings.
-  const hiredCount = await CandidateModel.countDocuments({
-    jobId: job._id,
-    stage: "Hired",
-    isDeleted: { $ne: true },
-  });
-  if (hiredCount >= (job.openings || 1)) {
-    return { errorCode: "positions_filled", result: null };
-  }
+  const hiredCount = await CandidateModel.countDocuments({ jobId: job._id, stage: "Hired", isDeleted: { $ne: true } });
+  if (hiredCount >= (job.openings || 1)) return { errorCode: "positions_filled", result: null };
 
-  const [first_name, ...rest] = (candidate.name || "").trim().split(/\s+/);
-  const employeeResult = await employeeService.create(
-    {
-      first_name: first_name || candidate.name || "New Hire",
-      last_name: rest.join(" ") || undefined,
-      email: candidate.email || undefined,
-      phone: candidate.phone || undefined,
-      departmentId: String(job.departmentId),
-      designationId: String(job.designationId),
-      joining_date: data.joiningDate || undefined,
-      status: "probation",
-    },
-    scope,
-    createdBy
+  const claimed = await CandidateModel.findOneAndUpdate(
+    { _id: candidate._id, stage: "Offer", employeeId: null },
+    { $set: { stage: "Hired" } },
+    { new: true }
   );
+  if (!claimed) return { errorCode: "not_at_offer", result: null };
 
-  if (employeeResult.errorCode !== "success" || !employeeResult.result) {
-    return { errorCode: employeeResult.errorCode, result: null };
+  let employeeId: string | null = null;
+  try {
+    const [first_name, ...rest] = (candidate.name || "").trim().split(/\s+/);
+    const employeeResult = await employeeService.create(
+      {
+        first_name: first_name || candidate.name || "New Hire",
+        last_name: rest.join(" ") || undefined,
+        email: candidate.email || undefined,
+        phone: candidate.phone || undefined,
+        departmentId: String(job.departmentId),
+        designationId: String(job.designationId),
+        joining_date: data.joiningDate || undefined,
+        status: "probation",
+      },
+      scope,
+      createdBy
+    );
+    if (employeeResult.errorCode !== "success" || !employeeResult.result) {
+      return { errorCode: employeeResult.errorCode as HireErrorCode, result: null };
+    }
+    employeeId = employeeResult.result.id;
+    await CandidateModel.updateOne({ _id: candidate._id }, { $set: { employeeId } });
+    await EmployeeModel.updateOne({ _id: employeeId }, { $set: { setupPending: true } });
+  } finally {
+    if (!employeeId) await CandidateModel.updateOne({ _id: candidate._id, stage: "Hired" }, { $set: { stage: "Offer" } });
   }
 
-  candidate.stage = "Hired";
-  await candidate.save();
   await jobService.closeIfPositionsFilled(String(job._id));
-
   const onboardingResult = await onboardingService.create(
-    {
-      employeeId: employeeResult.result.id,
-      candidateId: id,
-      jobId: candidate.jobId ? String(candidate.jobId) : undefined,
-      joiningDate: data.joiningDate,
-    },
+    { employeeId, candidateId: id, jobId: String(job._id), joiningDate: data.joiningDate },
     scope,
     createdBy
   );
-
+  const fresh = await CandidateModel.findById(candidate._id);
   return {
     errorCode: "success",
-    result: {
-      candidate: mapDbToDto(candidate),
-      employeeId: employeeResult.result.id,
-      onboarding: onboardingResult.result,
-    },
+    result: { candidate: mapDbToDto(fresh || claimed), employeeId, onboarding: onboardingResult.result },
   };
 };
 

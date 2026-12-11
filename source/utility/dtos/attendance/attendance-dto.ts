@@ -13,6 +13,10 @@ export interface attendanceDto {
   overtimeHours?: number | null;
   lateMinutes?: number | null;
   earlyLeaveMinutes?: number | null;
+  leaveId?: string | null;
+  leavePaid?: boolean | null;
+  lateApproved?: boolean | null;
+  earlyApproved?: boolean | null;
   notes?: string | null;
   adminId?: string | null;
   merchantId?: string | null;

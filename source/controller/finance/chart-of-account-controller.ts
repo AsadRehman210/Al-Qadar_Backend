@@ -35,6 +35,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search?: string;
       type?: string;
       status?: string;
+      rootOnly?: string;
+      excludeId?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
@@ -42,8 +44,10 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await chartOfAccountService.getAll(filter, page, limit, {
       search: query.search,
-      type: query.type,
-      status: query.status,
+      type: typeof query.type === "string" ? query.type : undefined,
+      status: typeof query.status === "string" ? query.status : undefined,
+      rootOnly: query.rootOnly === "true",
+      excludeId: typeof query.excludeId === "string" ? query.excludeId : undefined,
     });
 
     if (!result.result.length) {

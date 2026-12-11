@@ -76,7 +76,8 @@ export type EmployeeStatus =
   | "resigned"
   | "retired"
   | "terminated"
-  | "absconding";
+  | "absconding"
+  | "contract_ended";
 
 export interface IEmployeeModel extends Document {
   employeeCode?: string | null;
@@ -107,6 +108,12 @@ export interface IEmployeeModel extends Document {
   work_location?: string | null;
   employment_type?: "permanent" | "contract" | "trainee" | null;
   probation_end?: Date | null;
+  /** Every probation extension (old end -> new end), newest last. */
+  probationHistory?: { previousEnd?: Date | null; newEnd?: Date | null; reason?: string | null; by?: mongoose.Types.ObjectId | null; on?: Date | null }[];
+  confirmedOn?: Date | null;
+  confirmedBy?: mongoose.Types.ObjectId | null;
+  /** Hired from Recruitment and still missing salary setup. */
+  setupPending?: boolean | null;
   status?: EmployeeStatus | null;
   resignation_date?: Date | null;
   retirement_date?: Date | null;
@@ -242,9 +249,21 @@ const employeeSchema: Schema<IEmployeeModel> = new Schema(
       required: false,
     },
     probation_end: { type: Date, required: false },
+    probationHistory: {
+      type: [
+        new Schema(
+          { previousEnd: Date, newEnd: Date, reason: String, by: { type: Schema.Types.ObjectId, ref: "Account" }, on: Date },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    confirmedOn: { type: Date, default: null },
+    confirmedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    setupPending: { type: Boolean, default: false },
     status: {
       type: String,
-      enum: ["probation", "active", "resigned", "retired", "terminated", "absconding"],
+      enum: ["probation", "active", "resigned", "retired", "terminated", "absconding", "contract_ended"],
       default: "probation",
     },
     resignation_date: { type: Date, default: null },

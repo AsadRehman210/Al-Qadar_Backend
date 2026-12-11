@@ -16,7 +16,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const result = await departmentService.create(req.body, scope, resolveActorId(user));
 
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_CODE, Enums.ErrorCode.duplicate_entry));
     }
     if (result.errorCode === "invalid_hod") {
       return res.json(error(Messages.MSG_INVALID_HOD, Enums.ErrorCode.invalid_id));

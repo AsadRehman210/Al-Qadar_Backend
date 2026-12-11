@@ -3,10 +3,14 @@ import * as expenseService from "../../service/expense/expense-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
+    case "invalid_type":
+      return { message: Messages.MSG_EXPENSE_INVALID_TYPE, code: Enums.ErrorCode.failed };
+    case "future_date":
+      return { message: Messages.MSG_EXPENSE_FUTURE_DATE, code: Enums.ErrorCode.failed };
     case "invalid_employee":
       return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
     case "invalid_amount":
@@ -47,7 +51,7 @@ const managerApprove = async (req: Request, res: Response): Promise<Response> =>
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await expenseService.managerApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await expenseService.managerApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -63,7 +67,7 @@ const managerReject = async (req: Request, res: Response): Promise<Response> => 
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await expenseService.managerReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await expenseService.managerReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -79,7 +83,7 @@ const hrApprove = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await expenseService.hrApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await expenseService.hrApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -95,7 +99,7 @@ const hrReject = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await expenseService.hrReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await expenseService.hrReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

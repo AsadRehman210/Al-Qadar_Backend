@@ -17,6 +17,17 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_JOB_POSITIONS_FILLED, code: Enums.ErrorCode.failed };
     case "not_found":
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
+    case "job_closed":
+      return { message: Messages.MSG_JOB_NOT_OPEN, code: Enums.ErrorCode.failed };
+    case "duplicate_candidate":
+      return { message: Messages.MSG_CANDIDATE_DUPLICATE, code: Enums.ErrorCode.duplicate_entry };
+    case "invalid_stage":
+      return { message: Messages.MSG_CANDIDATE_INVALID_STAGE, code: Enums.ErrorCode.failed };
+    case "hire_via_endpoint":
+    case "not_at_offer":
+      return { message: Messages.MSG_CANDIDATE_HIRE_FROM_OFFER, code: Enums.ErrorCode.failed };
+    case "duplicate_entry":
+      return { message: Messages.MSG_DUPLICATE_ENTRY, code: Enums.ErrorCode.duplicate_entry };
     default:
       return { message: Messages.MSG_SOME_ERROR_OCCURED, code: Enums.ErrorCode.failed };
   }

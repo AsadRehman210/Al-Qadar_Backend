@@ -39,7 +39,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
 
     if (result.errorCode === Enums.ErrorCode.duplicate_entry) {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_EMAIL_PHONE, Enums.ErrorCode.duplicate_entry));
     }
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));

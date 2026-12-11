@@ -20,6 +20,8 @@ export interface RequestUser {
   isSubUser?: boolean;
   sub?: string | null;
   permissions?: string[];
+  // Sub-user session only: the Employee this login is linked to.
+  employeeId?: string | null;
 }
 
 /** Who actually clicked save: sub-user User id, otherwise the Account owner. */

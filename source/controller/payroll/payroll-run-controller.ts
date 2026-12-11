@@ -3,14 +3,25 @@ import * as payrollRunService from "../../service/payroll/payroll-run-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
-const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
+const errorMessageFor = (errorCode: string, negativeEmployees?: string[]): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
+    case "negative_net_pay":
+      return {
+        message: `${Messages.MSG_PAYROLL_NEGATIVE_NET}${negativeEmployees?.length ? ` ${negativeEmployees.join(", ")}` : ""}`,
+        code: Enums.ErrorCode.failed,
+      };
+    case "not_reversible":
+      return { message: Messages.MSG_PAYROLL_NOT_REVERSIBLE, code: Enums.ErrorCode.failed };
+    case "pf_already_withdrawn":
+      return { message: Messages.MSG_PAYROLL_PF_WITHDRAWN, code: Enums.ErrorCode.failed };
     case "no_employees":
       return { message: Messages.MSG_INVALID_DATA, code: Enums.ErrorCode.failed };
     case "duplicate_run":
       return { message: Messages.MSG_PAYROLL_DUPLICATE_RUN, code: Enums.ErrorCode.failed };
+    case "maker_checker":
+      return { message: Messages.MSG_MAKER_CHECKER, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_PAYROLL_STATUS, code: Enums.ErrorCode.failed };
     case "not_found":
@@ -29,13 +40,15 @@ const create = async (req: Request, res: Response): Promise<Response> => {
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await payrollRunService.create(req.body, scope, user.id);
+    const result = await payrollRunService.create(req.body, scope, resolveActorId(user));
 
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
-    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
+    return res.json(
+      success(Messages.MSG_SAVED, Enums.ErrorCode.success, { ...result.result, skippedEmployees: result.skippedEmployees || [] })
+    );
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
@@ -134,7 +147,7 @@ const recomputeLine = async (req: Request, res: Response): Promise<Response> => 
     const result = await payrollRunService.recomputeLine(req.params.id, req.params.employeeId, req.body || {}, filter, scope);
 
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -149,7 +162,7 @@ const submitForApproval = async (req: Request, res: Response): Promise<Response>
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await payrollRunService.submitForApproval(req.params.id, filter);
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -162,9 +175,9 @@ const approve = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await payrollRunService.approve(req.params.id, filter, user.id);
+    const result = await payrollRunService.approve(req.params.id, filter, resolveActorId(user));
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -179,7 +192,7 @@ const reject = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await payrollRunService.reject(req.params.id, filter, req.body?.reason);
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -194,7 +207,7 @@ const process_ = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await payrollRunService.process(req.params.id, filter);
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -207,7 +220,25 @@ const markAsPaid = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await payrollRunService.markAsPaid(req.params.id, filter, user.id);
+    const result = await payrollRunService.markAsPaid(req.params.id, filter, resolveActorId(user));
+    if (result.errorCode !== "success") {
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
+      return res.json(error(message, code));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const reverse = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    // Undoing a paid run is an audit event — it must say why.
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    if (!reason) return res.json(error("Enter the reason for this reversal", Enums.ErrorCode.failed));
+    const result = await payrollRunService.reverse(req.params.id, filter, resolveActorId(user), reason);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -224,7 +255,7 @@ const cancel = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await payrollRunService.cancel(req.params.id, filter);
     if (result.errorCode !== "success") {
-      const { message, code } = errorMessageFor(result.errorCode);
+      const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
@@ -233,4 +264,4 @@ const cancel = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, getSummary, get, getByEmployee, getAllEmployeesHistory, recomputeLine, submitForApproval, approve, reject, process_ as process, markAsPaid, cancel };
+export { create, getAll, getSummary, get, getByEmployee, getAllEmployeesHistory, recomputeLine, submitForApproval, approve, reject, process_ as process, markAsPaid, reverse, cancel };

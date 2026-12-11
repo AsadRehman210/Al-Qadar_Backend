@@ -16,7 +16,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const result = await warehouseService.create(req.body, scope, user.id);
 
     if (result.errorCode === "duplicate_code") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_CODE, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {

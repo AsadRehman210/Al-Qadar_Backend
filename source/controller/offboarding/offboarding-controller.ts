@@ -7,12 +7,26 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
+    case "before_last_working_day":
+      return { message: Messages.MSG_EXIT_BEFORE_LWD, code: Enums.ErrorCode.failed };
     case "invalid_employee":
       return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
     case "active_exit_exists":
       return { message: Messages.MSG_ACTIVE_EXIT_EXISTS, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_EXIT_STATUS, code: Enums.ErrorCode.failed };
+    case "invalid_amount":
+      return { message: Messages.MSG_INVALID_DATA, code: Enums.ErrorCode.failed };
+    case "pf_cut_required":
+      return { message: Messages.MSG_EXIT_PF_CUT_REQUIRED, code: Enums.ErrorCode.failed };
+    case "pf_cut_exceeds":
+      return { message: Messages.MSG_EXIT_PF_CUT_EXCEEDS, code: Enums.ErrorCode.failed };
+    case "clearance_locked":
+      return { message: Messages.MSG_EXIT_CLEARANCE_LOCKED, code: Enums.ErrorCode.failed };
+    case "assets_assigned":
+      return { message: Messages.MSG_EXIT_ASSETS_ASSIGNED, code: Enums.ErrorCode.failed };
+    case "finance_pending":
+      return { message: Messages.MSG_EXIT_FINANCE_PENDING, code: Enums.ErrorCode.failed };
     case "not_found":
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
     default:
@@ -71,6 +85,22 @@ const saveExitInterview = async (req: Request, res: Response): Promise<Response>
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await offboardingService.saveExitInterview(req.params.id, req.body, filter, user.id);
 
+    if (result.errorCode !== "success") {
+      const { message, code } = errorMessageFor(result.errorCode);
+      return res.json(error(message, code));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+// PATCH /exit/:id/notice { noticeServed, pfDeduction?, note? }
+const setNoticeDecision = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await offboardingService.setNoticeDecision(req.params.id, filter, req.body || {}, user.id);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -217,6 +247,7 @@ export {
   saveExitInterview,
   computeSettlement,
   markSettlementProcessed,
+  setNoticeDecision,
   cancelExit,
   getActiveForEmployee,
   getAll,

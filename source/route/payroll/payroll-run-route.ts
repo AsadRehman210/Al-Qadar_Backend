@@ -12,6 +12,7 @@ import {
   reject,
   process,
   markAsPaid,
+  reverse,
   cancel,
 } from "../../controller/payroll/payroll-run-controller";
 import { verifyToken } from "../../../middleware/auth";
@@ -36,6 +37,7 @@ payrollRunRoute
   .patch("/:id/reject", verifyToken, canWrite, reject)
   .patch("/:id/process", verifyToken, canWrite, process)
   .patch("/:id/mark-paid", verifyToken, canWrite, markAsPaid)
+  .patch("/:id/reverse", verifyToken, canWrite, reverse)
   .patch("/:id/cancel", verifyToken, canWrite, cancel);
 
 export default payrollRunRoute;

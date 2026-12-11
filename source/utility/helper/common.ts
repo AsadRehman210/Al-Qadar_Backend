@@ -32,6 +32,10 @@ const stripUnchangedUpdatedAt = (value: any, seen: Set<any> = new Set()): any =>
     const updatedTime = new Date(value.updatedAt).getTime();
     if (!Number.isNaN(createdTime) && createdTime === updatedTime) {
       delete value.updatedAt;
+      // The audit plugin also stamps updatedBy on insert; a never-updated
+      // record has no "updated by" either.
+      delete value.updatedBy;
+      delete value.updatedByName;
     }
   }
 
@@ -119,7 +123,53 @@ const successList = <T>(list: T[] = [], message: string, error_code: ErrorCode):
   return response;
 };
 
+/**
+ * Controllers wrap every handler in try/catch and report caught errors as
+ * `exception` (500). Most of those are really bad input that Mongoose rejected
+ * (a malformed id in the URL, an unknown enum value, an unparseable date, a
+ * unique-index clash), so map them here — once — to the client errors they are.
+ */
+const classifyException = (raw: unknown): { code: ErrorCode; message: string; detail: string } | null => {
+  const text = String((raw as { message?: string })?.message ?? raw ?? "");
+  if (/Cast to ObjectId failed/i.test(text)) {
+    return { code: ErrorCode.not_exist, message: message.Messages.MSG_NO_RECORD, detail: "Invalid id." };
+  }
+  if (/E11000 duplicate key/i.test(text)) {
+    const field = text.match(/index: \S*?_?(\w+)_1\s+dup key/)?.[1];
+    return {
+      code: ErrorCode.duplicate_entry,
+      message: message.Messages.MSG_DUPLICATE_ENTRY,
+      detail: field ? `Duplicate value for "${field}".` : "Duplicate value.",
+    };
+  }
+  const enumField = text.match(/`([^`]*)` is not a valid enum value for path `([^`]+)`/);
+  if (enumField) {
+    return { code: ErrorCode.failed, message: `Invalid value "${enumField[1]}" for ${enumField[2]}.`, detail: text };
+  }
+  const castField = text.match(/Cast to (\w+) failed for value .*? at path "([^"]+)"/);
+  if (castField) {
+    return { code: ErrorCode.failed, message: `Invalid ${castField[1].toLowerCase()} for ${castField[2]}.`, detail: text };
+  }
+  if (/validation failed/i.test(text)) {
+    return { code: ErrorCode.failed, message: message.Messages.MSG_INVALID_DATA, detail: text };
+  }
+  return null;
+};
+
 const error = (message: string, error_code: ErrorCode | ErrorCodeInternal, error?: any): ApiResponse => {
+  if (error_code === ErrorCode.exception && error) {
+    const mapped = classifyException(error);
+    if (mapped) {
+      const r: ApiResponse = createApiResponse();
+      r.error_code = mapped.code;
+      r.success = false;
+      r.status = HttpStatus.ok;
+      r.message = mapped.message;
+      r.result = null;
+      r.error_message = mapped.detail;
+      return r;
+    }
+  }
   const response: ApiResponse = createApiResponse();
   response.error_code = error_code;
   response.success = false;

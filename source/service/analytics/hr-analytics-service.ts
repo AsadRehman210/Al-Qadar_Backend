@@ -1,10 +1,9 @@
-import moment from "moment";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { DepartmentModel } from "../../model/department/department-model";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
-import { toDateOnly } from "../../utility/helper/date-only";
+import { toCalendarDate, calendarDayBounds, todayCalendarDate } from "../../utility/helper/date-only";
 import { employeeDto } from "../../utility/dtos/employee/employee-dto";
 import { mapDbListToDtoList } from "../../utility/mapper/employee/employee-mapper";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
@@ -14,13 +13,9 @@ import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
 // change (a stale KPI for at most this long, never wrong-tenant data).
 const CACHE_TTL_SECONDS = 30;
 
-// attendance-service.ts stores Attendance.date as `moment(date).startOf("day").toDate()`
-// — local-server-midnight, NOT toDateOnly()'s UTC-midnight. An exact-match
-// query has to use the same convention or it silently matches nothing.
-const attendanceDayBounds = (date?: string): { $gte: Date; $lte: Date } => {
-  const m = date ? moment(date) : moment();
-  return { $gte: m.clone().startOf("day").toDate(), $lte: m.clone().endOf("day").toDate() };
-};
+// Attendance dates are stored at UTC midnight of the calendar day
+// (see toCalendarDate), so a day's bounds are that UTC day.
+const attendanceDayBounds = (date?: string): { $gte: Date; $lte: Date } => calendarDayBounds(date);
 
 export interface HrOverview {
   totalEmployees: number;
@@ -55,7 +50,7 @@ const getOverviewImpl = async (
   options: { date?: string } = {}
 ): Promise<HrOverview> => {
   const activeFilter = { ...filter, isDeleted: { $ne: true } };
-  const attendanceDate = toDateOnly(options.date || new Date());
+  const attendanceDate = options.date ? toCalendarDate(options.date) : todayCalendarDate();
 
   const totalEmployees = await EmployeeModel.countDocuments(activeFilter);
   const activeEmployees = await EmployeeModel.countDocuments({ ...activeFilter, status: "active" });
@@ -145,8 +140,10 @@ const getAttendanceTrend = async (
   filter: Record<string, unknown>,
   days = 14
 ): Promise<AttendanceTrendPoint[]> => {
-  const end = toDateOnly(new Date());
-  const start = new Date(end);
+  // End of the trend window: today's end, so today's records are included.
+  const today = todayCalendarDate();
+  const end = new Date(today.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const start = new Date(today);
   start.setUTCDate(start.getUTCDate() - (days - 1));
 
   const grouped = await AttendanceModel.aggregate([

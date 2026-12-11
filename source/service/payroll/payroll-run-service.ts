@@ -1,19 +1,41 @@
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { PayrollRunModel, IPayrollRunModel, IPayrollLine } from "../../model/payroll/payroll-run-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { DesignationModel } from "../../model/designation/designation-model";
-import { SalaryModel } from "../../model/salary/salary-model";
+import { getSalaryForMonth } from "../salary/salary-service";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { AttendancePolicyModel } from "../../model/attendance/attendance-policy-model";
 import { LoanModel } from "../../model/loan/loan-model";
 import { PFPolicyModel } from "../../model/provident-fund/pf-policy-model";
-import { postContributionFromPayroll } from "../provident-fund/pf-service";
-import { markNextInstallmentsPaidFromPayroll } from "../loan/loan-service";
+import {
+  postContributionFromPayroll,
+  creditInterestForPayroll,
+  revertPayrollInterest,
+  interestCreditsOfRun,
+  PayrollInterestCredit,
+} from "../provident-fund/pf-service";
+import { PFContributionModel } from "../../model/provident-fund/pf-contribution-model";
+import {
+  markNextInstallmentsPaidFromPayroll,
+  revertPayrollInstallments,
+  payInstallmentsOnExit,
+  splitInstallment,
+  PaidInstallmentRef,
+} from "../loan/loan-service";
 import { payrollRunDto, payrollEmployeeHistoryDto } from "../../utility/dtos/payroll/payroll-run-dto";
 import { mapDbToDto, mapDbListToDtoList, mapLine } from "../../utility/mapper/payroll/payroll-run-mapper";
+import { lookupActorName } from "../../utility/helper/audit";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
-import { postAutoJournal } from "../finance/journal-service";
+import { postMultiLineJournal } from "../finance/journal-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { blockedByMakerChecker } from "../account/account-service";
+import { ExitModel } from "../../model/offboarding/exit-model";
+import { PFAccountModel } from "../../model/provident-fund/pf-account-model";
+import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
+import { loadHolidayKeys, eachDay, isWorkingDay, dateKey } from "../attendance/work-calendar";
+import { postMultiLineJournal as postReversal } from "../finance/journal-service";
 
 export interface PayrollRunListOptions {
   search?: string;
@@ -34,12 +56,36 @@ interface CreateRunInput {
   notes?: string;
 }
 
-type RunErrorCode = "success" | "not_found" | "no_employees" | "invalid_status" | "duplicate_run";
+type RunErrorCode =
+  | "success"
+  | "not_found"
+  | "no_employees"
+  | "invalid_status"
+  | "duplicate_run"
+  | "negative_net_pay"
+  | "not_reversible"
+  | "pf_already_withdrawn"
+  | "maker_checker";
 
 interface RunResult {
   errorCode: RunErrorCode;
   result: payrollRunDto | null;
+  /** Employees whose net pay came out negative (negative_net_pay). */
+  negativeEmployees?: string[];
+  /** Selected employees left out because they weren't employed in the month. */
+  skippedEmployees?: string[];
 }
+
+// Tenant decision: a run where anyone's net pay is negative is blocked —
+// someone must fix the deductions (loan, advance, etc.) first.
+const negativeNetNames = async (lines: IPayrollLine[]): Promise<string[]> => {
+  const bad = lines.filter((l) => (l.netPay || 0) < 0);
+  if (!bad.length) return [];
+  const emps = await EmployeeModel.find({ _id: { $in: bad.map((l) => l.employeeId) } })
+    .select("first_name last_name employeeCode")
+    .lean();
+  return emps.map((e) => `${e.first_name || ""} ${e.last_name || ""} (${e.employeeCode || ""})`.trim());
+};
 
 const inTenant = (scope: TenantScope) => ({
   adminId: scope.adminId,
@@ -47,102 +93,211 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
-const generateRunNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await PayrollRunModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `PR-${String(count + 1).padStart(4, "0")}`;
-};
+const generateRunNumber = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: PayrollRunModel, field: "runNumber", prefix: "PR-", pad: 4, scope });
 
 const findRun = async (id: string, filter: Record<string, unknown>): Promise<IPayrollRunModel | null> =>
   PayrollRunModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
 
-// Pulls basic/allowances from the employee's current Salary record, overtime
-// rate from their Designation, active Loan monthly deductions, PF employee/
-// employer contribution from the tenant's PF policy rate, and an attendance-
-// based deduction from real absent days that month — the same ingredients
-// the old fake-data calculator used, just sourced from the real collections
-// each of those modules now own instead of one disconnected formula.
+// The attendance policy in effect for the month (latest implementedDate
+// before the month ends) — not simply the current one.
+const getPolicyForMonth = async (month: string, scope: TenantScope) => {
+  const [y, m] = month.split("-").map(Number);
+  const monthEnd = new Date(Date.UTC(y, m || 1, 1));
+  return (
+    (await AttendancePolicyModel.findOne({ ...inTenant(scope), implementedDate: { $lt: monthEnd } })
+      .sort({ implementedDate: -1 })
+      .lean()) ||
+    (await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean())
+  );
+};
+
+const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const r2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+
+/**
+ * One employee's payroll line for `month` (HR audit Phase 3). Everything is
+ * read from the modules that own it:
+ *
+ *  - Salary in effect during the month (prorated across mid-month changes),
+ *    then prorated again to the days the person was actually EMPLOYED —
+ *    joining date and, for an exit in progress, the last working day.
+ *  - Attendance, day by day, over the employment window up to today, on the
+ *    employee's working days only (weekly schedule as of each day, minus
+ *    holidays):
+ *       no record ............ absent (tenant decision: missing = absent)
+ *       Absent ............... 1 day
+ *       Leave (unpaid type) .. 1 day;  paid leave / legacy Leave .. 0
+ *       Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ *       Present / Holiday .... 0
+ *    Deduction = days x (monthly basic / policy salaryCalculationDays).
+ *  - Late / early minutes beyond grace (already net of grace on the record)
+ *    x the policy's deductionPerMinute; a manager-approved late/early day is
+ *    excused when the policy says approval makes it a full day.
+ *  - Tax and PF from the Salary percentages on what was actually earned.
+ *  - Loans: only the installment actually DUE by month end, at its exact
+ *    amount, and only if still unpaid.
+ *
+ * Returns null for someone not employed at all during the month or not
+ * found — the caller leaves them out instead of writing a zero line.
+ */
 const computeLine = async (
   employeeId: mongoose.Types.ObjectId,
   month: string,
   scope: TenantScope,
   override: LineOverride = {}
-): Promise<IPayrollLine> => {
+): Promise<IPayrollLine | null> => {
   const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).lean();
-  // Match salary-service.getCurrent() exactly — effective_to: null is the
-  // one unambiguous "current" record. Sorting by effective_from and taking
-  // the top one isn't safe: every re-save from the Salary tab that doesn't
-  // change the effective date creates a new record with the SAME
-  // effective_from, and a sort tie-break isn't guaranteed to land on the
-  // actually-current (still-open) one.
-  const salary = await SalaryModel.findOne({ employeeId, ...inTenant(scope), effective_to: null }).lean();
+  if (!employee) return null;
+
+  const [y, m] = month.split("-").map(Number);
+  const monthStart = new Date(Date.UTC(y, (m || 1) - 1, 1));
+  const monthEnd = new Date(Date.UTC(y, m || 1, 1)); // exclusive
+  const lastDay = new Date(monthEnd.getTime() - DAY_MS);
+  const daysInMonth = Math.round((monthEnd.getTime() - monthStart.getTime()) / DAY_MS);
+
+  // Employment window inside the month.
+  const exit = await ExitModel.findOne({ employeeId, ...inTenant(scope), status: { $ne: "Cancelled" } })
+    .sort({ _id: -1 })
+    .select("lastWorkingDay")
+    .lean();
+  const exitDay = exit?.lastWorkingDay ? toCalendarDate(exit.lastWorkingDay) : null;
+  if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || "")) && !exitDay) return null;
+  const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
+  const windowStart = joined && joined > monthStart ? joined : monthStart;
+  const windowEnd = exitDay && exitDay < lastDay ? exitDay : lastDay;
+  if (windowStart > windowEnd) return null;
+  const employedDays = Math.round((windowEnd.getTime() - windowStart.getTime()) / DAY_MS) + 1;
+  const employedFactor = employedDays / daysInMonth;
+
+  const salary = await getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
   const designation = employee?.designationId
     ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
     : null;
-  const policy = await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean();
+  const policy = await getPolicyForMonth(month, scope);
+  const rules = policy?.rules || {};
 
-  const basic = salary?.basic_salary || 0;
-  const a = salary?.allowances;
-  const hra = a?.hra || 0;
-  const medical = a?.medical_allowance || 0;
-  const transport = a?.transport_allowance || 0;
-  const food = a?.food_allowance || 0;
-  const mobile = a?.mobile_allowance || 0;
-
-  const monthStart = new Date(`${month}-01T00:00:00.000Z`);
-  const monthEnd = new Date(monthStart);
-  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1);
+  const prorate = (v: number) => r2((Number(v) || 0) * employedFactor);
+  const basic = prorate(salary.basic);
+  const a = salary.allowances;
+  const hra = prorate(a.hra);
+  const medical = prorate(a.medical_allowance);
+  const transport = prorate(a.transport_allowance);
+  const food = prorate(a.food_allowance);
+  const mobile = prorate(a.mobile_allowance);
+  const travel = prorate(a.travel_allowance);
+  const otherAllowances = prorate(a.other_allowances);
 
   const monthAttendance = await AttendanceModel.find({
     employeeId,
     ...inTenant(scope),
-    date: { $gte: monthStart, $lt: monthEnd },
+    date: { $gte: windowStart, $lte: windowEnd },
   }).lean();
+  const byDay = new Map(monthAttendance.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
+
+  // Absence over the working days already past (future days can't be absent).
+  const today = todayCalendarDate();
+  const countUntil = windowEnd < today ? windowEnd : today;
+  let absentDays = 0;
+  let unpaidLeaveDays = 0;
+  let halfDays = 0;
+  if (windowStart <= countUntil) {
+    const holidays = await loadHolidayKeys(scope, windowStart, countUntil);
+    for (const day of eachDay(windowStart, countUntil)) {
+      if (!isWorkingDay(employee, day, holidays)) continue;
+      const rec = byDay.get(dateKey(day));
+      if (!rec) {
+        absentDays += 1;
+        continue;
+      }
+      if (rec.status === "Absent") absentDays += 1;
+      else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) unpaidLeaveDays += 1;
+      else if (rec.status === "Half-day") {
+        if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
+        if (rec.leaveId) unpaidLeaveDays += 0.5;
+        else halfDays += 1;
+      }
+    }
+  }
+
+  const salaryCalculationDays = policy?.salaryCalculationDays || 30;
+  const dailyRate = salaryCalculationDays ? salary.basic / salaryCalculationDays : 0;
+  const attendanceDeduction = r2((absentDays + unpaidLeaveDays + halfDays * 0.5) * dailyRate);
+
+  // Late / early beyond grace. A manager-approved day is excused when the
+  // policy turns approval into a full day.
+  let lateMinutes = 0;
+  if (!rules.alwaysPresent) {
+    for (const rec of monthAttendance) {
+      // Only Present days: a Half-day is already deducted as half a day, so
+      // its short hours must not be charged again as early leave.
+      if (rec.leaveId || rec.status !== "Present") continue;
+      const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
+      const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
+      if (!lateExcused) lateMinutes += rec.lateMinutes || 0;
+      if (!earlyExcused) lateMinutes += rec.earlyLeaveMinutes || 0;
+    }
+  }
+  const lateDeduction = r2(lateMinutes * (rules.deductionPerMinute || 0));
 
   const overtimeRate = designation?.overtimeRate || 0;
   const overtimeHours =
-    override.overtimeHours ?? monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0);
+    override.overtimeHours ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
   const overtime = Math.round(overtimeHours * overtimeRate);
 
   const bonus = override.bonus || 0;
   const arrears = override.arrears || 0;
-  const grossEarnings = basic + hra + medical + transport + food + mobile + overtime + bonus + arrears;
+  const grossEarnings = r2(basic + hra + medical + transport + food + mobile + travel + otherAllowances + overtime + bonus + arrears);
+  const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
 
-  // The employee's own PF contribution is whatever their Salary record says
-  // (entered as a % there, see Salary.jsx) — not a separate company-wide
-  // rate. The employer's side is a company-wide MULTIPLIER of that same
-  // amount (1 = match it, 0.5 = half, 2 = double, etc — see PFPolicy page),
-  // not an independent %-of-basic calculation.
+  // PF: the employee's Salary PF % of the basic actually earned this month
+  // (fixed amount from the Salary record when no % is set); employer share
+  // = that x the policy multiplier. A contribution already on file for this
+  // month (posted manually before the run) means PF for the month is done.
   const pfPolicy = await PFPolicyModel.findOne(inTenant(scope)).lean();
-  const pfPercentage = salary?.pf_percentage || 0;
+  const pfPercentage = salary.pf_percentage || 0;
   const pfEmployerMultiplier = pfPolicy?.employerContributionMultiplier ?? 1;
-  const pfEmployee = salary?.deductions?.provident_fund || 0;
+  const pfAlreadyPosted = await PFContributionModel.exists({ employeeId, month, adminId: scope.adminId, merchantId: scope.merchantId });
+  const pfEmployee = pfAlreadyPosted
+    ? 0
+    : pfPercentage > 0
+      ? Math.round((basic * pfPercentage) / 100)
+      : prorate(salary.deductions.provident_fund || 0);
   const pfEmployer = Math.round(pfEmployee * pfEmployerMultiplier);
 
+  // Tax: the Salary tax % of what was actually earned (fixed amount when no %).
+  const d = salary.deductions;
+  const incomeTax = salary.tax_percentage > 0 ? Math.round((Math.max(0, earned) * salary.tax_percentage) / 100) : prorate(d.tax || 0);
+  const insurance = prorate(d.insurance_deduction || 0);
+  const advance = prorate(d.advance_salary || 0);
+  const otherDeductions = prorate(d.other_deductions || 0);
+
+  // Loans: the earliest unpaid installment due by month end, per loan, at
+  // its exact amount (the last one differs from the standard EMI).
   const activeLoans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" }).lean();
-  const loanDeduction = activeLoans.reduce((sum, l) => sum + (l.monthlyDeduction || 0), 0);
+  const loanInstallments = [];
+  for (const loan of activeLoans) {
+    const due = (loan.emiSchedule || [])
+      .filter((row) => !row.paid && (!row.dueDate || new Date(row.dueDate) < monthEnd))
+      .sort((p, q) => (p.installmentNo || 0) - (q.installmentNo || 0))[0];
+    if (due) loanInstallments.push({ loanId: loan._id as mongoose.Types.ObjectId, installmentNo: due.installmentNo as number, amount: r2(due.emiAmount || 0) });
+  }
+  const loanDeduction = r2(loanInstallments.reduce((s, i) => s + i.amount, 0));
 
-  const d = salary?.deductions;
-  const incomeTax = d?.tax || 0;
-  const insurance = d?.insurance_deduction || 0;
-  const advance = d?.advance_salary || 0;
-  const otherDeductions = d?.other_deductions || 0;
-
-  const salaryCalculationDays = policy?.salaryCalculationDays || 30;
-  const absentDays = monthAttendance.filter((r) => r.status === "Absent").length;
-  const dailyRate = salaryCalculationDays ? basic / salaryCalculationDays : 0;
-  const attendanceDeduction = Math.round(absentDays * dailyRate);
-
-  const totalDeductions = pfEmployee + incomeTax + insurance + loanDeduction + advance + attendanceDeduction + otherDeductions;
-  const netPay = grossEarnings - totalDeductions;
-  const employerCost = grossEarnings + pfEmployer;
+  const totalDeductions = r2(pfEmployee + incomeTax + insurance + loanDeduction + advance + attendanceDeduction + lateDeduction + otherDeductions);
+  const netPay = r2(grossEarnings - totalDeductions);
+  const employerCost = r2(grossEarnings + pfEmployer);
 
   return {
     employeeId,
-    basic, hra, medical, transport, food, mobile,
+    basic, hra, medical, transport, food, mobile, travel, otherAllowances,
     overtimeHours, overtimeRate, overtime, bonus, arrears,
     grossEarnings,
     pfEmployee, pfEmployer, pfPercentage, pfEmployerMultiplier,
     incomeTax, insurance, loanDeduction, advance, attendanceDeduction, otherDeductions,
+    employedDays, daysInMonth, absentDays, unpaidLeaveDays, halfDays, lateMinutes, lateDeduction,
+    loanInstallments,
     totalDeductions,
     netPay,
     employerCost,
@@ -173,7 +328,7 @@ const hasOverlappingRun = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     month,
-    status: { $ne: "Cancelled" },
+    status: { $nin: ["Cancelled", "Reversed"] },
     "employees.employeeId": { $in: employeeIds.map((id) => new mongoose.Types.ObjectId(id)) },
   }).select("_id").lean();
   return Boolean(existing);
@@ -186,10 +341,26 @@ const create = async (data: CreateRunInput, scope: TenantScope, createdBy: strin
   }
 
   const lines: IPayrollLine[] = [];
+  const skippedIds: string[] = [];
   for (const id of data.employeeIds) {
+    if (!mongoose.Types.ObjectId.isValid(id)) continue;
     const line = await computeLine(new mongoose.Types.ObjectId(id), data.month, scope, data.overrides?.[id]);
-    lines.push(line);
+    // Unknown ids and people not employed during the month get no line
+    // (previously a zero line was written for them).
+    if (line) lines.push(line);
+    else skippedIds.push(id);
   }
+  // Tell HR who was left out (e.g. joined after the month) instead of dropping them silently.
+  const skippedEmployees = skippedIds.length
+    ? (
+        await EmployeeModel.find({ _id: { $in: skippedIds }, ...inTenant(scope) })
+          .select("first_name last_name employeeCode")
+          .lean()
+      ).map((e) => `${`${e.first_name || ""} ${e.last_name || ""}`.trim()}${e.employeeCode ? ` (${e.employeeCode})` : ""}`)
+    : [];
+  if (!lines.length) return { errorCode: "no_employees", result: null };
+  const negative = await negativeNetNames(lines);
+  if (negative.length) return { errorCode: "negative_net_pay", result: null, negativeEmployees: negative };
 
   const runNumber = await generateRunNumber(scope);
   const run = await PayrollRunModel.create({
@@ -204,7 +375,7 @@ const create = async (data: CreateRunInput, scope: TenantScope, createdBy: strin
     createdBy,
   });
 
-  return { errorCode: "success", result: mapDbToDto(run) };
+  return { errorCode: "success", result: mapDbToDto(run), skippedEmployees };
 };
 
 const recomputeLine = async (
@@ -219,6 +390,9 @@ const recomputeLine = async (
   if (run.status !== "Draft") return { errorCode: "invalid_status", result: null };
 
   const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, override);
+  if (!newLine) return { errorCode: "no_employees", result: null };
+  const negative = await negativeNetNames([newLine]);
+  if (negative.length) return { errorCode: "negative_net_pay", result: null, negativeEmployees: negative };
   run.employees = (run.employees || []).map((l) => (String(l.employeeId) === employeeId ? newLine : l));
   Object.assign(run, sumTotals(run.employees));
   await run.save();
@@ -238,6 +412,7 @@ const approve = async (id: string, filter: Record<string, unknown>, approverId: 
   const run = await findRun(id, filter);
   if (!run) return { errorCode: "not_found", result: null };
   if (run.status !== "Pending Approval") return { errorCode: "invalid_status", result: null };
+  if (await blockedByMakerChecker(run, run.createdBy, approverId)) return { errorCode: "maker_checker", result: null };
   run.status = "Approved";
   run.approvedBy = new mongoose.Types.ObjectId(approverId);
   run.approvedOn = new Date();
@@ -264,35 +439,156 @@ const process_ = async (id: string, filter: Record<string, unknown>): Promise<Ru
   return { errorCode: "success", result: mapDbToDto(run) };
 };
 
-const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<RunResult> => {
-  const run = await findRun(id, filter);
-  if (!run) return { errorCode: "not_found", result: null };
-  if (run.status !== "Processing" && run.status !== "Approved") return { errorCode: "invalid_status", result: null };
+const sumBy = (lines: IPayrollLine[], pick: (l: IPayrollLine) => number): number =>
+  Math.round(lines.reduce((s, l) => s + (Number(pick(l)) || 0), 0) * 100) / 100;
 
+/**
+ * The run's full accounting (HR audit A1/A2/A4) as ONE balanced entry —
+ * previously only `Dr 5000 / Cr 1010 = net` was posted, so tax, PF and loan
+ * recoveries never reached the GL:
+ *
+ *   Dr 5000 Salaries      gross earned (gross - attendance - late deductions)
+ *   Dr 5100 PF Expense    employer PF share
+ *     Cr 1010 Bank        net pay
+ *     Cr 2150 Tax Payable income tax withheld
+ *     Cr 2100 PF Payable  employee + employer PF
+ *     Cr 1200 Loans Rec.  principal of installments recovered
+ *     Cr 4200 Interest    interest of installments recovered
+ *     Cr 2160 Deductions  insurance / advance / other withholdings, plus any
+ *                         loan withholding no open installment absorbed
+ *
+ * Debits = gross - attendance + employer PF = credits, by construction of
+ * netPay in computeLine.
+ */
+const buildPayrollJournalLines = (lines: IPayrollLine[], paidInstallments: PaidInstallmentRef[]) => {
+  const earned = sumBy(lines, (l) => (l.grossEarnings || 0) - (l.attendanceDeduction || 0) - (l.lateDeduction || 0));
+  const pfEmployer = sumBy(lines, (l) => l.pfEmployer || 0);
+  const pfEmployee = sumBy(lines, (l) => l.pfEmployee || 0);
+  const net = sumBy(lines, (l) => l.netPay || 0);
+  const tax = sumBy(lines, (l) => l.incomeTax || 0);
+  const otherWithheld = sumBy(lines, (l) => (l.insurance || 0) + (l.advance || 0) + (l.otherDeductions || 0));
+  const loanWithheld = sumBy(lines, (l) => l.loanDeduction || 0);
+  const principal = Math.round(paidInstallments.reduce((s, p) => s + p.principal, 0) * 100) / 100;
+  const interest = Math.round(paidInstallments.reduce((s, p) => s + p.interest, 0) * 100) / 100;
+  // Withheld for a loan but no unpaid installment was left to apply it to
+  // (e.g. closed by hand after the run was computed) — owed back to the
+  // employee, so it is held as a liability rather than dropped.
+  const loanUnapplied = Math.max(0, Math.round((loanWithheld - principal - interest) * 100) / 100);
+  // An installment bigger than what was withheld (last-installment rounding)
+  // — the difference is recognised against salary expense so the entry
+  // stays balanced; it is at most a few cents/units.
+  const loanOverApplied = Math.max(0, Math.round((principal + interest - loanWithheld) * 100) / 100);
+
+  return [
+    { code: "5000", debit: earned + loanOverApplied },
+    { code: "5100", debit: pfEmployer },
+    { code: "1010", credit: net },
+    { code: "2150", credit: tax },
+    { code: "2100", credit: pfEmployee + pfEmployer },
+    { code: "1200", credit: principal },
+    { code: "4200", credit: interest },
+    { code: "2160", credit: otherWithheld + loanUnapplied },
+  ];
+};
+
+// Principal / interest for the installments a line recorded, read from the
+// loan schedule (the split isn't stored on the payroll line).
+const refsForInstallments = async (
+  items: { loanId?: unknown; installmentNo?: number | null }[]
+): Promise<PaidInstallmentRef[]> => {
+  const refs: PaidInstallmentRef[] = [];
+  for (const item of items) {
+    if (!item.loanId || !item.installmentNo) continue;
+    const loan = await LoanModel.findById(item.loanId).select("emiSchedule").lean();
+    const row = (loan?.emiSchedule || []).find((r) => r.installmentNo === item.installmentNo);
+    if (!row) continue;
+    refs.push({ loanId: String(item.loanId), installmentNo: item.installmentNo, ...splitInstallment(row) });
+  }
+  return refs;
+};
+
+const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<RunResult> => {
+  const before = await findRun(id, filter);
+  if (!before) return { errorCode: "not_found", result: null };
+  if (await blockedByMakerChecker(before, before.createdBy, actorId)) return { errorCode: "maker_checker", result: null };
+  const priorStatus = before.status;
   const now = new Date();
-  run.status = "Paid";
-  run.processedOn = now;
+  // Atomic claim — only one concurrent request can move the run to Paid,
+  // so the journal/PF/loan side effects below can never run twice.
+  const claim = await claimTransition<IPayrollRunModel>(
+    PayrollRunModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Processing", "Approved"],
+    { status: "Paid", processedOn: now }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const run = claim.doc;
+
+  const tenant = { adminId: run.adminId ? String(run.adminId) : null, merchantId: run.merchantId ? String(run.merchantId) : null };
+
+  // Loan installments are marked paid FIRST so the journal can credit 1200
+  // (principal) and 4200 (interest) with what was really settled — the
+  // atomic per-installment update means a concurrent manual repayment of
+  // the same installment can't also succeed. Reverted if the journal fails.
+  const paidInstallments: PaidInstallmentRef[] = [];
+  let postedLines: { code: string; debit?: number; credit?: number }[] = [];
+  let interestCredits: PayrollInterestCredit[] = [];
+  let journalPosted = false;
+  try {
+    for (const line of run.employees || []) {
+      if (!line.employeeId || !line.loanDeduction) continue;
+      if (line.loanInstallments?.length) {
+        // Exactly the installments this line withheld. One already paid by
+        // hand since the run was computed is skipped here — its withholding
+        // then lands in 2160 (owed back to the employee), never paid twice.
+        const refs = await refsForInstallments(line.loanInstallments);
+        paidInstallments.push(...(await payInstallmentsOnExit(refs, now)));
+      } else {
+        // Lines computed before installments were tracked per line.
+        paidInstallments.push(...(await markNextInstallmentsPaidFromPayroll(String(line.employeeId), now, tenant)));
+      }
+    }
+    postedLines = buildPayrollJournalLines(run.employees || [], paidInstallments);
+    // PF interest for the employees paid in THIS run (policy frequency:
+    // monthly = every run, yearly = December run), in the same journal so a
+    // reversal mirrors it.
+    const interest = await creditInterestForPayroll(
+      (run.employees || []).filter((l) => l.employeeId).map((l) => String(l.employeeId)),
+      run.month || "",
+      tenant,
+      actorId,
+      String(run._id)
+    );
+    interestCredits = interest.credits;
+    if (interest.total > 0) {
+      postedLines.push({ code: "5100", debit: interest.total }, { code: "2100", credit: interest.total });
+    }
+    await postMultiLineJournal({
+      tenant,
+      createdBy: actorId,
+      date: now,
+      memo: `Payroll Run ${run.runNumber || ""} (${run.month || ""})`,
+      lines: postedLines,
+    });
+    journalPosted = true;
+  } finally {
+    if (!journalPosted) {
+      await revertPayrollInterest(interestCredits);
+      await revertPayrollInstallments(paidInstallments);
+      await releaseTransition(PayrollRunModel, run._id, { status: priorStatus, processedOn: null });
+    }
+  }
+
   run.employees = (run.employees || []).map((l) => ({
     ...l,
     paymentStatus: "Paid" as const,
     paymentDate: now,
-    paymentRef: `PAY-${Math.floor(Math.random() * 90000 + 10000)}`,
+    paymentRef: `${run.runNumber || "PAY"}-${String(l.employeeId).slice(-6).toUpperCase()}`,
   }));
+  // Kept so the run can later be reversed exactly.
+  run.postedJournal = postedLines.map((l) => ({ code: l.code, debit: r2(l.debit || 0), credit: r2(l.credit || 0) }));
+  run.loanSettlements = paidInstallments.map((p) => ({ ...p }));
   await run.save();
-
-  const tenant = { adminId: run.adminId ? String(run.adminId) : null, merchantId: run.merchantId ? String(run.merchantId) : null };
-  if (run.totalNet) {
-    await postAutoJournal({
-      tenant,
-      createdBy: actorId,
-      date: now,
-      debitAccountCode: "5000",
-      creditAccountCode: "1010",
-      amount: run.totalNet,
-      ref: run.runNumber || "",
-      source: "Payroll Run",
-    });
-  }
 
   // Getting paid IS the PF contribution event — post one per employee so
   // the Employee Detail page's Provident Fund tab actually reflects this
@@ -311,26 +607,115 @@ const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: 
       tenant,
       actorId
     );
-
-    // Same idea for loans — a line with a loan deduction means payroll
-    // actually withheld that installment, so mark it paid (dated to today,
-    // when it was really paid) instead of leaving it on Pending until
-    // someone remembers to do it by hand on the Loan page.
-    if (line.loanDeduction) {
-      await markNextInstallmentsPaidFromPayroll(String(line.employeeId), now, tenant);
-    }
   }
 
   return { errorCode: "success", result: mapDbToDto(run) };
 };
 
-const cancel = async (id: string, filter: Record<string, unknown>): Promise<RunResult> => {
-  const run = await findRun(id, filter);
-  if (!run) return { errorCode: "not_found", result: null };
-  if (run.status === "Paid" || run.status === "Cancelled") return { errorCode: "invalid_status", result: null };
-  run.status = "Cancelled";
+/**
+ * Undo a Paid run (HR audit Phase 3) — previously the only way out of a
+ * mistake was a hand-written journal. Posts the exact mirror of the journal
+ * the run posted, takes back the PF contributions it credited and re-opens
+ * the loan installments it settled. The month can then be run again.
+ * Only runs paid with the stored split journal qualify (older net-only runs
+ * have nothing exact to mirror). Refused when an employee has already
+ * withdrawn the PF this run credited.
+ */
+const reverse = async (
+  id: string,
+  filter: Record<string, unknown>,
+  actorId: string,
+  reason?: string
+): Promise<RunResult> => {
+  const before = await findRun(id, filter);
+  if (!before) return { errorCode: "not_found", result: null };
+  if (before.status !== "Paid") return { errorCode: "invalid_status", result: null };
+  if (!before.postedJournal?.length) return { errorCode: "not_reversible", result: null };
+
+  const tenant = { adminId: before.adminId ? String(before.adminId) : null, merchantId: before.merchantId ? String(before.merchantId) : null };
+  const month = before.month || "";
+
+  // PF this run credited must still be in the accounts.
+  const pfRows = await PFContributionModel.find({
+    month,
+    status: "Payroll",
+    adminId: before.adminId,
+    merchantId: before.merchantId,
+    employeeId: { $in: (before.employees || []).map((l) => l.employeeId) },
+  }).lean();
+  const runInterest = await interestCreditsOfRun(String(before._id));
+  const takeBack = new Map<string, number>();
+  for (const row of pfRows) takeBack.set(String(row.employeeId), (row.totalContribution || 0));
+  for (const c of runInterest) takeBack.set(c.employeeId, (takeBack.get(c.employeeId) || 0) + c.amount);
+  for (const [employeeId, amount] of takeBack) {
+    const account = await PFAccountModel.findOne({ employeeId, adminId: before.adminId, merchantId: before.merchantId })
+      .select("currentBalance")
+      .lean();
+    if ((account?.currentBalance || 0) < amount - 0.005) return { errorCode: "pf_already_withdrawn", result: null };
+  }
+
+  const now = new Date();
+  const claim = await claimTransition<IPayrollRunModel>(
+    PayrollRunModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Paid"],
+    { status: "Reversed", reversedOn: now, reversedBy: new mongoose.Types.ObjectId(actorId), reversalReason: reason || null }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const run = claim.doc;
+
+  try {
+    await postReversal({
+      tenant,
+      createdBy: actorId,
+      date: now,
+      memo: `Reversal of Payroll Run ${run.runNumber || ""} (${month})`,
+      lines: (run.postedJournal || []).map((l) => ({ code: l.code || "", debit: l.credit || 0, credit: l.debit || 0 })),
+    });
+  } catch (err) {
+    await releaseTransition(PayrollRunModel, run._id, { status: "Paid", reversedOn: null, reversedBy: null, reversalReason: null });
+    throw err;
+  }
+
+  for (const row of pfRows) {
+    await PFAccountModel.updateOne(
+      { employeeId: row.employeeId, adminId: run.adminId, merchantId: run.merchantId },
+      {
+        $inc: {
+          currentBalance: -(row.totalContribution || 0),
+          totalEmployeeContrib: -(row.employeeContribution || 0),
+          totalEmployerContrib: -(row.employerContribution || 0),
+        },
+      }
+    );
+    await PFContributionModel.deleteOne({ _id: row._id });
+  }
+  await revertPayrollInterest(runInterest);
+  await revertPayrollInstallments(
+    (run.loanSettlements || []).map((s) => ({
+      loanId: String(s.loanId),
+      installmentNo: s.installmentNo || 0,
+      principal: s.principal || 0,
+      interest: s.interest || 0,
+    }))
+  );
+
+  run.employees = (run.employees || []).map((l) => ({ ...l, paymentStatus: "Reversed" as const }));
   await run.save();
   return { errorCode: "success", result: mapDbToDto(run) };
+};
+
+const cancel = async (id: string, filter: Record<string, unknown>): Promise<RunResult> => {
+  // Atomic so a cancel racing a markAsPaid can never overwrite "Paid" after
+  // its journal has already posted.
+  const claim = await claimTransition<IPayrollRunModel>(
+    PayrollRunModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Draft", "Pending Approval", "Approved", "Processing"],
+    { status: "Cancelled" }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  return { errorCode: "success", result: mapDbToDto(claim.doc) };
 };
 
 const getAll = async (
@@ -353,7 +738,10 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<payrollRunDto | null> => {
   const data = await findRun(id, filter);
-  return data ? mapDbToDto(data) : null;
+  if (!data) return null;
+  const dto = mapDbToDto(data) as payrollRunDto & { approvedByName?: string | null };
+  dto.approvedByName = dto.approvedBy ? await lookupActorName(String(dto.approvedBy)) : null;
+  return dto;
 };
 
 // One employee's line across every real payroll run that included them —
@@ -461,10 +849,13 @@ export {
   reject,
   process_ as process,
   markAsPaid,
+  reverse,
   cancel,
   getAll,
   getSummary,
   get,
   getByEmployee,
   getAllEmployeesHistory,
+  getPolicyForMonth,
+  buildPayrollJournalLines,
 };

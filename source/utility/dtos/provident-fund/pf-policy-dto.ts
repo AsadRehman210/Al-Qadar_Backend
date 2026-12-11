@@ -5,6 +5,7 @@ export interface pfPolicyHistoryEntryDto {
   minServiceMonths?: number | null;
   vestingYears?: number | null;
   interestRate?: number | null;
+  interestCreditFrequency?: string | null;
   effectiveFrom: Date;
 }
 
@@ -16,6 +17,7 @@ export interface pfPolicyDto {
   minServiceMonths?: number | null;
   vestingYears?: number | null;
   interestRate?: number | null;
+  interestCreditFrequency?: "monthly" | "yearly";
   policyHistory?: pfPolicyHistoryEntryDto[];
   adminId?: string | null;
   merchantId?: string | null;

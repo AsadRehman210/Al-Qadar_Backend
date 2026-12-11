@@ -12,6 +12,7 @@ const mapDbToDto = (dbModel: ICandidateModel): candidateDto => {
     experience: dbModel.experience || null,
     currentCompany: dbModel.currentCompany || null,
     stage: dbModel.stage || null,
+    employeeId: dbModel.employeeId ? String(dbModel.employeeId) : null,
     notes: dbModel.notes || null,
     interviewDate: dbModel.interviewDate || null,
     rating: dbModel.rating ?? null,

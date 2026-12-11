@@ -8,6 +8,8 @@ export interface ILeaveTypeModel extends Document {
   daysPerYear?: number | null;
   carryForward?: number | null;
   paid?: boolean | null;
+  /** Unused balance is paid out at final settlement (only if also paid). */
+  encashable?: boolean | null;
   requiresDocument?: boolean | null;
   minNoticeDays?: number | null;
   maxDaysAtOnce?: number | null;
@@ -27,6 +29,7 @@ const leaveTypeSchema: Schema<ILeaveTypeModel> = new Schema(
     daysPerYear: { type: Number, required: true, default: 0 },
     carryForward: { type: Number, default: 0 },
     paid: { type: Boolean, default: true },
+    encashable: { type: Boolean, default: true },
     requiresDocument: { type: Boolean, default: false },
     minNoticeDays: { type: Number, default: 0 },
     maxDaysAtOnce: { type: Number, default: 0 },

@@ -12,6 +12,11 @@ export interface IUserModel extends Document {
   // The sub-user's assigned Role (see role-model.ts). Exactly one; the
   // Account owner is the implicit "default user" and has no User row at all.
   roleId?: mongoose.Types.ObjectId | null;
+  // The Employee record this login belongs to (same tenant). Drives
+  // self-service: applying for yourself always goes through the
+  // manager -> HR chain, and the manager step can only be taken by the
+  // applicant's own manager (see middleware/approval-guard.ts).
+  employeeId?: mongoose.Types.ObjectId | null;
   status?: "active" | "inactive" | null;
   is_default_user?: boolean | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -54,6 +59,11 @@ const userSchema: Schema<IUserModel> = new Schema({
       type: String,
       enum: ["active", "inactive"],
       default: "active",
+    },
+    employeeId: {
+      type: Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
     },
     is_default_user: {
       type: Boolean,

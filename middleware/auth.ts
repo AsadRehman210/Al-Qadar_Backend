@@ -59,6 +59,8 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
             }
             const role = subUser.roleId as any;
             decoded.permissions = Array.isArray(role?.permissions) ? role.permissions : [];
+            // Re-read live too, so linking/unlinking an employee applies at once.
+            decoded.employeeId = subUser.employeeId ? String(subUser.employeeId) : null;
         }
     } catch (err: any) {
         res.json(error(messages.Messages.MSG_DB_CONNECTION_ERROR, Enums.ErrorCode.exception, err.message));

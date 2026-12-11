@@ -15,6 +15,7 @@ const mapDbToDto = (dbModel: IPFAccountModel): pfAccountDto => {
   totalEmployeeContrib: dbModel.totalEmployeeContrib ?? null,
   totalEmployerContrib: dbModel.totalEmployerContrib ?? null,
   totalWithdrawn: dbModel.totalWithdrawn ?? null,
+  totalInterest: dbModel.totalInterest ?? 0,
   status: dbModel.status || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,

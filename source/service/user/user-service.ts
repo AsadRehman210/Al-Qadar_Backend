@@ -4,6 +4,7 @@ import { ActivityFlag } from "../../utility/helper/constants/enum";
 import { userModel } from "../../model/user/user-model";
 import { roleModel } from "../../model/role/role-model";
 import { AccountModel } from "../../model/account/account-model";
+import { EmployeeModel } from "../../model/employee/employee-model";
 import { userDto } from "../../utility/dtos/user/user-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/user/user-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -21,11 +22,12 @@ interface UserInput {
   cnic?: string;
   password?: string;
   roleId?: string;
+  employeeId?: string | null;
   status?: "active" | "inactive";
 }
 
 interface UserResult {
-  errorCode: "success" | "updated" | "duplicate_entry" | "not_found" | "invalid" | "invalid_role";
+  errorCode: "success" | "updated" | "duplicate_entry" | "not_found" | "invalid" | "invalid_role" | "invalid_employee" | "employee_already_linked";
   result: userDto | null;
 }
 
@@ -58,6 +60,34 @@ const roleIsUsable = async (roleId: string, scope: Record<string, unknown>): Pro
   return Boolean(role);
 };
 
+// A login can be linked to at most one Employee of the SAME tenant, and an
+// Employee to at most one login — otherwise "my own request" is ambiguous.
+const checkEmployeeLink = async (
+  employeeId: string,
+  tenantFilter: Record<string, unknown>,
+  exceptUserId?: string
+): Promise<"ok" | "invalid_employee" | "employee_already_linked"> => {
+  if (!mongoose.isValidObjectId(employeeId)) return "invalid_employee";
+  const employee = await EmployeeModel.findOne({
+    _id: employeeId,
+    adminId: tenantFilter.adminId ?? null,
+    merchantId: tenantFilter.merchantId ?? null,
+    isDeleted: { $ne: true },
+  })
+    .select("_id")
+    .lean();
+  if (!employee) return "invalid_employee";
+  const clash = await userModel
+    .findOne({
+      employeeId,
+      ...NOT_DELETED,
+      ...(exceptUserId ? { _id: { $ne: exceptUserId } } : {}),
+    })
+    .select("_id")
+    .lean();
+  return clash ? "employee_already_linked" : "ok";
+};
+
 const create = async (data: UserInput, scope: TenantScope, createdBy: string): Promise<UserResult> => {
   const email = normalizeEmail(data.email);
   if (!email || !data.password || !data.first_name) {
@@ -71,6 +101,10 @@ const create = async (data: UserInput, scope: TenantScope, createdBy: string): P
   if (!data.roleId || !(await roleIsUsable(data.roleId, tenantFilter))) {
     return { errorCode: "invalid_role", result: null };
   }
+  if (data.employeeId) {
+    const link = await checkEmployeeLink(data.employeeId, tenantFilter);
+    if (link !== "ok") return { errorCode: link, result: null };
+  }
 
   const created = await userModel.create({
     _id: new mongoose.Types.ObjectId(),
@@ -82,6 +116,7 @@ const create = async (data: UserInput, scope: TenantScope, createdBy: string): P
     cnic: data.cnic || null,
     password: await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS),
     roleId: data.roleId,
+    employeeId: data.employeeId || null,
     status: data.status || "active",
     is_default_user: false,
     is_verified: 1,
@@ -167,6 +202,16 @@ const update = async (
       return { errorCode: "invalid_role", result: null };
     }
     payload.roleId = data.roleId;
+  }
+
+  if (data.employeeId !== undefined) {
+    if (data.employeeId) {
+      const link = await checkEmployeeLink(data.employeeId, { adminId: current.adminId ?? null, merchantId: current.merchantId ?? null }, id);
+      if (link !== "ok") return { errorCode: link, result: null };
+      payload.employeeId = data.employeeId;
+    } else {
+      payload.employeeId = null;
+    }
   }
 
   const updated = await userModel

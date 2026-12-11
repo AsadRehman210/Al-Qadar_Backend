@@ -16,6 +16,10 @@ export interface exitDto {
   exitType?: ExitType | null;
   reason?: string | null;
   noticePeriodDays?: number | null;
+  noticeServed?: boolean;
+  pfNoticeDeduction?: number | null;
+  noticeNote?: string | null;
+  noticeMarkedOn?: Date | null;
   resignationDate?: Date | null;
   lastWorkingDay?: Date | null;
   status?: ExitStatus | null;

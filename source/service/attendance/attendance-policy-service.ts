@@ -3,6 +3,7 @@ import { AttendancePolicyModel, IAttendancePolicyRules } from "../../model/atten
 import { attendancePolicyDto } from "../../utility/dtos/attendance/attendance-policy-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-policy-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { pickAllowed } from "../../utility/helper/pick";
 
 interface CreateAttendancePolicyInput {
   name: string;
@@ -82,7 +83,9 @@ const update = async (
   data: Partial<CreateAttendancePolicyInput>,
   filter: Record<string, unknown>
 ): Promise<AttendancePolicyResult> => {
-  const existing = await AttendancePolicyModel.findOne({ _id: id, ...filter }).select("endDate").lean();
+  const existing = await AttendancePolicyModel.findOne({ _id: id, ...filter })
+    .select("endDate implementedDate adminId merchantId")
+    .lean();
   if (!existing) {
     return { errorCode: "not_found", result: null };
   }
@@ -90,9 +93,36 @@ const update = async (
     return { errorCode: "is_historical", result: null };
   }
 
+  // endDate / tenant fields / createdBy are never client-editable.
+  const changes: Record<string, unknown> = pickAllowed(data, [
+    "name", "salaryCalculationDays", "notes", "rules", "implementedDate",
+  ] as const);
+
+  // Moving the current policy's start date must keep the history chain
+  // intact: still strictly after the previous policy's own start, and the
+  // previous policy's endDate follows it to the day before.
+  if (changes.implementedDate) {
+    const newStart = moment(changes.implementedDate as string);
+    if (!newStart.isValid()) return { errorCode: "invalid_implemented_date", result: null };
+    const previous = await AttendancePolicyModel.findOne({
+      adminId: existing.adminId,
+      merchantId: existing.merchantId,
+      _id: { $ne: id },
+      endDate: { $ne: null },
+    }).sort({ implementedDate: -1 });
+    if (previous) {
+      if (!newStart.isAfter(moment(previous.implementedDate), "day")) {
+        return { errorCode: "invalid_implemented_date", result: null };
+      }
+      previous.endDate = newStart.clone().subtract(1, "day").toDate();
+      await previous.save();
+    }
+    changes.implementedDate = newStart.toDate();
+  }
+
   const updated = await AttendancePolicyModel.findOneAndUpdate(
     { _id: id, ...filter },
-    { $set: data },
+    { $set: changes },
     { new: true }
   ).lean();
 

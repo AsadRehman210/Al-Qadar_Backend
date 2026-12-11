@@ -27,6 +27,14 @@ const mapDbToDto = (dbModel: IAppraisalModel): appraisalDto => ({
   status: dbModel.status || null,
   kpis: dbModel.kpis || [],
   overallRating: dbModel.overallRating ?? null,
+  salaryRevision: dbModel.salaryRevision
+    ? {
+        percent: dbModel.salaryRevision.percent ?? null,
+        oldBasic: dbModel.salaryRevision.oldBasic ?? null,
+        newBasic: dbModel.salaryRevision.newBasic ?? null,
+        effectiveFrom: dbModel.salaryRevision.effectiveFrom ?? null,
+      }
+    : null,
   submittedAt: dbModel.submittedAt || null,
   reviewStartedAt: dbModel.reviewStartedAt || null,
   finalizedAt: dbModel.finalizedAt || null,

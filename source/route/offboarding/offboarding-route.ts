@@ -5,6 +5,7 @@ import {
   saveExitInterview,
   computeSettlement,
   markSettlementProcessed,
+  setNoticeDecision,
   cancelExit,
   getActiveForEmployee,
   getAll,
@@ -32,6 +33,7 @@ offboardingRoute
   .patch("/:id/clearance/:section", verifyToken, canWrite, updateClearanceItem)
   .patch("/:id/exit-interview", verifyToken, canWrite, saveExitInterview)
   .patch("/:id/process-settlement", verifyToken, canWrite, markSettlementProcessed)
+  .patch("/:id/notice", verifyToken, canWrite, setNoticeDecision)
   .patch("/:id/cancel", verifyToken, canWrite, cancelExit);
 
 export default offboardingRoute;

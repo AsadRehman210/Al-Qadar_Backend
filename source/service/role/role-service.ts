@@ -6,6 +6,7 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/role/role-m
 import * as Enums from "../../utility/helper/constants/enum";
 import { isValidPermission } from "../../utility/helper/constants/permissions";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
+import { buildSearchCondition } from "../../utility/helper/list-query";
 
 interface RoleScope {
   adminId: string | null;
@@ -57,7 +58,7 @@ const create = async (data: RoleInput, scope: RoleScope, createdBy: string): Pro
     .findOne({
       adminId: scope.adminId,
       merchantId: scope.merchantId,
-      role_name: new RegExp(`^${data.role_name.trim()}$`, "i"),
+      role_name: new RegExp(`^${data.role_name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
       ...NOT_DELETED,
     })
     .select("_id")
@@ -87,9 +88,7 @@ const getAll = async (
 ): Promise<{ totalCount: number; result: roleDto[] }> => {
   const startIndex = (page - 1) * limit;
   const query: Record<string, unknown> = { ...filter, ...NOT_DELETED };
-  if (options.search) {
-    query.role_name = new RegExp(options.search.trim(), "i");
-  }
+  Object.assign(query, buildSearchCondition(options.search, ["role_name"]));
   if (options.status === "active" || options.status === "inactive") {
     query.status = options.status;
   }
@@ -107,6 +106,23 @@ const getActive = async (filter: Record<string, unknown>): Promise<roleDto[]> =>
     .sort({ role_name: 1 })
     .lean();
   return mapDbListToDtoList(data);
+};
+
+const getActivePaged = async (
+  filter: Record<string, unknown>,
+  page: number,
+  limit: number,
+  options: { search?: string } = {}
+): Promise<{ totalCount: number; result: roleDto[] }> => {
+  const query = { ...filter, ...NOT_DELETED, status: "active", ...buildSearchCondition(options.search, ["role_name"]) };
+  const data = await roleModel
+    .find(query)
+    .sort({ role_name: 1 })
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .lean();
+  const count = await roleModel.countDocuments(query);
+  return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<roleDto | null> => {
@@ -129,7 +145,7 @@ const update = async (
       .findOne({
         ...filter,
         _id: { $ne: id },
-        role_name: new RegExp(`^${data.role_name.trim()}$`, "i"),
+        role_name: new RegExp(`^${data.role_name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
         ...NOT_DELETED,
       })
       .select("_id")
@@ -169,4 +185,4 @@ const deleteByID = async (
   return { errorCode: "success" };
 };
 
-export { create, getAll, getActive, get, update, deleteByID };
+export { create, getAll, getActive, getActivePaged, get, update, deleteByID };

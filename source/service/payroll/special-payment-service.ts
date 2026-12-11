@@ -3,10 +3,13 @@ import { SpecialPaymentModel, ISpecialPaymentModel } from "../../model/payroll/s
 import { SpecialPaymentTypeModel } from "../../model/payroll/special-payment-type-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { SalaryModel } from "../../model/salary/salary-model";
+import { grossOf } from "../salary/salary-service";
 import { specialPaymentDto } from "../../utility/dtos/payroll/special-payment-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/payroll/special-payment-mapper";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { postAutoJournal } from "../finance/journal-service";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { blockedByMakerChecker } from "../account/account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 
 export interface SpecialPaymentListOptions {
@@ -26,7 +29,7 @@ interface CreateSpecialPaymentInput {
   notes?: string;
 }
 
-type SpErrorCode = "success" | "not_found" | "invalid_type" | "no_employees" | "invalid_status";
+type SpErrorCode = "success" | "not_found" | "invalid_type" | "no_employees" | "invalid_status" | "maker_checker";
 
 interface SpResult {
   errorCode: SpErrorCode;
@@ -45,19 +48,18 @@ const findPayment = async (id: string, filter: Record<string, unknown>): Promise
 // basic + the same allowance set Salary tracks, matching how gross pay is
 // computed everywhere else this session (Payroll Run does the same sum).
 const resolveGross = async (employeeId: mongoose.Types.ObjectId, scope: TenantScope): Promise<{ basic: number; gross: number }> => {
-  const salary = await SalaryModel.findOne({ employeeId, ...inTenant(scope) }).sort({ effective_from: -1 }).lean();
-  const basic = salary?.basic_salary || 0;
-  const a = salary?.allowances;
-  const gross =
-    basic +
-    (a?.hra || 0) +
-    (a?.medical_allowance || 0) +
-    (a?.transport_allowance || 0) +
-    (a?.food_allowance || 0) +
-    (a?.mobile_allowance || 0) +
-    (a?.travel_allowance || 0) +
-    (a?.other_allowances || 0);
-  return { basic, gross };
+  // The record in effect TODAY (latest effective_from on/before now; ties
+  // broken by newest _id) — sorting on effective_from alone picked an
+  // arbitrary record on ties and could pick a not-yet-effective raise.
+  const salary = await SalaryModel.findOne({
+    employeeId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    effective_from: { $lte: new Date() },
+  })
+    .sort({ effective_from: -1, _id: -1 })
+    .lean();
+  return { basic: Number(salary?.basic_salary) || 0, gross: grossOf(salary) };
 };
 
 const resolveAmount = (amountMode: string, amountValue: number, basic: number, gross: number): number => {
@@ -147,6 +149,7 @@ const approve = async (id: string, filter: Record<string, unknown>, approverId: 
   const payment = await findPayment(id, filter);
   if (!payment) return { errorCode: "not_found", result: null };
   if (payment.status !== "Pending Approval") return { errorCode: "invalid_status", result: null };
+  if (await blockedByMakerChecker(payment, payment.createdBy, approverId)) return { errorCode: "maker_checker", result: null };
   payment.status = "Approved";
   payment.approvedBy = new mongoose.Types.ObjectId(approverId);
   payment.approvedOn = new Date();
@@ -165,43 +168,54 @@ const reject = async (id: string, filter: Record<string, unknown>, reason?: stri
 };
 
 const markPaid = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<SpResult> => {
-  const payment = await findPayment(id, filter);
-  if (!payment) return { errorCode: "not_found", result: null };
-  if (payment.status !== "Approved") return { errorCode: "invalid_status", result: null };
-
-  payment.status = "Paid";
-  payment.paidOn = new Date();
-  payment.employees = (payment.employees || []).map((e) => ({ ...e, paymentStatus: "Paid" as const }));
-  await payment.save();
+  const before = await findPayment(id, filter);
+  if (!before) return { errorCode: "not_found", result: null };
+  if (await blockedByMakerChecker(before, before.createdBy, actorId)) return { errorCode: "maker_checker", result: null };
+  // Atomic claim — a double click can no longer post the journal twice.
+  const claim = await claimTransition<ISpecialPaymentModel>(
+    SpecialPaymentModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Approved"],
+    { status: "Paid", paidOn: new Date() }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const payment = claim.doc;
 
   // Same zero-guard Payroll Run's own markAsPaid already applies (`if
   // (run.totalNet)`) — without it, a zero-amount payment type still posted
   // a degenerate Dr 0 / Cr 0 journal entry.
   if (payment.totalAmount && payment.totalAmount > 0) {
-    await postAutoJournal({
-      tenant: { adminId: payment.adminId ? String(payment.adminId) : null, merchantId: payment.merchantId ? String(payment.merchantId) : null },
-      createdBy: actorId,
-      date: new Date(),
-      debitAccountCode: "5000",
-      creditAccountCode: "1010",
-      amount: payment.totalAmount || 0,
-      ref: payment.title || "",
-      source: "Special Payment",
-    });
+    try {
+      await postAutoJournal({
+        tenant: { adminId: payment.adminId ? String(payment.adminId) : null, merchantId: payment.merchantId ? String(payment.merchantId) : null },
+        createdBy: actorId,
+        date: new Date(),
+        debitAccountCode: "5000",
+        creditAccountCode: "1010",
+        amount: payment.totalAmount || 0,
+        ref: payment.title || "",
+        source: "Special Payment",
+      });
+    } catch (err) {
+      await releaseTransition(SpecialPaymentModel, payment._id, { status: "Approved", paidOn: null });
+      throw err;
+    }
   }
 
+  payment.employees = (payment.employees || []).map((e) => ({ ...e, paymentStatus: "Paid" as const }));
+  await payment.save();
   return { errorCode: "success", result: mapDbToDto(payment) };
 };
 
 const cancel = async (id: string, filter: Record<string, unknown>): Promise<SpResult> => {
-  const payment = await findPayment(id, filter);
-  if (!payment) return { errorCode: "not_found", result: null };
-  if (payment.status === "Paid" || payment.status === "Cancelled") {
-    return { errorCode: "invalid_status", result: null };
-  }
-  payment.status = "Cancelled";
-  await payment.save();
-  return { errorCode: "success", result: mapDbToDto(payment) };
+  const claim = await claimTransition<ISpecialPaymentModel>(
+    SpecialPaymentModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Draft", "Pending Approval", "Approved"],
+    { status: "Cancelled" }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  return { errorCode: "success", result: mapDbToDto(claim.doc) };
 };
 
 const getAll = async (

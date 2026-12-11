@@ -9,6 +9,7 @@ export interface candidateDto {
   experience?: string | null;
   currentCompany?: string | null;
   stage?: CandidateStage | null;
+  employeeId?: string | null;
   notes?: string | null;
   interviewDate?: Date | null;
   rating?: number | null;

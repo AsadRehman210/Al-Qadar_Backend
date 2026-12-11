@@ -74,6 +74,7 @@ const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?
   dto.is_super_admin = false;
   dto.permissions = Array.isArray(role?.permissions) ? role.permissions : [];
   dto.roleName = role?.role_name || null;
+  dto.employeeId = (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : null;
   return dto;
 };
 
@@ -212,6 +213,7 @@ const loginAsSubUser = async (
     adminId: parent.adminId || null,
     sub: String(user._id),
     isSubUser: true,
+    employeeId: user.employeeId ? String(user.employeeId) : null,
   });
 
   // Identity is the sub-user's; tenant/branding stays the parent Account.

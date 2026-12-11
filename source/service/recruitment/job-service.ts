@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import { JobModel } from "../../model/recruitment/job-model";
 import { DepartmentModel } from "../../model/department/department-model";
 import { DesignationModel } from "../../model/designation/designation-model";
@@ -5,6 +6,7 @@ import { CandidateModel } from "../../model/recruitment/candidate-model";
 import { jobDto } from "../../utility/dtos/recruitment/job-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/recruitment/job-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { stripProtected } from "../../utility/helper/pick";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { getTenantCurrency } from "../account/account-service";
 
@@ -15,6 +17,7 @@ export interface JobListOptions {
 }
 
 interface CreateJobInput {
+  status?: string;
   departmentId: string;
   designationId: string;
   openings?: number;
@@ -37,10 +40,8 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
-const generateJobCode = async (scope: TenantScope): Promise<string> => {
-  const count = await JobModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `JOB-${new Date().getFullYear()}-${String(count + 1).padStart(3, "0")}`;
-};
+const generateJobCode = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: JobModel, field: "jobCode", prefix: `JOB-${new Date().getFullYear()}-`, pad: 3, scope });
 
 const create = async (data: CreateJobInput, scope: TenantScope, createdBy: string): Promise<JobResult> => {
   const department = await DepartmentModel.findOne({ _id: data.departmentId, ...inTenant(scope) }).lean();
@@ -62,7 +63,8 @@ const create = async (data: CreateJobInput, scope: TenantScope, createdBy: strin
     departmentId: data.departmentId,
     designationId: data.designationId,
     openings: data.openings || 1,
-    status: "Open",
+    // The form lets HR post a job straight "On Hold" / "Closed" — honour it.
+    status: ["Open", "On Hold", "Closed"].includes(String(data.status)) ? data.status : "Open",
     deadline: data.deadline ? new Date(data.deadline) : null,
     salaryMin: designation.minSalary ?? 0,
     salaryMax: designation.maxSalary ?? 0,
@@ -150,7 +152,7 @@ const update = async (
   data: Partial<CreateJobInput> & { status?: string },
   filter: Record<string, unknown>
 ): Promise<JobResult> => {
-  const updatePayload: Record<string, unknown> = { ...data };
+  const updatePayload: Record<string, unknown> = stripProtected(data);
   // Currency is locked to the tenant's own account currency — never
   // updatable via this endpoint no matter what the client sends.
   delete updatePayload.currency;

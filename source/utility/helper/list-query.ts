@@ -21,6 +21,36 @@ export const buildSearchCondition = (
 };
 
 /**
+ * Like buildSearchCondition, plus a match on "<firstField> <lastField>" so a
+ * full-name search ("Ali Khan") finds the person — each field alone never
+ * contains the space-joined text.
+ */
+export const buildPersonSearchCondition = (
+  search: string | undefined | null,
+  fields: string[],
+  firstField = "first_name",
+  lastField = "last_name"
+): Record<string, unknown> => {
+  if (!search || !search.trim()) return {};
+  const pattern = escapeRegex(search.trim());
+  const regex = new RegExp(pattern, "i");
+  return {
+    $or: [
+      ...fields.map((field) => ({ [field]: regex })),
+      {
+        $expr: {
+          $regexMatch: {
+            input: { $concat: [{ $ifNull: [`$${firstField}`, ""] }, " ", { $ifNull: [`$${lastField}`, ""] }] },
+            regex: pattern,
+            options: "i",
+          },
+        },
+      },
+    ],
+  };
+};
+
+/**
  * Builds an exact-match condition for a set of `{queryField: dbField}`
  * pairs, skipping any that are absent/empty on the incoming query object.
  * Keeps controller/service getAll functions from repeating the same
@@ -53,4 +83,58 @@ export const buildExactFilters = (
     }
   });
   return conditions;
+};
+
+/**
+ * Search for records that belong to an employee (loans, expenses, requests…):
+ * matches the record's own reference fields OR the owning employee's name /
+ * code, so typing an employee's name in the list's search box finds their rows.
+ * `tenantFilter` keeps the employee lookup inside the caller's tenant.
+ */
+export const buildEmployeeOwnedSearch = async (
+  search: string | undefined | null,
+  ownFields: string[],
+  tenantFilter: Record<string, unknown>,
+  employeeField = "employeeId"
+): Promise<Record<string, unknown>> => {
+  if (!search || !search.trim()) return {};
+  // Lazy require: list-query is imported by models' services; avoid a cycle.
+  const { EmployeeModel } = require("../../model/employee/employee-model");
+  const tenant: Record<string, unknown> = {};
+  if (tenantFilter.adminId !== undefined) tenant.adminId = tenantFilter.adminId;
+  if (tenantFilter.merchantId !== undefined) tenant.merchantId = tenantFilter.merchantId;
+  const employees = await EmployeeModel.find({
+    ...tenant,
+    ...buildPersonSearchCondition(search, ["first_name", "last_name", "employeeCode"]),
+  })
+    .select("_id")
+    .limit(500)
+    .lean();
+  const regex = new RegExp(escapeRegex(search.trim()), "i");
+  return {
+    $or: [
+      ...ownFields.map((field) => ({ [field]: regex })),
+      ...(employees.length ? [{ [employeeField]: { $in: employees.map((e: { _id: unknown }) => e._id) } }] : []),
+    ],
+  };
+};
+
+/**
+ * Attaches `employeeCount` (current staff: active + probation) to each row of a
+ * department / designation list, counted in ONE aggregate for the page.
+ */
+export const withEmployeeCounts = async <T extends { id?: string | null }>(
+  rows: T[],
+  field: "departmentId" | "designationId"
+): Promise<(T & { employeeCount: number })[]> => {
+  if (!rows.length) return [];
+  const mongoose = require("mongoose");
+  const { EmployeeModel } = require("../../model/employee/employee-model");
+  const ids = rows.map((r) => r.id).filter(Boolean).map((id) => new mongoose.Types.ObjectId(String(id)));
+  const counts: { _id: unknown; n: number }[] = await EmployeeModel.aggregate([
+    { $match: { [field]: { $in: ids }, isDeleted: { $ne: true }, status: { $in: ["active", "probation"] } } },
+    { $group: { _id: "$" + field, n: { $sum: 1 } } },
+  ]);
+  const byId = new Map(counts.map((c) => [String(c._id), c.n]));
+  return rows.map((r) => ({ ...r, employeeCount: byId.get(String(r.id)) || 0 }));
 };

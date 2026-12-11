@@ -2,7 +2,7 @@ import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } fro
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
-import { TenantScope } from "../../utility/helper/tenant-scope";
+import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { assetDto } from "../../utility/dtos/asset/asset-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
@@ -888,6 +888,31 @@ const getDistinctLocations = async (filter: Record<string, unknown>): Promise<st
   return (locations as string[]).filter(Boolean).sort();
 };
 
+// Paginated + searchable variant for the location filter dropdown: one page
+// of distinct locations (alphabetical), plus how many distinct ones exist.
+const getDistinctLocationsPaged = async (
+  filter: Record<string, unknown>,
+  page: number,
+  limit: number,
+  search?: string
+): Promise<{ totalCount: number; result: string[] }> => {
+  const match: Record<string, unknown> = {
+    ...toAggregateFilter(filter),
+    location: { $nin: [null, ""] },
+    ...buildSearchCondition(search, ["location"]),
+  };
+  const [out] = await AssetModel.aggregate([
+    { $match: match },
+    { $group: { _id: "$location" } },
+    { $sort: { _id: 1 } },
+    { $facet: { rows: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: "n" }] } },
+  ]);
+  return {
+    totalCount: out?.total?.[0]?.n || 0,
+    result: (out?.rows || []).map((r: { _id: string }) => r._id),
+  };
+};
+
 export const createFromAssetPurchase = async (
   invoice: { id: string; purchaseNumber?: string | null; date?: Date | string | null },
   lines: {
@@ -1189,6 +1214,7 @@ export {
   removeDocument,
   dispose,
   getDistinctLocations,
+  getDistinctLocationsPaged,
   getSummary,
   postDepreciation,
   postAppreciation,

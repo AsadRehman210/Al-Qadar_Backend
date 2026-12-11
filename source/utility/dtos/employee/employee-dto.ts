@@ -32,6 +32,10 @@ export interface employeeDto {
   work_location?: string | null;
   employment_type?: string | null;
   probation_end?: Date | null;
+  probationHistory?: { previousEnd: Date | null; newEnd: Date | null; reason: string | null; on: Date | null }[];
+  confirmedOn?: Date | null;
+  setupPending?: boolean;
+  probationDue?: boolean;
   status?: EmployeeStatus | null;
   resignation_date?: Date | null;
   retirement_date?: Date | null;

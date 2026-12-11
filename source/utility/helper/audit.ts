@@ -58,6 +58,15 @@ const stampQuery = async function (this: Query<unknown, unknown>): Promise<void>
   if (!actor) return;
   const name = await lookupActorName(actor);
   this.set({ updatedBy: actor, updatedByName: name });
+
+  // An upsert that INSERTS creates the record, so it needs its creator too —
+  // otherwise upsert-created rows (attendance, policies, …) show no "Created By".
+  if ((this.getOptions() as { upsert?: boolean }).upsert) {
+    const u = (this.getUpdate() || {}) as Record<string, unknown>;
+    const onInsert = (u.$setOnInsert && typeof u.$setOnInsert === "object" ? u.$setOnInsert : {}) as Record<string, unknown>;
+    u.$setOnInsert = { ...onInsert, createdBy: actor, createdByName: name };
+    this.setUpdate(u);
+  }
 };
 
 // Adds updatedBy + denormalized names, and stamps them from the authenticated

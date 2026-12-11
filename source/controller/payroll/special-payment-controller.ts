@@ -3,7 +3,7 @@ import * as spService from "../../service/payroll/special-payment-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
@@ -11,6 +11,8 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_INVALID_SPECIAL_PAYMENT_TYPE, code: Enums.ErrorCode.invalid_id };
     case "no_employees":
       return { message: Messages.MSG_NO_ELIGIBLE_EMPLOYEES, code: Enums.ErrorCode.failed };
+    case "maker_checker":
+      return { message: Messages.MSG_MAKER_CHECKER, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_SPECIAL_PAYMENT_STATUS, code: Enums.ErrorCode.failed };
     case "not_found":
@@ -28,7 +30,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await spService.create(req.body, scope, user.id);
+    const result = await spService.create(req.body, scope, resolveActorId(user));
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -114,7 +116,7 @@ const approve = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await spService.approve(req.params.id, filter, user.id);
+    const result = await spService.approve(req.params.id, filter, resolveActorId(user));
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -144,7 +146,7 @@ const markPaid = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await spService.markPaid(req.params.id, filter, user.id);
+    const result = await spService.markPaid(req.params.id, filter, resolveActorId(user));
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));

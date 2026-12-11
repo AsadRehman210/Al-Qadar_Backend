@@ -37,9 +37,11 @@ const departmentSchema: Schema<IDepartmentModel> = new Schema(
   }
 );
 
+// Partial, not sparse: departmentCode is optional and a compound sparse index
+// would make a second code-less department collide on null.
 departmentSchema.index(
   { adminId: 1, merchantId: 1, departmentCode: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { departmentCode: { $type: "string" } }, name: "tenant_department_code_unique" }
 );
 
 // Serves department-service.ts's getAll list (tenant-scoped, sorted _id:-1).

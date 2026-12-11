@@ -32,6 +32,8 @@ export interface IAppraisalModel extends Document {
   submittedAt?: Date | null;
   reviewStartedAt?: Date | null;
   finalizedAt?: Date | null;
+  /** Increment applied when the appraisal was finalized (optional). */
+  salaryRevision?: { percent?: number | null; oldBasic?: number | null; newBasic?: number | null; effectiveFrom?: Date | null; salaryId?: mongoose.Types.ObjectId | null } | null;
   isDeleted?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -77,6 +79,13 @@ const appraisalSchema: Schema<IAppraisalModel> = new Schema(
     submittedAt: { type: Date, default: null },
     reviewStartedAt: { type: Date, default: null },
     finalizedAt: { type: Date, default: null },
+    salaryRevision: {
+      type: new Schema(
+        { percent: Number, oldBasic: Number, newBasic: Number, effectiveFrom: Date, salaryId: { type: Schema.Types.ObjectId, ref: "Salary" } },
+        { _id: false }
+      ),
+      default: null,
+    },
     isDeleted: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -91,7 +100,7 @@ const appraisalSchema: Schema<IAppraisalModel> = new Schema(
 // Serves performance-service.ts getAll (tenant-scoped, sorted _id:-1).
 appraisalSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
 // Serves appraisalNo lookup / uniqueness within a tenant year.
-appraisalSchema.index({ adminId: 1, merchantId: 1, appraisalNo: 1 });
+appraisalSchema.index({ adminId: 1, merchantId: 1, appraisalNo: 1 }, { unique: true });
 // Serves employee-scoped lists.
 appraisalSchema.index({ employeeId: 1, _id: -1 });
 

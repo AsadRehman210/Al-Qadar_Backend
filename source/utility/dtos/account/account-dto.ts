@@ -61,5 +61,7 @@ export interface accountDto {
   permissions?: string[];
   roleName?: string | null;
   userId?: string | null;
+  // Sub-user session only: the linked Employee (self-service identity).
+  employeeId?: string | null;
   tenant?: tenantDto | null;
 }

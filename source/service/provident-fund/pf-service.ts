@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { PFAccountModel, IPFAccountModel } from "../../model/provident-fund/pf-account-model";
 import { PFContributionModel } from "../../model/provident-fund/pf-contribution-model";
@@ -12,8 +13,11 @@ import { mapDbToDto as mapContributionToDto, mapDbListToDtoList as mapContributi
 import { mapDbToDto as mapWithdrawalToDto, mapDbListToDtoList as mapWithdrawalListToDtoList } from "../../utility/mapper/provident-fund/pf-withdrawal-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
-import { postAutoJournal } from "../finance/journal-service";
-import { getCurrent as getCurrentSalary } from "../salary/salary-service";
+import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { getSalaryForMonth } from "../salary/salary-service";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
+import { PFInterestCreditModel } from "../../model/provident-fund/pf-interest-credit-model";
 
 interface PostContributionInput {
   employeeId: string;
@@ -37,7 +41,11 @@ type PFErrorCode =
   | "no_current_salary"
   | "account_not_found"
   | "insufficient_balance"
-  | "invalid_status";
+  | "invalid_status"
+  | "covered_by_payroll"
+  | "zero_contribution"
+  | "min_service_not_met"
+  | "nothing_to_credit";
 
 interface PFResult<T> {
   errorCode: PFErrorCode;
@@ -58,10 +66,8 @@ const tenantOfDoc = (doc: { adminId?: mongoose.Types.ObjectId | null; merchantId
   merchantId: doc.merchantId ? String(doc.merchantId) : null,
 });
 
-const generatePfAccountNo = async (scope: TenantScope): Promise<string> => {
-  const count = await PFAccountModel.countDocuments(inTenant(scope));
-  return `PF-${String(count + 1).padStart(4, "0")}`;
-};
+const generatePfAccountNo = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: PFAccountModel, field: "pfAccountNo", prefix: "PF-", pad: 4, scope });
 
 // Never created directly by the client — found or lazily created the first
 // time a contribution is posted for that employee.
@@ -71,7 +77,14 @@ const findOrCreateAccount = async (
   createdBy: string
 ): Promise<IPFAccountModel> => {
   const existing = await PFAccountModel.findOne({ employeeId, ...inTenant(scope) });
-  if (existing) return existing;
+  if (existing) {
+    // Closed at a previous exit; a new contribution (rehire) reopens it.
+    if (existing.status === "Inactive") {
+      existing.status = "Active";
+      await existing.save();
+    }
+    return existing;
+  }
 
   const pfAccountNo = await generatePfAccountNo(scope);
   return PFAccountModel.create({
@@ -87,6 +100,25 @@ const findOrCreateAccount = async (
     createdBy,
   });
 };
+
+// Credits a contribution with a single $inc (never read-modify-write
+// save()), so it can't overwrite a concurrent withdrawal's debit.
+const creditAccount = async (
+  accountId: unknown,
+  employeeContribution: number,
+  employerContribution: number
+): Promise<IPFAccountModel | null> =>
+  PFAccountModel.findOneAndUpdate(
+    { _id: accountId },
+    {
+      $inc: {
+        currentBalance: round2(employeeContribution + employerContribution),
+        totalEmployeeContrib: employeeContribution,
+        totalEmployerContrib: employerContribution,
+      },
+    },
+    { new: true }
+  );
 
 const postContribution = async (
   data: PostContributionInput,
@@ -111,26 +143,45 @@ const postContribution = async (
     return { errorCode: "duplicate_contribution", result: null };
   }
 
-  let basic = data.basic;
-  if (basic === undefined || basic === null) {
-    const currentSalary = await getCurrentSalary(data.employeeId, inTenant(scope));
-    if (!currentSalary || !currentSalary.basic_salary) {
-      return { errorCode: "no_current_salary", result: null };
-    }
-    basic = currentSalary.basic_salary;
+  // A payroll run for this month already withholds (or will withhold) PF
+  // for this employee — a manual post as well would count the month twice.
+  const coveredByPayroll = await PayrollRunModel.exists({
+    month: data.month,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+    status: { $nin: ["Cancelled", "Reversed"] },
+    "employees.employeeId": data.employeeId,
+  });
+  if (coveredByPayroll) {
+    return { errorCode: "covered_by_payroll", result: null };
   }
 
-  const employeeContribution = round2((basic * (policy.employeeRate || 0)) / 100);
-  const employerContribution = round2((basic * (policy.employerRate || 0)) / 100);
+  // ONE formula for PF, the same one payroll uses (HR audit A5): the
+  // employee share is the employee's own Salary PF (pf_percentage of basic,
+  // defaulted from the policy's employee rate on the Salary form), and the
+  // employer share is that amount x the policy's employer multiplier.
+  // Previously this path used employeeRate/employerRate % of basic, so the
+  // same employee-month showed a different PF here than in payroll.
+  const salary = await getSalaryForMonth(data.employeeId, data.month, inTenant(scope));
+  if (!salary.found || !salary.basic) {
+    return { errorCode: "no_current_salary", result: null };
+  }
+  const pfPercentage = salary.pf_percentage || policy.employeeRate || 0;
+  const hasBasicOverride = data.basic !== undefined && data.basic !== null;
+  const basic = hasBasicOverride ? Number(data.basic) || 0 : salary.basic;
+  const employeeContribution = hasBasicOverride
+    ? round2((basic * pfPercentage) / 100)
+    : round2(salary.deductions.provident_fund || 0);
+  const employerContribution = round2(employeeContribution * (policy.employerContributionMultiplier ?? 1));
   const totalContribution = round2(employeeContribution + employerContribution);
+  if (!(totalContribution > 0)) {
+    return { errorCode: "zero_contribution", result: null };
+  }
 
-  const account = await findOrCreateAccount(data.employeeId, scope, actorId);
-  const newBalance = round2((account.currentBalance || 0) + totalContribution);
-
-  account.currentBalance = newBalance;
-  account.totalEmployeeContrib = round2((account.totalEmployeeContrib || 0) + employeeContribution);
-  account.totalEmployerContrib = round2((account.totalEmployerContrib || 0) + employerContribution);
-  await account.save();
+  const created = await findOrCreateAccount(data.employeeId, scope, actorId);
+  const account = (await creditAccount(created._id, employeeContribution, employerContribution)) || created;
+  const newBalance = round2(account.currentBalance || 0);
 
   const contribution = await PFContributionModel.create({
     employeeId: data.employeeId,
@@ -146,18 +197,21 @@ const postContribution = async (
     createdBy: actorId,
   });
 
-  // Only the employer's share is a fresh cash-facing movement for the
-  // business — the employee's share is already reflected as a payroll
-  // deduction in Salary.net_salary, not a new expense here.
-  await postAutoJournal({
+  // A manual post is outside payroll, so the employee's share was NOT
+  // withheld from any salary: it is received from the employee (bank). The
+  // whole contribution lands in 2100, keeping PF Payable equal to the PF
+  // sub-ledger — previously only the employer share reached 2100, so later
+  // withdrawals of the full balance drove 2100 negative.
+  await postMultiLineJournal({
     tenant: scope,
     createdBy: actorId,
     date: new Date(),
-    debitAccountCode: "5100",
-    creditAccountCode: "2100",
-    amount: employerContribution,
-    ref: `${account.pfAccountNo}-${data.month}`,
-    source: "Provident Fund Contribution",
+    memo: `Provident Fund Contribution ${account.pfAccountNo}-${data.month}`,
+    lines: [
+      { code: "5100", debit: employerContribution },
+      { code: "1010", debit: employeeContribution },
+      { code: "2100", credit: totalContribution },
+    ],
   });
 
   return { errorCode: "success", result: mapContributionToDto(contribution) };
@@ -181,17 +235,16 @@ const postContributionFromPayroll = async (
   scope: TenantScope,
   actorId: string
 ): Promise<void> => {
+  // Nothing withheld, nothing to record — a zero row used to block that
+  // month's manual adjustment as a "duplicate".
+  if (!(employeeContribution > 0) && !(employerContribution > 0)) return;
   const existingContribution = await PFContributionModel.findOne({ employeeId, month, ...inTenant(scope) }).lean();
   if (existingContribution) return;
 
   const totalContribution = round2(employeeContribution + employerContribution);
-  const account = await findOrCreateAccount(employeeId, scope, actorId);
-  const newBalance = round2((account.currentBalance || 0) + totalContribution);
-
-  account.currentBalance = newBalance;
-  account.totalEmployeeContrib = round2((account.totalEmployeeContrib || 0) + employeeContribution);
-  account.totalEmployerContrib = round2((account.totalEmployerContrib || 0) + employerContribution);
-  await account.save();
+  const created = await findOrCreateAccount(employeeId, scope, actorId);
+  const account = (await creditAccount(created._id, employeeContribution, employerContribution)) || created;
+  const newBalance = round2(account.currentBalance || 0);
 
   await PFContributionModel.create({
     employeeId,
@@ -210,6 +263,209 @@ const postContributionFromPayroll = async (
   });
 };
 
+export interface PfExitPreview {
+  balance: number;
+  vested: boolean;
+  vestedPayout: number;
+  forfeited: number;
+}
+
+const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000;
+
+/**
+ * What an exiting employee is owed from PF (HR audit A9). The employer's
+ * share is only paid out once the policy's vestingYears of service are
+ * complete; before that it is forfeited back to the company. The balance
+ * isn't tagged by source after withdrawals, so the employer part of what is
+ * left is taken pro-rata to lifetime employer vs employee contributions.
+ * An employee with no joining date on file is treated as vested rather than
+ * forfeiting money on a guess.
+ */
+const previewExitPayout = async (employeeId: string, lastWorkingDay: Date, scope: TenantScope): Promise<PfExitPreview> => {
+  const account = await PFAccountModel.findOne({ employeeId, ...inTenant(scope) }).lean();
+  const balance = round2(account?.currentBalance || 0);
+  if (!account || balance <= 0) return { balance: Math.max(0, balance), vested: true, vestedPayout: Math.max(0, balance), forfeited: 0 };
+
+  const policy = await PFPolicyModel.findOne(inTenant(scope)).lean();
+  const vestingYears = policy?.vestingYears || 0;
+  const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).select("joining_date").lean();
+  const joined = employee?.joining_date ? new Date(employee.joining_date) : null;
+  const vested = vestingYears <= 0 || !joined || (lastWorkingDay.getTime() - joined.getTime()) / YEAR_MS >= vestingYears;
+
+  const employeeTotal = account.totalEmployeeContrib || 0;
+  const employerTotal = account.totalEmployerContrib || 0;
+  const lifetime = employeeTotal + employerTotal;
+  const employerPart = lifetime > 0 ? round2((balance * employerTotal) / lifetime) : 0;
+  const forfeited = vested ? 0 : employerPart;
+  return { balance, vested, vestedPayout: round2(balance - forfeited), forfeited };
+};
+
+/**
+ * Applies a previewed exit payout to the PF sub-ledger only (the caller
+ * posts the journal): zeroes the account atomically — only if the balance is
+ * still the previewed one — records the payout as a Paid "Full" withdrawal,
+ * and rejects withdrawals still pending (there is nothing left to pay them
+ * from). Returns an undo for the caller to run if its journal fails.
+ */
+const applyExitPayout = async (
+  employeeId: string,
+  preview: PfExitPreview,
+  reason: string,
+  scope: TenantScope,
+  actorId: string
+): Promise<{ ok: boolean; revert: () => Promise<void> }> => {
+  const noop = async () => undefined;
+  if (preview.balance <= 0) return { ok: true, revert: noop };
+
+  const account = await PFAccountModel.findOneAndUpdate(
+    { employeeId, ...inTenant(scope), currentBalance: preview.balance },
+    // Fully settled on exit — the account is closed, not left "Active" at 0.
+    { $inc: { currentBalance: -preview.balance, totalWithdrawn: preview.vestedPayout }, $set: { status: "Inactive" } },
+    { new: true }
+  );
+  if (!account) return { ok: false, revert: noop };
+
+  const pending = await PFWithdrawalModel.find({ employeeId, ...inTenant(scope), status: { $in: ["Pending", "Approved"] } })
+    .select("_id status")
+    .lean();
+  if (pending.length) {
+    await PFWithdrawalModel.updateMany(
+      { _id: { $in: pending.map((w) => w._id) } },
+      { $set: { status: "Rejected", remarks: "Employee exited — PF settled in the final settlement." } }
+    );
+  }
+
+  const now = new Date();
+  const withdrawal =
+    preview.vestedPayout > 0
+      ? await PFWithdrawalModel.create({
+          employeeId,
+          amount: preview.vestedPayout,
+          reason,
+          type: "Full",
+          status: "Paid",
+          approvedBy: actorId,
+          approvedOn: now,
+          paidOn: now,
+          remarks: preview.forfeited > 0 ? `PF forfeited (vesting / notice period): ${preview.forfeited}` : null,
+          adminId: scope.adminId,
+          merchantId: scope.merchantId,
+          createdBy: actorId,
+        })
+      : null;
+
+  const revert = async () => {
+    await PFAccountModel.updateOne(
+      { _id: account._id },
+      { $inc: { currentBalance: preview.balance, totalWithdrawn: -preview.vestedPayout }, $set: { status: "Active" } }
+    );
+    if (withdrawal) await PFWithdrawalModel.deleteOne({ _id: withdrawal._id });
+    for (const w of pending) {
+      await PFWithdrawalModel.updateOne({ _id: w._id }, { $set: { status: w.status, remarks: null } });
+    }
+  };
+  return { ok: true, revert };
+};
+
+export interface PayrollInterestCredit {
+  creditId: string;
+  accountId: string;
+  employeeId: string;
+  amount: number;
+}
+
+/**
+ * PF interest, credited as part of a payroll payment (tenant decision): only
+ * employees paid in that run get it, on their PF balance as it stood before
+ * this run's contribution. The policy's interestCreditFrequency decides:
+ *   monthly -> every run, period = run month, interestRate / 12;
+ *   yearly  -> only the December run, period = the year, full interestRate.
+ * One credit per account+period (unique index), so a second run for the
+ * same month never pays interest twice. The caller (payroll markAsPaid)
+ * puts the total into the run's journal as Dr 5100 / Cr 2100, so a run
+ * reversal mirrors it automatically; revertPayrollInterest undoes the
+ * sub-ledger side.
+ */
+const creditInterestForPayroll = async (
+  employeeIds: string[],
+  month: string,
+  scope: TenantScope,
+  actorId: string,
+  payrollRunId: string
+): Promise<{ credits: PayrollInterestCredit[]; total: number }> => {
+  const credits: PayrollInterestCredit[] = [];
+  const policy = await PFPolicyModel.findOne(inTenant(scope)).lean();
+  const rate = policy?.interestRate || 0;
+  if (!policy || !(rate > 0) || !employeeIds.length) return { credits, total: 0 };
+  const frequency = policy.interestCreditFrequency === "monthly" ? "monthly" : "yearly";
+  if (frequency === "yearly" && !month.endsWith("-12")) return { credits, total: 0 };
+  const period = frequency === "monthly" ? month : month.slice(0, 4);
+  const periodRate = frequency === "monthly" ? rate / 12 : rate;
+
+  const accounts = await PFAccountModel.find({
+    ...inTenant(scope),
+    employeeId: { $in: employeeIds },
+    status: "Active",
+    currentBalance: { $gt: 0 },
+  }).lean();
+  try {
+    for (const acc of accounts) {
+      const amount = round2(((acc.currentBalance || 0) * periodRate) / 100);
+      if (!(amount > 0)) continue;
+      let credit;
+      try {
+        credit = await PFInterestCreditModel.create({
+          employeeId: acc.employeeId,
+          pfAccountId: acc._id,
+          period,
+          frequency,
+          rate: periodRate,
+          openingBalance: round2(acc.currentBalance || 0),
+          amount,
+          balanceAfter: round2((acc.currentBalance || 0) + amount),
+          payrollRunId,
+          adminId: scope.adminId,
+          merchantId: scope.merchantId,
+          createdBy: actorId,
+        });
+      } catch {
+        continue; // this period already credited for this account
+      }
+      await PFAccountModel.updateOne({ _id: acc._id }, { $inc: { currentBalance: amount, totalInterest: amount } });
+      credits.push({ creditId: String(credit._id), accountId: String(acc._id), employeeId: String(acc.employeeId), amount });
+    }
+  } catch (err) {
+    await revertPayrollInterest(credits);
+    throw err;
+  }
+  return { credits, total: round2(credits.reduce((s, c) => s + c.amount, 0)) };
+};
+
+/** Undo interest credits (failed payment, or a payroll run reversal). */
+const revertPayrollInterest = async (credits: PayrollInterestCredit[]): Promise<void> => {
+  for (const c of credits) {
+    const removed = await PFInterestCreditModel.deleteOne({ _id: c.creditId });
+    if (removed.deletedCount) {
+      await PFAccountModel.updateOne({ _id: c.accountId }, { $inc: { currentBalance: -c.amount, totalInterest: -c.amount } });
+    }
+  }
+};
+
+const interestCreditsOfRun = async (payrollRunId: string): Promise<PayrollInterestCredit[]> => {
+  const rows = await PFInterestCreditModel.find({ payrollRunId }).lean();
+  return rows.map((r) => ({
+    creditId: String(r._id),
+    accountId: String(r.pfAccountId),
+    employeeId: String(r.employeeId),
+    amount: r.amount || 0,
+  }));
+};
+
+const getInterestCredits = async (filter: Record<string, unknown>, employeeId?: string) =>
+  PFInterestCreditModel.find({ ...filter, ...(employeeId ? { employeeId } : {}) })
+    .sort({ period: -1, _id: -1 })
+    .lean();
+
 const applyWithdrawal = async (
   data: ApplyWithdrawalInput,
   scope: TenantScope,
@@ -222,6 +478,20 @@ const applyWithdrawal = async (
   const account = await PFAccountModel.findOne({ employeeId: data.employeeId, ...inTenant(scope) }).lean();
   if (!account) {
     return { errorCode: "account_not_found", result: null };
+  }
+
+  // The policy's minimum service before any withdrawal (stored, never
+  // checked before). Exits are settled through the final settlement, not here.
+  const policy = await PFPolicyModel.findOne(inTenant(scope)).select("minServiceMonths").lean();
+  const minMonths = policy?.minServiceMonths || 0;
+  if (minMonths > 0) {
+    const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).select("joining_date").lean();
+    if (employee?.joining_date) {
+      const joined = new Date(employee.joining_date);
+      const now = new Date();
+      const months = (now.getUTCFullYear() - joined.getUTCFullYear()) * 12 + (now.getUTCMonth() - joined.getUTCMonth()) - (now.getUTCDate() < joined.getUTCDate() ? 1 : 0);
+      if (months < minMonths) return { errorCode: "min_service_not_met", result: null };
+    }
   }
 
   const balance = account.currentBalance || 0;
@@ -289,36 +559,52 @@ const markWithdrawalPaid = async (
   filter: Record<string, unknown>,
   actorId: string
 ): Promise<PFResult<pfWithdrawalDto>> => {
-  const withdrawal = await findWithdrawal(id, filter);
-  if (!withdrawal) return { errorCode: "not_found", result: null };
-  if (withdrawal.status !== "Approved") return { errorCode: "invalid_status", result: null };
-
-  const account = await PFAccountModel.findOne({
+  // 1) Atomic claim of the withdrawal itself (Approved -> Paid).
+  const claim = await claimTransition<IPFWithdrawalModel>(
+    PFWithdrawalModel,
+    { _id: id, ...filter },
+    ["Approved"],
+    { status: "Paid", paidOn: new Date() }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const withdrawal = claim.doc;
+  const amount = withdrawal.amount || 0;
+  const accountQuery = {
     employeeId: withdrawal.employeeId,
     adminId: withdrawal.adminId,
     merchantId: withdrawal.merchantId,
-  });
-  if (!account) return { errorCode: "account_not_found", result: null };
+  };
 
-  const amount = withdrawal.amount || 0;
-  account.currentBalance = round2((account.currentBalance || 0) - amount);
-  account.totalWithdrawn = round2((account.totalWithdrawn || 0) + amount);
-  await account.save();
+  // 2) Debit the PF balance atomically, and only if it still covers the
+  // amount — several approved withdrawals together can no longer drive the
+  // balance negative (the check at apply time alone was not enough).
+  const account = await PFAccountModel.findOneAndUpdate(
+    { ...accountQuery, currentBalance: { $gte: amount } },
+    { $inc: { currentBalance: -amount, totalWithdrawn: amount } },
+    { new: true }
+  );
+  if (!account) {
+    await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });
+    const exists = await PFAccountModel.exists(accountQuery);
+    return { errorCode: exists ? "insufficient_balance" : "account_not_found", result: null };
+  }
 
-  withdrawal.status = "Paid";
-  withdrawal.paidOn = new Date();
-  await withdrawal.save();
-
-  await postAutoJournal({
-    tenant: tenantOfDoc(withdrawal),
-    createdBy: actorId,
-    date: new Date(),
-    debitAccountCode: "2100",
-    creditAccountCode: "1010",
-    amount,
-    ref: account.pfAccountNo || "",
-    source: "Provident Fund Withdrawal",
-  });
+  try {
+    await postAutoJournal({
+      tenant: tenantOfDoc(withdrawal),
+      createdBy: actorId,
+      date: new Date(),
+      debitAccountCode: "2100",
+      creditAccountCode: "1010",
+      amount,
+      ref: account.pfAccountNo || "",
+      source: "Provident Fund Withdrawal",
+    });
+  } catch (err) {
+    await PFAccountModel.updateOne({ _id: account._id }, { $inc: { currentBalance: amount, totalWithdrawn: -amount } });
+    await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });
+    throw err;
+  }
 
   return { errorCode: "success", result: mapWithdrawalToDto(withdrawal) };
 };
@@ -427,6 +713,12 @@ export {
   approveWithdrawal,
   rejectWithdrawal,
   markWithdrawalPaid,
+  previewExitPayout,
+  applyExitPayout,
+  creditInterestForPayroll,
+  revertPayrollInterest,
+  interestCreditsOfRun,
+  getInterestCredits,
   getAccountByEmployee,
   getAllAccounts,
   getAccountsSummary,

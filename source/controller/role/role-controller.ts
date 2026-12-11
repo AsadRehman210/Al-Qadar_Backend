@@ -15,7 +15,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_SUCCESS, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
@@ -45,6 +45,17 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
 const getActive = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
+    const query = req.query as { page?: string; limit?: string; search?: string };
+    // Paginated + searchable when the caller asks for a page (role picker
+    // dropdowns); the plain call still returns every active role.
+    if (query.page || query.limit) {
+      const page = !query.page || isNaN(Number(query.page)) ? 1 : Math.max(1, Number(query.page));
+      const limit = !query.limit || isNaN(Number(query.limit)) ? 50 : Math.max(1, Number(query.limit));
+      const result = await roleService.getActivePaged(buildOwnerScopeFilter(user), page, limit, {
+        search: typeof query.search === "string" ? query.search : undefined,
+      });
+      return res.json(pagination(result.result, result.totalCount, page, limit));
+    }
     const result = await roleService.getActive(buildOwnerScopeFilter(user));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
@@ -74,7 +85,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {

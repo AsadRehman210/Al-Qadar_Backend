@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { ChartOfAccountModel, ChartOfAccountType } from "../../model/finance/chart-of-account-model";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -25,8 +26,13 @@ const seedDefaultChartOfAccounts = async (tenant: TenantScope, createdBy: string
 
 export interface ChartOfAccountListOptions {
   search?: string;
+  /** One type, or a comma-separated list (e.g. "Revenue,Expense"). */
   type?: string;
   status?: string;
+  /** Only top-level accounts (no parent) — parent-account picker. */
+  rootOnly?: boolean;
+  /** Leave this account out (an account can't be its own parent / contra). */
+  excludeId?: string;
 }
 
 interface CreateChartOfAccountInput {
@@ -82,7 +88,16 @@ const getAll = async (
   const query = {
     ...filter,
     ...buildSearchCondition(options.search, ["code", "name"]),
-    ...buildExactFilters(options as Record<string, unknown>, { type: "type", status: "status" }),
+    ...buildExactFilters({ status: typeof options.status === "string" ? options.status : undefined }, { status: "status" }),
+    ...(() => {
+      const types = typeof options.type === "string" ? options.type.split(",").map((x) => x.trim()).filter(Boolean) : [];
+      if (!types.length) return {};
+      return { type: types.length === 1 ? types[0] : { $in: types } };
+    })(),
+    ...(options.rootOnly ? { parentId: null } : {}),
+    ...(typeof options.excludeId === "string" && mongoose.Types.ObjectId.isValid(options.excludeId)
+      ? { _id: { $ne: new mongoose.Types.ObjectId(options.excludeId) } }
+      : {}),
   };
 
   const data = await ChartOfAccountModel.find(query)

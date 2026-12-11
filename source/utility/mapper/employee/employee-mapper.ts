@@ -47,6 +47,17 @@ const mapDbToDto = (dbModel: IEmployeeModel): employeeDto => {
     work_location: dbModel.work_location || null,
     employment_type: dbModel.employment_type || null,
     probation_end: dbModel.probation_end || null,
+    probationHistory: (dbModel.probationHistory || []).map((h) => ({
+      previousEnd: h.previousEnd || null,
+      newEnd: h.newEnd || null,
+      reason: h.reason || null,
+      on: h.on || null,
+    })),
+    confirmedOn: dbModel.confirmedOn || null,
+    setupPending: Boolean(dbModel.setupPending),
+    // Probation end date passed and still on probation — HR must confirm
+    // or extend (it never ends on its own).
+    probationDue: dbModel.status === "probation" && Boolean(dbModel.probation_end) && new Date(dbModel.probation_end as Date) <= new Date(),
     status: dbModel.status || null,
     resignation_date: dbModel.resignation_date || null,
     retirement_date: dbModel.retirement_date || null,

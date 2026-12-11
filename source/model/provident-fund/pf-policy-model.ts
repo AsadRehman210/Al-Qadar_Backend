@@ -11,6 +11,8 @@ export interface IPFPolicySnapshot {
   minServiceMonths?: number | null;
   vestingYears?: number | null;
   interestRate?: number | null;
+  /** How often interestRate (annual %) is credited — company policy. */
+  interestCreditFrequency?: "monthly" | "yearly" | null;
 }
 
 // A past policy and the date it stopped being current — appended to
@@ -38,6 +40,7 @@ const pfPolicyHistorySchema = new Schema<IPFPolicyHistoryEntry>(
     minServiceMonths: { type: Number },
     vestingYears: { type: Number },
     interestRate: { type: Number },
+    interestCreditFrequency: { type: String },
     effectiveFrom: { type: Date, required: true },
   },
   { _id: false }
@@ -51,6 +54,7 @@ const pfPolicySchema: Schema<IPFPolicyModel> = new Schema(
     minServiceMonths: { type: Number, default: 0 },
     vestingYears: { type: Number, default: 0 },
     interestRate: { type: Number, default: 0 },
+    interestCreditFrequency: { type: String, enum: ["monthly", "yearly"], default: "yearly" },
     policyHistory: { type: [pfPolicyHistorySchema], default: [] },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

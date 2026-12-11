@@ -8,6 +8,7 @@ export interface IPFAccountModel extends Document {
   totalEmployeeContrib?: number | null;
   totalEmployerContrib?: number | null;
   totalWithdrawn?: number | null;
+  totalInterest?: number | null;
   status?: "Active" | "Inactive" | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -26,6 +27,7 @@ const pfAccountSchema: Schema<IPFAccountModel> = new Schema(
     totalEmployeeContrib: { type: Number, default: 0 },
     totalEmployerContrib: { type: Number, default: 0 },
     totalWithdrawn: { type: Number, default: 0 },
+    totalInterest: { type: Number, default: 0 },
     status: { type: String, enum: ["Active", "Inactive"], default: "Active" },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -38,6 +40,7 @@ const pfAccountSchema: Schema<IPFAccountModel> = new Schema(
 );
 
 pfAccountSchema.index({ adminId: 1, merchantId: 1, employeeId: 1 }, { unique: true });
+pfAccountSchema.index({ adminId: 1, merchantId: 1, pfAccountNo: 1 }, { unique: true });
 
 pfAccountSchema.plugin(auditPlugin);
 

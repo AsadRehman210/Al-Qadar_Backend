@@ -284,6 +284,15 @@ export const permissionForRoute = (method: string, path: string): string | null 
     return group.status || group.edit || group.view || null;
   }
 
+  // Approval steps (…/approve, …/reject, …/manager-approve, …/hr-reject, …)
+  // need the module's dedicated `.approve` key when it has one — previously
+  // they fell through to `.edit`, so the "Approve Leave/Loan/…" permission
+  // shown on the Roles screen gated nothing.
+  const isApprovalPath = /\/(manager-|hr-)?(approve|reject)(\/|$)/.test(path);
+  if (isApprovalPath && method.toUpperCase() === "PATCH" && group.approve) {
+    return group.approve;
+  }
+
   const action = entry.viewOnly ? "view" : METHOD_ACTION[method.toUpperCase()] || "view";
   return group[action] || group.view || null;
 };

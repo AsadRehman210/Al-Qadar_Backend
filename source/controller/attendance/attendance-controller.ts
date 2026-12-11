@@ -5,6 +5,29 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
+const attendanceError = (errorCode: string): { message: string; code: Enums.ErrorCode } | null => {
+  switch (errorCode) {
+    case "already_marked":
+      return { message: Messages.MSG_ATTENDANCE_ALREADY_MARKED, code: Enums.ErrorCode.duplicate_entry };
+    case "invalid_employee":
+      return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
+    case "not_found":
+      return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
+    case "future_date":
+      return { message: Messages.MSG_ATTENDANCE_FUTURE_DATE, code: Enums.ErrorCode.failed };
+    case "before_joining":
+      return { message: Messages.MSG_ATTENDANCE_BEFORE_JOINING, code: Enums.ErrorCode.failed };
+    case "after_exit":
+      return { message: Messages.MSG_ATTENDANCE_AFTER_EXIT, code: Enums.ErrorCode.failed };
+    case "leave_day":
+      return { message: Messages.MSG_ATTENDANCE_LEAVE_DAY, code: Enums.ErrorCode.failed };
+    case "invalid_time":
+      return { message: Messages.MSG_ATTENDANCE_INVALID_TIME, code: Enums.ErrorCode.failed };
+    default:
+      return null;
+  }
+};
+
 const mark = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.employeeId || !req.body.date || !req.body.status) {
@@ -15,9 +38,8 @@ const mark = async (req: Request, res: Response): Promise<Response> => {
     const scope = resolveTenantScope(user, req.body);
     const result = await attendanceService.markAttendance(req.body, scope, user.id);
 
-    if (result.errorCode === "invalid_employee") {
-      return res.json(error(Messages.MSG_EMPLOYEE_NOT_EXIST, Enums.ErrorCode.invalid_id));
-    }
+    const markErr = attendanceError(result.errorCode);
+    if (markErr) return res.json(error(markErr.message, markErr.code));
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
@@ -122,9 +144,8 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await attendanceService.update(req.params.id, req.body, filter, scope);
 
-    if (result.errorCode === "not_found") {
-      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
-    }
+    const updateErr = attendanceError(result.errorCode);
+    if (updateErr) return res.json(error(updateErr.message, updateErr.code));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

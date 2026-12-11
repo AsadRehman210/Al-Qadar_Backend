@@ -8,6 +8,7 @@ const mapDbToDto = (dbModel: ILeaveTypeModel): leaveTypeDto => ({
   daysPerYear: dbModel.daysPerYear ?? null,
   carryForward: dbModel.carryForward ?? null,
   paid: dbModel.paid ?? null,
+  encashable: dbModel.encashable ?? true,
   requiresDocument: dbModel.requiresDocument ?? null,
   minNoticeDays: dbModel.minNoticeDays ?? null,
   maxDaysAtOnce: dbModel.maxDaysAtOnce ?? null,

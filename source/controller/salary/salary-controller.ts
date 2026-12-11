@@ -21,6 +21,18 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_amount") {
       return res.json(error(Messages.MSG_SALARY_INVALID_AMOUNT, Enums.ErrorCode.failed));
     }
+    if (result.errorCode === "invalid_percentage") {
+      return res.json(error(Messages.MSG_SALARY_INVALID_PERCENT, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "negative_component") {
+      return res.json(error(Messages.MSG_SALARY_NEGATIVE_COMPONENT, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "negative_net") {
+      return res.json(error(Messages.MSG_SALARY_NEGATIVE_NET, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "salary_out_of_band") {
+      return res.json(error(Messages.MSG_SALARY_OUT_OF_BAND, Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "invalid_effective_date") {
       return res.json(error(Messages.MSG_SALARY_INVALID_EFFECTIVE_DATE, Enums.ErrorCode.failed));
     }
@@ -66,6 +78,21 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await salaryService.update(req.params.id, req.body, filter);
 
+    if (result.errorCode === "salary_out_of_band") {
+      return res.json(error(Messages.MSG_SALARY_OUT_OF_BAND, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_amount") {
+      return res.json(error(Messages.MSG_SALARY_INVALID_AMOUNT, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_percentage") {
+      return res.json(error(Messages.MSG_SALARY_INVALID_PERCENT, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "negative_component") {
+      return res.json(error(Messages.MSG_SALARY_NEGATIVE_COMPONENT, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "negative_net") {
+      return res.json(error(Messages.MSG_SALARY_NEGATIVE_NET, Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
@@ -75,4 +102,25 @@ const update = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getCurrent, getHistory, update };
+const SALARY_ERROR_MESSAGES: Record<string, string> = {
+  invalid_amount: Messages.MSG_SALARY_INVALID_AMOUNT,
+  invalid_percentage: Messages.MSG_SALARY_INVALID_PERCENT,
+  negative_component: Messages.MSG_SALARY_NEGATIVE_COMPONENT,
+  negative_net: Messages.MSG_SALARY_NEGATIVE_NET,
+  salary_out_of_band: Messages.MSG_SALARY_OUT_OF_BAND,
+};
+
+// POST /salary/validate — dry run used by Add Employee before anything is saved.
+const validate = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const scope = resolveTenantScope(user, req.body);
+    const code = await salaryService.validateDraft(req.body, scope);
+    if (code === "success") return res.json(success(Messages.MSG_SUCCESS, Enums.ErrorCode.success, { valid: true }));
+    return res.json(error(SALARY_ERROR_MESSAGES[code] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { create, getCurrent, getHistory, update, validate };

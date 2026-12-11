@@ -18,8 +18,14 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_department") {
       return res.json(error(Messages.MSG_DEPARTMENT_NOT_EXIST, Enums.ErrorCode.invalid_id));
     }
+    if (result.errorCode === "inactive_department") {
+      return res.json(error(Messages.MSG_DEPARTMENT_INACTIVE, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_salary_range") {
+      return res.json(error(Messages.MSG_DESIGNATION_SALARY_RANGE, Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "duplicate_entry") {
-      return res.json(error(Messages.MSG_DUPLICATE_ENTRY, Enums.ErrorCode.duplicate_entry));
+      return res.json(error(Messages.MSG_DUPLICATE_CODE, Enums.ErrorCode.duplicate_entry));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
@@ -84,6 +90,15 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 
     if (result.errorCode === "invalid_department") {
       return res.json(error(Messages.MSG_DEPARTMENT_NOT_EXIST, Enums.ErrorCode.invalid_id));
+    }
+    if (result.errorCode === "inactive_department") {
+      return res.json(error(Messages.MSG_DEPARTMENT_INACTIVE, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_salary_range") {
+      return res.json(error(Messages.MSG_DESIGNATION_SALARY_RANGE, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "duplicate_entry") {
+      return res.json(error(Messages.MSG_DUPLICATE_CODE, Enums.ErrorCode.duplicate_entry));
     }
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

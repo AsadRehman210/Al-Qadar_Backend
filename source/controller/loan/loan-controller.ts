@@ -3,7 +3,7 @@ import * as loanService from "../../service/loan/loan-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
@@ -11,6 +11,12 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
     case "invalid_amount":
       return { message: Messages.MSG_LOAN_INVALID_AMOUNT, code: Enums.ErrorCode.failed };
+    case "invalid_interest":
+      return { message: Messages.MSG_LOAN_INVALID_INTEREST, code: Enums.ErrorCode.failed };
+    case "no_salary":
+      return { message: Messages.MSG_LOAN_NO_SALARY, code: Enums.ErrorCode.failed };
+    case "inactive_employee":
+      return { message: Messages.MSG_EMPLOYEE_NOT_ACTIVE, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_LOAN_STATUS, code: Enums.ErrorCode.failed };
     case "installment_not_found":
@@ -49,7 +55,7 @@ const managerApprove = async (req: Request, res: Response): Promise<Response> =>
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await loanService.managerApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await loanService.managerApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -65,7 +71,7 @@ const managerReject = async (req: Request, res: Response): Promise<Response> => 
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await loanService.managerReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await loanService.managerReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -81,7 +87,7 @@ const hrApprove = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await loanService.hrApprove(req.params.id, filter, user.id);
+    const result = await loanService.hrApprove(req.params.id, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
@@ -97,7 +103,7 @@ const hrReject = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await loanService.hrReject(req.params.id, filter, user.id, req.body?.rejectionReason);
+    const result = await loanService.hrReject(req.params.id, filter, resolveActorId(user), req.body?.rejectionReason);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

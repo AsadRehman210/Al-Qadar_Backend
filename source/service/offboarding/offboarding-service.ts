@@ -1,7 +1,18 @@
 import mongoose from "mongoose";
 import { ExitModel, IExitModel, ClearanceSection, ISettlement } from "../../model/offboarding/exit-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { AssetModel } from "../../model/asset/asset-model";
+import { ExpenseModel } from "../../model/expense/expense-model";
+import { userModel as UserModel } from "../../model/user/user-model";
 import { LoanModel } from "../../model/loan/loan-model";
+import { LeaveTypeModel } from "../../model/leave/leave-type-model";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
+import { getPolicyForMonth } from "../payroll/payroll-run-service";
+import { payInstallmentsOnExit, revertPayrollInstallments, splitInstallment, PaidInstallmentRef } from "../loan/loan-service";
+import type { PfExitPreview } from "../provident-fund/pf-service";
+import { postMultiLineJournal } from "../finance/journal-service";
+import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
+import { lookupActorName } from "../../utility/helper/audit";
 import { exitDto } from "../../utility/dtos/offboarding/exit-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/offboarding/exit-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -10,6 +21,7 @@ import * as leaveService from "../leave/leave-service";
 import * as pfService from "../provident-fund/pf-service";
 import * as salaryService from "../salary/salary-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 
 export interface ExitListOptions {
   search?: string;
@@ -27,7 +39,19 @@ interface InitiateExitInput {
   lastWorkingDay: string;
 }
 
-type ExitErrorCode = "success" | "invalid_employee" | "active_exit_exists" | "not_found" | "invalid_status";
+type ExitErrorCode =
+  | "success"
+  | "invalid_employee"
+  | "active_exit_exists"
+  | "not_found"
+  | "invalid_status"
+  | "invalid_amount"
+  | "pf_cut_required"
+  | "pf_cut_exceeds"
+  | "clearance_locked"
+  | "assets_assigned"
+  | "finance_pending"
+  | "before_last_working_day";
 
 interface ExitResult {
   errorCode: ExitErrorCode;
@@ -39,7 +63,7 @@ const EXIT_TYPE_TO_STATUS: Record<string, string> = {
   Retirement: "retired",
   Termination: "terminated",
   Absconding: "absconding",
-  "Contract End": "resigned",
+  "Contract End": "contract_ended",
 };
 
 const inTenant = (scope: TenantScope) => ({
@@ -47,6 +71,25 @@ const inTenant = (scope: TenantScope) => ({
   merchantId: scope.merchantId,
   isDeleted: { $ne: true },
 });
+
+// DTO plus display names for who cleared each clearance section (stored as
+// account/user ids — the detail page would otherwise show raw ObjectIds).
+const toDto = async (exit: IExitModel): Promise<exitDto> => {
+  const dto = mapDbToDto(exit);
+  const clearance = (dto.clearance || {}) as Record<string, Record<string, unknown> | undefined>;
+  const sections: Record<string, unknown> = {};
+  await Promise.all(
+    Object.entries(clearance).map(async ([key, item]) => {
+      if (!item) return;
+      const plain = typeof (item as { toObject?: () => unknown }).toObject === "function"
+        ? ((item as { toObject: () => Record<string, unknown> }).toObject())
+        : { ...item };
+      const by = plain.clearedBy ? String(plain.clearedBy) : null;
+      sections[key] = { ...plain, clearedByName: by ? await lookupActorName(by) : null };
+    })
+  );
+  return { ...dto, clearance: dto.clearance ? (sections as exitDto["clearance"]) : dto.clearance };
+};
 
 const findExit = async (id: string, filter: Record<string, unknown>): Promise<IExitModel | null> =>
   ExitModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
@@ -58,7 +101,7 @@ const getActiveForEmployee = async (employeeId: string, filter: Record<string, u
     isDeleted: { $ne: true },
     status: { $nin: ["Cancelled", "Completed"] },
   }).lean();
-  return data ? mapDbToDto(data) : null;
+  return data ? toDto(data) : null;
 };
 
 const initiateExit = async (
@@ -85,7 +128,7 @@ const initiateExit = async (
     createdBy,
   });
 
-  return { errorCode: "success", result: mapDbToDto(exit) };
+  return { errorCode: "success", result: await toDto(exit) };
 };
 
 const CLEARANCE_SECTIONS: ClearanceSection[] = ["assets", "finance", "it", "manager"];
@@ -99,8 +142,44 @@ const updateClearanceItem = async (
 ): Promise<ExitResult> => {
   const exit = await findExit(id, filter);
   if (!exit) return { errorCode: "not_found", result: null };
+  // Clearance is frozen once the exit reached Settlement (or finished):
+  // un-clearing then would leave a settlement built on a clearance that no
+  // longer holds (HR audit 11.1).
+  if (!["Notice Period", "Clearance"].includes(String(exit.status))) {
+    return { errorCode: "clearance_locked", result: null };
+  }
 
   const cleared = data.status === "Cleared";
+  if (cleared && section === "assets") {
+    // Company assets still assigned to the employee must come back first.
+    const assigned = await AssetModel.exists({
+      assignedToId: exit.employeeId,
+      adminId: exit.adminId,
+      merchantId: exit.merchantId,
+      status: { $ne: "Disposed" },
+      isDeleted: { $ne: true },
+    });
+    if (assigned) return { errorCode: "assets_assigned", result: null };
+  }
+  if (cleared && section === "finance") {
+    // Loans still in the approval pipeline / not yet disbursed, or expense
+    // claims awaiting a decision, must be closed out first. (Running loans
+    // are recovered from the final settlement itself.)
+    const tenant = { adminId: exit.adminId, merchantId: exit.merchantId };
+    const pendingLoan = await LoanModel.exists({
+      employeeId: exit.employeeId,
+      ...tenant,
+      status: { $in: ["Pending Manager", "Pending HR", "Pending", "Approved"] },
+      isDeleted: { $ne: true },
+    });
+    const pendingExpense = await ExpenseModel.exists({
+      employeeId: exit.employeeId,
+      ...tenant,
+      approvalStatus: { $in: ["Pending Manager", "Pending HR"] },
+      isDeleted: { $ne: true },
+    });
+    if (pendingLoan || pendingExpense) return { errorCode: "finance_pending", result: null };
+  }
   if (!exit.clearance) exit.clearance = {};
   exit.clearance[section] = {
     status: data.status as "Pending" | "Cleared",
@@ -116,7 +195,7 @@ const updateClearanceItem = async (
   }
 
   await exit.save();
-  return { errorCode: "success", result: mapDbToDto(exit) };
+  return { errorCode: "success", result: await toDto(exit) };
 };
 
 const saveExitInterview = async (
@@ -137,7 +216,7 @@ const saveExitInterview = async (
   };
   exit.markModified("exitInterview");
   await exit.save();
-  return { errorCode: "success", result: mapDbToDto(exit) };
+  return { errorCode: "success", result: await toDto(exit) };
 };
 
 /**
@@ -146,6 +225,127 @@ const saveExitInterview = async (
  * balance across all active leave types), Loan (outstanding EMI balance),
  * and Provident Fund (current balance). Not persisted until processed.
  */
+const r2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+
+interface SettlementPlan {
+  settlement: ISettlement;
+  installments: PaidInstallmentRef[];
+  pf: PfExitPreview & { vestingForfeited: number; noticeDeducted: number };
+}
+
+/**
+ * Full & final settlement (HR audit A9). Previously: basic-only daily rate,
+ * pending salary = day-of-month even when that month's payroll had already
+ * paid it (double salary), every leave type encashed, the whole PF balance
+ * paid regardless of vesting, and a loan deducted from the net but left
+ * Ongoing with 1200 never cleared.
+ *
+ * Now:
+ *  - daily rate = the month's GROSS / the attendance policy's salary days;
+ *  - pending salary is 0 when a payroll run for the exit month already
+ *    includes the employee;
+ *  - only PAID leave types are encashed;
+ *  - PF pays the vested amount, the unvested employer share is forfeited;
+ *  - unpaid loan installments are recovered from the dues (oldest first,
+ *    only as far as the dues cover them) and actually closed; anything the
+ *    dues can't cover stays open on the loan as loanUnrecovered.
+ */
+const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<SettlementPlan> => {
+  const employeeId = String(exit.employeeId);
+  const lastWorkingDay = toCalendarDate(exit.lastWorkingDay || new Date());
+  const month = lastWorkingDay.toISOString().slice(0, 7);
+
+  const salary = await salaryService.getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
+  const policy = await getPolicyForMonth(month, scope);
+  const salaryDays = policy?.salaryCalculationDays || 30;
+  const dailyRate = salaryDays ? salary.gross / salaryDays : 0;
+
+  const payrollAlreadyRun = Boolean(
+    await PayrollRunModel.exists({
+      month,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      isDeleted: { $ne: true },
+      status: { $nin: ["Cancelled", "Reversed"] },
+      "employees.employeeId": exit.employeeId,
+    })
+  );
+  const pendingSalaryDays = payrollAlreadyRun ? 0 : lastWorkingDay.getUTCDate();
+  const pendingSalaryAmount = r2(dailyRate * pendingSalaryDays);
+
+  const paidTypeIds = new Set(
+    (await LeaveTypeModel.find({ ...inTenant(scope), paid: { $ne: false }, encashable: { $ne: false } }).select("_id").lean()).map((t) => String(t._id))
+  );
+  const balances = await leaveService.getBalancesForEmployee(employeeId, scope);
+  const encashableDays = balances
+    .filter((b) => paidTypeIds.has(String(b.leaveTypeId)))
+    .reduce((sum, b) => sum + Math.max(0, b.remaining), 0);
+  const leaveEncashmentAmount = r2(dailyRate * encashableDays);
+
+  const pfBase = await pfService.previewExitPayout(employeeId, lastWorkingDay, scope);
+  // Notice period not served (HR marked it): PF is forfeited — the whole
+  // payable balance by default, or exactly what the admin decided (0 = pay
+  // it anyway). Booked to 4300 PF Forfeiture Income; the vesting forfeit
+  // stays a reversal of PF expense (5100).
+  const payable = pfBase.vestedPayout;
+  const pfNoticeDeducted =
+    exit.noticeServed === false
+      ? r2(Math.min(payable, Math.max(0, exit.pfNoticeDeduction ?? payable)))
+      : 0;
+  const pf = {
+    ...pfBase,
+    vestedPayout: r2(payable - pfNoticeDeducted),
+    forfeited: r2(pfBase.forfeited + pfNoticeDeducted),
+    vestingForfeited: pfBase.forfeited,
+    noticeDeducted: pfNoticeDeducted,
+  };
+
+  const grossSettlement = r2(pendingSalaryAmount + leaveEncashmentAmount + pf.vestedPayout);
+
+  const loans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" }).sort({ _id: 1 }).lean();
+  const unpaid: PaidInstallmentRef[] = [];
+  for (const loan of loans) {
+    for (const row of (loan.emiSchedule || []).filter((i) => !i.paid).sort((a, b) => (a.installmentNo || 0) - (b.installmentNo || 0))) {
+      unpaid.push({ loanId: String(loan._id), installmentNo: row.installmentNo as number, ...splitInstallment(row) });
+    }
+  }
+  const loanOutstanding = r2(unpaid.reduce((s, i) => s + i.principal + i.interest, 0));
+  const installments: PaidInstallmentRef[] = [];
+  let loanRecovered = 0;
+  for (const inst of unpaid) {
+    const amount = r2(inst.principal + inst.interest);
+    if (r2(loanRecovered + amount) > grossSettlement) break;
+    loanRecovered = r2(loanRecovered + amount);
+    installments.push(inst);
+  }
+
+  return {
+    installments,
+    pf,
+    settlement: {
+      basic: salary.basic,
+      dailyRate: r2(dailyRate),
+      pendingSalaryDays,
+      pendingSalaryAmount,
+      encashableDays,
+      leaveEncashmentAmount,
+      loanOutstanding,
+      loanRecovered,
+      loanUnrecovered: r2(loanOutstanding - loanRecovered),
+      pfBalance: pf.balance,
+      pfVested: pf.vested,
+      pfPayout: pf.vestedPayout,
+      pfForfeited: pf.forfeited,
+      pfNoticeDeducted,
+      payrollAlreadyRun,
+      grossSettlement,
+      netSettlement: r2(grossSettlement - loanRecovered),
+      status: "Preview",
+      processedOn: null,
+    },
+  };
+};
+
 const computeSettlement = async (
   id: string,
   filter: Record<string, unknown>,
@@ -153,59 +353,21 @@ const computeSettlement = async (
 ): Promise<{ errorCode: ExitErrorCode; result: ISettlement | null }> => {
   const exit = await findExit(id, filter);
   if (!exit) return { errorCode: "not_found", result: null };
-
-  const employeeId = String(exit.employeeId);
-  const salary = await salaryService.getCurrent(employeeId, inTenant(scope));
-  const basic = salary?.basic_salary || 0;
-  const dailyRate = basic / 30;
-
-  const lastWorkingDay = exit.lastWorkingDay || new Date();
-  const pendingSalaryDays = lastWorkingDay.getDate();
-  const pendingSalaryAmount = Math.round(dailyRate * pendingSalaryDays);
-
-  const balances = await leaveService.getBalancesForEmployee(employeeId, scope);
-  const encashableDays = Math.max(0, balances.reduce((sum, b) => sum + Math.max(0, b.remaining), 0));
-  const leaveEncashmentAmount = Math.round(dailyRate * encashableDays);
-
-  const loans = await LoanModel.find({
-    employeeId,
-    ...inTenant(scope),
-    status: { $in: ["Ongoing", "Approved"] },
-  }).lean();
-  const loanOutstanding = loans.reduce((sum, l) => {
-    const unpaid = (l.emiSchedule || []).filter((i) => !i.paid);
-    return sum + unpaid.reduce((s, i) => s + (i.emiAmount || 0), 0);
-  }, 0);
-
-  const pfAccount = await pfService.getAccountByEmployee(employeeId, inTenant(scope));
-  const pfBalance = pfAccount?.currentBalance ?? 0;
-
-  const grossSettlement = pendingSalaryAmount + leaveEncashmentAmount + pfBalance;
-  const netSettlement = grossSettlement - loanOutstanding;
-
-  return {
-    errorCode: "success",
-    result: {
-      basic,
-      dailyRate: Math.round(dailyRate * 100) / 100,
-      pendingSalaryDays,
-      pendingSalaryAmount,
-      encashableDays,
-      leaveEncashmentAmount,
-      loanOutstanding,
-      pfBalance,
-      grossSettlement,
-      netSettlement,
-      status: "Preview",
-      processedOn: null,
-    },
-  };
+  const { settlement } = await buildSettlement(exit, scope);
+  return { errorCode: "success", result: settlement };
 };
 
 /**
- * Persists the settlement, pays out the employee's full PF balance (if any),
- * and flips the linked Employee's status to match the exit type — the same
- * kind of cross-module status handoff Onboarding does in reverse.
+ * Persists the settlement and settles everything in it as ONE journal:
+ *   Dr 5000 Salaries       pending salary + leave encashment
+ *   Dr 2100 PF Payable     the whole PF balance leaving the fund
+ *     Cr 5100 PF Expense   unvested employer share forfeited back
+ *     Cr 4300 PF Forfeit   PF cut because the notice period wasn't served
+ *     Cr 1200 Loans Rec.   principal recovered
+ *     Cr 4200 Interest     interest recovered
+ *     Cr 1010 Bank         net paid to the employee
+ * PF sub-ledger and loan installments are updated first and undone if the
+ * journal fails. Then the Employee's status follows the exit type.
  */
 const markSettlementProcessed = async (
   id: string,
@@ -213,50 +375,157 @@ const markSettlementProcessed = async (
   scope: TenantScope,
   actorId: string
 ): Promise<ExitResult> => {
-  const exit = await findExit(id, filter);
-  if (!exit) return { errorCode: "not_found", result: null };
-  if (exit.status !== "Settlement") return { errorCode: "invalid_status", result: null };
+  const before = await findExit(id, filter);
+  if (!before) return { errorCode: "not_found", result: null };
+  if (before.status !== "Settlement") return { errorCode: "invalid_status", result: null };
+  // The final settlement closes the employment — it can't run while the
+  // employee is still serving notice (Last Working Day still in the future).
+  if (before.lastWorkingDay && toCalendarDate(before.lastWorkingDay) > todayCalendarDate()) {
+    return { errorCode: "before_last_working_day", result: null };
+  }
 
-  const { result: settlement } = await computeSettlement(id, filter, scope);
-  if (!settlement) return { errorCode: "not_found", result: null };
+  const plan = await buildSettlement(before, scope);
+  const s = plan.settlement;
 
+  // Atomic claim (Settlement -> Completed) BEFORE any money moves, so a
+  // double click can't settle twice.
+  const now = new Date();
+  const claim = await claimTransition<IExitModel>(
+    ExitModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Settlement"],
+    { status: "Completed", settlement: { ...s, status: "Processed", processedOn: now } }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const exit = claim.doc;
   const employeeId = String(exit.employeeId);
-  if (settlement.pfBalance && settlement.pfBalance > 0) {
-    const applied = await pfService.applyWithdrawal(
-      { employeeId, amount: settlement.pfBalance, reason: `Full & final settlement — ${exit.exitType}`, type: "Full" },
+
+  let pfRevert: () => Promise<void> = async () => undefined;
+  let paidInstallments: PaidInstallmentRef[] = [];
+  let posted = false;
+  try {
+    const pfApplied = await pfService.applyExitPayout(
+      employeeId,
+      plan.pf,
+      `Full & final settlement — ${exit.exitType}`,
       scope,
       actorId
     );
-    if (applied.errorCode === "success" && applied.result) {
-      await pfService.approveWithdrawal(applied.result.id, inTenant(scope), actorId);
-      await pfService.markWithdrawalPaid(applied.result.id, inTenant(scope), actorId);
+    if (!pfApplied.ok) {
+      // PF balance moved since the preview (a contribution/withdrawal landed
+      // in between) — let the user re-run on fresh numbers.
+      throw new Error("PF balance changed while processing the settlement — please try again.");
+    }
+    pfRevert = pfApplied.revert;
+
+    paidInstallments = await payInstallmentsOnExit(plan.installments, now);
+    if (paidInstallments.length !== plan.installments.length) {
+      throw new Error("A loan installment was paid while processing the settlement — please try again.");
+    }
+    const principal = r2(paidInstallments.reduce((sum, i) => sum + i.principal, 0));
+    const interest = r2(paidInstallments.reduce((sum, i) => sum + i.interest, 0));
+
+    await postMultiLineJournal({
+      tenant: scope,
+      createdBy: actorId,
+      date: now,
+      memo: `Final Settlement — ${exit.exitType || "Exit"}`,
+      lines: [
+        { code: "5000", debit: (s.pendingSalaryAmount || 0) + (s.leaveEncashmentAmount || 0) },
+        { code: "2100", debit: plan.pf.balance },
+        { code: "5100", credit: plan.pf.vestingForfeited },
+        { code: "4300", credit: plan.pf.noticeDeducted },
+        { code: "1200", credit: principal },
+        { code: "4200", credit: interest },
+        { code: "1010", credit: s.netSettlement || 0 },
+      ],
+    });
+    posted = true;
+  } finally {
+    if (!posted) {
+      await revertPayrollInstallments(paidInstallments);
+      await pfRevert();
+      await releaseTransition(ExitModel, exit._id, { status: "Settlement", settlement: before.settlement || null });
     }
   }
-
-  const now = new Date();
-  exit.settlement = { ...settlement, status: "Processed", processedOn: now };
-  exit.markModified("settlement");
-  exit.status = "Completed";
-  await exit.save();
 
   await employeeService.update(
     employeeId,
     { status: (EXIT_TYPE_TO_STATUS[exit.exitType || ""] || "resigned") as any },
     filter,
-    scope
+    scope,
+    { fromOffboarding: true }
+  );
+  // The leaver's login stops working, their team moves up to their manager,
+  // and they stop being any department's HOD (HR audit 11.3).
+  await UserModel.updateMany(
+    { employeeId: exit.employeeId, adminId: exit.adminId, merchantId: exit.merchantId },
+    { $set: { status: "inactive" } }
+  );
+  const leaver = await EmployeeModel.findById(exit.employeeId).select("managerEmployeeId").lean();
+  await employeeService.reassignReports(
+    employeeId,
+    leaver?.managerEmployeeId ? String(leaver.managerEmployeeId) : null,
+    { adminId: exit.adminId, merchantId: exit.merchantId }
   );
 
-  return { errorCode: "success", result: mapDbToDto(exit) };
+  return { errorCode: "success", result: await toDto(exit) };
+};
+
+/**
+ * HR marks whether the notice period was served, and — when it wasn't —
+ * how much PF to cut (admin's call: the whole balance, part of it, or 0).
+ * The amount is required when the notice wasn't served and can't exceed the
+ * PF actually payable (balance after any vesting forfeit). Only until the
+ * settlement is processed.
+ */
+const setNoticeDecision = async (
+  id: string,
+  filter: Record<string, unknown>,
+  data: { noticeServed?: boolean; pfDeduction?: number | null; note?: string },
+  actorId: string
+): Promise<ExitResult> => {
+  const exit = await findExit(id, filter);
+  if (!exit) return { errorCode: "not_found", result: null };
+  if (exit.status === "Completed" || exit.status === "Cancelled") return { errorCode: "invalid_status", result: null };
+  const served = data.noticeServed !== false;
+  let deduction: number | null = null;
+  if (!served) {
+    if (data.pfDeduction === undefined || data.pfDeduction === null || String(data.pfDeduction).trim() === "") {
+      return { errorCode: "pf_cut_required", result: null };
+    }
+    deduction = Number(data.pfDeduction);
+    if (!Number.isFinite(deduction) || deduction < 0) return { errorCode: "invalid_amount", result: null };
+    const scope = {
+      adminId: exit.adminId ? String(exit.adminId) : null,
+      merchantId: exit.merchantId ? String(exit.merchantId) : null,
+    };
+    const pf = await pfService.previewExitPayout(
+      String(exit.employeeId),
+      toCalendarDate(exit.lastWorkingDay || new Date()),
+      scope as TenantScope
+    );
+    if (deduction > pf.vestedPayout + 0.005) return { errorCode: "pf_cut_exceeds", result: null };
+  }
+  exit.noticeServed = served;
+  exit.pfNoticeDeduction = served ? null : deduction;
+  exit.noticeNote = data.note || null;
+  exit.noticeMarkedBy = new mongoose.Types.ObjectId(actorId);
+  exit.noticeMarkedOn = new Date();
+  await exit.save();
+  return { errorCode: "success", result: await toDto(exit) };
 };
 
 const cancelExit = async (id: string, filter: Record<string, unknown>): Promise<ExitResult> => {
-  const exit = await findExit(id, filter);
-  if (!exit) return { errorCode: "not_found", result: null };
-  if (exit.status === "Completed") return { errorCode: "invalid_status", result: null };
-
-  exit.status = "Cancelled";
-  await exit.save();
-  return { errorCode: "success", result: mapDbToDto(exit) };
+  // Atomic so cancelling can't overwrite a settlement processed concurrently.
+  const claim = await claimTransition<IExitModel>(
+    ExitModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Notice Period", "Clearance", "Settlement"],
+    { status: "Cancelled" }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  return { errorCode: "success", result: await toDto(claim.doc) };
 };
 
 const getAll = async (
@@ -323,9 +592,22 @@ const getSummary = async (filter: Record<string, unknown>): Promise<ExitSummary>
   return { total, noticePeriod, clearance, settlement, completed };
 };
 
+const EMPLOYEE_POPULATE = {
+  path: "employeeId",
+  select: "first_name last_name employeeCode departmentId designationId",
+  populate: [
+    { path: "departmentId", select: "name" },
+    { path: "designationId", select: "title" },
+  ],
+};
+
 const get = async (id: string, filter: Record<string, unknown>): Promise<exitDto | null> => {
-  const data = await findExit(id, filter);
-  return data ? mapDbToDto(data) : null;
+  // The detail page shows the employee's name/code/department/designation —
+  // the mapper only has them when the employee is populated.
+  const data = await ExitModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
+    .populate(EMPLOYEE_POPULATE)
+    .lean();
+  return data ? toDto(data as unknown as IExitModel) : null;
 };
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<exitDto[]> => {
@@ -339,6 +621,7 @@ export {
   saveExitInterview,
   computeSettlement,
   markSettlementProcessed,
+  setNoticeDecision,
   cancelExit,
   getActiveForEmployee,
   getAll,

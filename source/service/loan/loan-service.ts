@@ -1,12 +1,15 @@
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import moment from "moment";
 import { LoanModel, ILoanModel, IEmiInstallment } from "../../model/loan/loan-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { SalaryModel } from "../../model/salary/salary-model";
 import { loanDto } from "../../utility/dtos/loan/loan-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/loan/loan-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { postAutoJournal } from "../finance/journal-service";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { buildExactFilters, buildEmployeeOwnedSearch } from "../../utility/helper/list-query";
 
 export interface LoanListOptions {
   search?: string;
@@ -34,6 +37,9 @@ type LoanErrorCode =
   | "invalid_employee"
   | "invalid_status"
   | "invalid_amount"
+  | "invalid_interest"
+  | "no_salary"
+  | "inactive_employee"
   | "installment_not_found"
   | "installment_already_paid";
 
@@ -53,10 +59,8 @@ const employeeExists = async (employeeId: string, scope: TenantScope): Promise<b
   return Boolean(employee);
 };
 
-const generateLoanNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await LoanModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `LOAN-${String(count + 1).padStart(4, "0")}`;
-};
+const generateLoanNumber = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: LoanModel, field: "loanNumber", prefix: "LOAN-", pad: 4, scope });
 
 const findLoan = async (id: string, filter: Record<string, unknown>): Promise<ILoanModel | null> => {
   return LoanModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
@@ -66,6 +70,22 @@ const tenantOfLoan = (loan: ILoanModel): TenantScope => ({
   adminId: loan.adminId ? String(loan.adminId) : null,
   merchantId: loan.merchantId ? String(loan.merchantId) : null,
 });
+
+// A pre-closure settled below the remaining principal (a waiver) is an
+// expense, not something left sitting in Loan Receivable.
+const LOAN_WRITE_OFF_CODE = "5290";
+
+const r2 = (value: number): number => Math.round((Number(value) || 0) * 100) / 100;
+
+// Principal / interest of one installment. The two always add up to the
+// EMI; rows that pre-date the split (no principal stored) are treated as
+// all principal, which is what their disbursement debited to 1200.
+const splitInstallment = (row: { emiAmount?: number | null; principal?: number | null; interest?: number | null }) => {
+  const emi = r2(row.emiAmount || 0);
+  if (!row.principal && !row.interest) return { principal: emi, interest: 0 };
+  const principal = r2(Math.min(emi, row.principal || 0));
+  return { principal, interest: r2(emi - principal) };
+};
 
 const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: string): Promise<LoanResult> => {
   if (!(await employeeExists(data.employeeId, scope))) {
@@ -78,10 +98,31 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
   if (!(data.loanAmount > 0) || !Number.isInteger(data.numberOfInstallments) || data.numberOfInstallments <= 0) {
     return { errorCode: "invalid_amount", result: null };
   }
+  if (
+    data.interestPercent !== undefined &&
+    data.interestPercent !== null &&
+    (isNaN(Number(data.interestPercent)) || Number(data.interestPercent) < 0 || Number(data.interestPercent) > 100)
+  ) {
+    return { errorCode: "invalid_interest", result: null };
+  }
+  // Repayment is recovered through payroll, so the borrower must be a current
+  // employee with a salary on file — otherwise nothing can ever be deducted.
+  const borrower = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).select("status").lean();
+  if (borrower && !["active", "probation"].includes(String(borrower.status || ""))) {
+    return { errorCode: "inactive_employee", result: null };
+  }
+  const hasSalary = await SalaryModel.exists({ employeeId: data.employeeId, ...inTenant(scope), effective_to: null });
+  if (!hasSalary) return { errorCode: "no_salary", result: null };
 
   const loanNumber = await generateLoanNumber(scope);
-  const initialStatus = data.appliedVia === "employee" ? "Pending Manager" : "Pending";
-  const managerApproval = data.appliedVia === "employee" ? { status: "Pending" as const } : { status: "Skipped" as const };
+  // No manager on file -> the manager step can never be taken by anyone
+  // legitimate, so a self-service request goes straight to HR instead of
+  // sitting in "Pending Manager" forever.
+  const applicant = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).select("managerEmployeeId").lean();
+  const hasManager = Boolean(applicant?.managerEmployeeId);
+  const isSelfService = data.appliedVia === "employee";
+  const initialStatus = isSelfService ? (hasManager ? "Pending Manager" : "Pending HR") : "Pending";
+  const managerApproval = isSelfService && hasManager ? { status: "Pending" as const } : { status: "Skipped" as const };
 
   const loan = await LoanModel.create({
     loanNumber,
@@ -223,23 +264,67 @@ const disburse = async (id: string, filter: Record<string, unknown>, actorId: st
     });
   }
 
-  loan.emiSchedule = schedule;
-  loan.monthlyDeduction = emiAmount;
-  loan.status = "Ongoing";
-  await loan.save();
+  // Atomic claim: only one request can move Approved -> Ongoing, so the
+  // disbursement journal can never be posted twice.
+  const claim = await claimTransition<ILoanModel>(
+    LoanModel,
+    { _id: loan._id, isDeleted: { $ne: true } },
+    ["Approved"],
+    { status: "Ongoing", emiSchedule: schedule, monthlyDeduction: emiAmount }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const disbursed = claim.doc;
 
-  await postAutoJournal({
-    tenant: tenantOfLoan(loan),
-    createdBy: actorId,
-    date: new Date(),
-    debitAccountCode: "1200",
-    creditAccountCode: "1010",
-    amount: loanAmount,
-    ref: loan.loanNumber || "",
-    source: "Loan Disbursement",
-  });
+  try {
+    await postAutoJournal({
+      tenant: tenantOfLoan(disbursed),
+      createdBy: actorId,
+      date: new Date(),
+      debitAccountCode: "1200",
+      creditAccountCode: "1010",
+      amount: loanAmount,
+      ref: disbursed.loanNumber || "",
+      source: "Loan Disbursement",
+    });
+  } catch (err) {
+    await releaseTransition(LoanModel, disbursed._id, { status: "Approved", emiSchedule: [], monthlyDeduction: 0 });
+    throw err;
+  }
 
-  return { errorCode: "success", result: mapDbToDto(loan) };
+  return { errorCode: "success", result: mapDbToDto(disbursed) };
+};
+
+// Marks ONE installment paid with a single positional update that only
+// matches while that installment is still unpaid — two concurrent payers
+// (HR's manual repayment and a payroll run, or a double click) can never
+// both succeed for the same installment, and neither overwrites the
+// other's changes to the rest of the schedule (no whole-array save()).
+const payInstallment = async (
+  loanId: unknown,
+  installmentNo: number,
+  paidDate: Date
+): Promise<ILoanModel | null> =>
+  LoanModel.findOneAndUpdate(
+    { _id: loanId, status: "Ongoing", emiSchedule: { $elemMatch: { installmentNo, paid: false } } },
+    { $set: { "emiSchedule.$.paid": true, "emiSchedule.$.paidDate": paidDate } },
+    { new: true }
+  );
+
+const unpayInstallment = async (loanId: unknown, installmentNo: number): Promise<void> => {
+  await LoanModel.updateOne(
+    { _id: loanId, "emiSchedule.installmentNo": installmentNo },
+    { $set: { "emiSchedule.$.paid": false, "emiSchedule.$.paidDate": null, status: "Ongoing" } }
+  );
+};
+
+// Flips Ongoing -> Completed only once no installment is left unpaid.
+const completeIfAllPaid = async (loanId: unknown): Promise<ILoanModel | null> => {
+  const done = await LoanModel.findOneAndUpdate(
+    { _id: loanId, status: "Ongoing", "emiSchedule.paid": { $ne: false } },
+    { $set: { status: "Completed" } },
+    { new: true }
+  );
+  return done || LoanModel.findById(loanId);
 };
 
 const recordRepayment = async (
@@ -252,33 +337,39 @@ const recordRepayment = async (
   if (!loan) return { errorCode: "not_found", result: null };
   if (loan.status !== "Ongoing") return { errorCode: "invalid_status", result: null };
 
-  const schedule = loan.emiSchedule || [];
-  const installment = schedule.find((row) => row.installmentNo === installmentNo);
+  const installment = (loan.emiSchedule || []).find((row) => row.installmentNo === installmentNo);
   if (!installment) return { errorCode: "installment_not_found", result: null };
   if (installment.paid) return { errorCode: "installment_already_paid", result: null };
 
-  installment.paid = true;
-  installment.paidDate = new Date();
-
-  const allPaid = schedule.every((row) => row.paid);
-  if (allPaid) {
-    loan.status = "Completed";
+  const paid = await payInstallment(loan._id, installmentNo, new Date());
+  if (!paid) {
+    // Lost the race — someone (payroll, another click) paid it first.
+    return { errorCode: "installment_already_paid", result: null };
   }
-  loan.markModified("emiSchedule");
-  await loan.save();
 
-  await postAutoJournal({
-    tenant: tenantOfLoan(loan),
-    createdBy: actorId,
-    date: new Date(),
-    debitAccountCode: "1010",
-    creditAccountCode: "1200",
-    amount: installment.emiAmount,
-    ref: `${loan.loanNumber}-INST-${installmentNo}`,
-    source: "Loan Repayment",
-  });
+  // Disbursement debited 1200 with the PRINCIPAL only, so only the principal
+  // part of an installment reduces 1200; the interest part is income.
+  // (Crediting the whole EMI to 1200 drove it negative on interest loans.)
+  const split = splitInstallment(installment);
+  try {
+    await postMultiLineJournal({
+      tenant: tenantOfLoan(loan),
+      createdBy: actorId,
+      date: new Date(),
+      memo: `Loan Repayment ${loan.loanNumber}-INST-${installmentNo}`,
+      lines: [
+        { code: "1010", debit: split.principal + split.interest },
+        { code: "1200", credit: split.principal },
+        { code: "4200", credit: split.interest },
+      ],
+    });
+  } catch (err) {
+    await unpayInstallment(loan._id, installmentNo);
+    throw err;
+  }
 
-  return { errorCode: "success", result: mapDbToDto(loan) };
+  const updated = await completeIfAllPaid(loan._id);
+  return { errorCode: "success", result: mapDbToDto(updated || paid) };
 };
 
 const preClose = async (
@@ -294,62 +385,110 @@ const preClose = async (
   const schedule = loan.emiSchedule || [];
   const unpaid = schedule.filter((row) => !row.paid);
   const remainingBalance = Math.round(unpaid.reduce((sum, row) => sum + (row.emiAmount || 0), 0) * 100) / 100;
+  const remainingPrincipal = Math.round(unpaid.reduce((sum, row) => sum + splitInstallment(row).principal, 0) * 100) / 100;
   const settleAmount =
     typeof requestedAmount === "number" && requestedAmount > 0 && requestedAmount <= remainingBalance
       ? requestedAmount
       : remainingBalance;
 
   const today = new Date();
-  unpaid.forEach((row) => {
-    row.paid = true;
-    row.paidDate = today;
-  });
-  loan.markModified("emiSchedule");
-  loan.status = "Completed";
-  loan.preClosureAmount = settleAmount;
-  loan.preClosureDate = today;
-  await loan.save();
-
-  await postAutoJournal({
-    tenant: tenantOfLoan(loan),
-    createdBy: actorId,
-    date: today,
-    debitAccountCode: "1010",
-    creditAccountCode: "1200",
-    amount: settleAmount,
-    ref: `${loan.loanNumber}-PRECLOSE`,
-    source: "Loan Pre-Closure",
+  const closedSchedule = schedule.map((row) => {
+    const plain = typeof (row as any).toObject === "function" ? (row as any).toObject() : { ...row };
+    return row.paid ? plain : { ...plain, paid: true, paidDate: today };
   });
 
-  return { errorCode: "success", result: mapDbToDto(loan) };
+  // Optimistic lock on updatedAt: if any installment was paid (manual or
+  // payroll) between the read above and this write, the remaining balance
+  // computed above is stale — reject instead of collecting it twice.
+  const claim = await claimTransition<ILoanModel>(
+    LoanModel,
+    { _id: loan._id, isDeleted: { $ne: true }, updatedAt: loan.updatedAt },
+    ["Ongoing"],
+    { status: "Completed", emiSchedule: closedSchedule, preClosureAmount: settleAmount, preClosureDate: today }
+  );
+  if (!claim.ok) return { errorCode: "invalid_status", result: null };
+  const closed = claim.doc;
+
+  // The whole remaining PRINCIPAL leaves 1200 (the loan is closed). Whatever
+  // was collected above the principal is interest income; a settlement
+  // below the principal (a waiver) is a write-off expense.
+  const interestCollected = Math.max(0, Math.round((settleAmount - remainingPrincipal) * 100) / 100);
+  const principalWrittenOff = Math.max(0, Math.round((remainingPrincipal - settleAmount) * 100) / 100);
+  try {
+    await postMultiLineJournal({
+      tenant: tenantOfLoan(closed),
+      createdBy: actorId,
+      date: today,
+      memo: `Loan Pre-Closure ${closed.loanNumber}`,
+      lines: [
+        { code: "1010", debit: settleAmount },
+        { code: LOAN_WRITE_OFF_CODE, debit: principalWrittenOff },
+        { code: "1200", credit: remainingPrincipal },
+        { code: "4200", credit: interestCollected },
+      ],
+    });
+  } catch (err) {
+    await releaseTransition(LoanModel, closed._id, {
+      status: "Ongoing",
+      emiSchedule: schedule.map((row) => (typeof (row as any).toObject === "function" ? (row as any).toObject() : row)),
+      preClosureAmount: null,
+      preClosureDate: null,
+    });
+    throw err;
+  }
+
+  return { errorCode: "success", result: mapDbToDto(closed) };
 };
+
+export interface PaidInstallmentRef {
+  loanId: string;
+  installmentNo: number;
+  principal: number;
+  interest: number;
+}
 
 // Called once per employee, for every real Payroll Run that actually
 // deducted a loan installment for them (see payroll-run-service.computeLine's
 // loanDeduction sum) — marks the NEXT unpaid installment on each of their
-// Ongoing loans as paid, dated to when payroll actually paid out (not left
-// stuck on its original due date/Pending forever). No separate journal
-// entry here — the deduction is already folded into payroll's own net-pay
-// journal entry (see markAsPaid), not a fresh cash movement of its own.
+// Ongoing loans as paid, dated to when payroll actually paid out. Returns
+// what was actually paid (principal/interest per installment) so payroll's
+// own journal can credit 1200 / 4200 with exactly those amounts — no
+// separate journal here.
 const markNextInstallmentsPaidFromPayroll = async (
   employeeId: string,
   paidDate: Date,
   scope: TenantScope
-): Promise<void> => {
-  const loans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" });
+): Promise<PaidInstallmentRef[]> => {
+  const loans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" }).lean();
+  const paidRefs: PaidInstallmentRef[] = [];
   for (const loan of loans) {
-    const schedule = loan.emiSchedule || [];
-    const next = schedule.find((row) => !row.paid);
+    const next = (loan.emiSchedule || []).find((row) => !row.paid);
     if (!next) continue;
-
-    next.paid = true;
-    next.paidDate = paidDate;
-    if (schedule.every((row) => row.paid)) {
-      loan.status = "Completed";
-    }
-    loan.markModified("emiSchedule");
-    await loan.save();
+    const paid = await payInstallment(loan._id, next.installmentNo as number, paidDate);
+    if (!paid) continue;
+    await completeIfAllPaid(loan._id);
+    paidRefs.push({ loanId: String(loan._id), installmentNo: next.installmentNo as number, ...splitInstallment(next) });
   }
+  return paidRefs;
+};
+
+// Marks specific installments paid (final settlement recovering a loan from
+// the employee's dues). Returns only the ones this call actually flipped.
+const payInstallmentsOnExit = async (refs: PaidInstallmentRef[], paidDate: Date): Promise<PaidInstallmentRef[]> => {
+  const done: PaidInstallmentRef[] = [];
+  for (const ref of refs) {
+    const paid = await payInstallment(ref.loanId, ref.installmentNo, paidDate);
+    if (!paid) continue;
+    done.push(ref);
+    await completeIfAllPaid(ref.loanId);
+  }
+  return done;
+};
+
+// Undo for a payroll run whose journal failed after its installments were
+// already marked paid.
+const revertPayrollInstallments = async (refs: PaidInstallmentRef[]): Promise<void> => {
+  for (const ref of refs) await unpayInstallment(ref.loanId, ref.installmentNo);
 };
 
 const getAll = async (
@@ -362,7 +501,7 @@ const getAll = async (
   const query = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["loanNumber"]),
+    ...(await buildEmployeeOwnedSearch(options.search, ["loanNumber"], filter)),
     ...buildExactFilters(options as Record<string, unknown>, {
       status: "status",
       loanType: "loanType",
@@ -401,6 +540,9 @@ export {
   recordRepayment,
   preClose,
   markNextInstallmentsPaidFromPayroll,
+  revertPayrollInstallments,
+  payInstallmentsOnExit,
+  splitInstallment,
   getAll,
   get,
   getByEmployee,

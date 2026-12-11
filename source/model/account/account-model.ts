@@ -21,6 +21,11 @@ export interface IAccountModel extends Document {
   // once at creation and treated as immutable everywhere else in the portal
   // (Job/Designation/Expense/etc. currency fields are locked to this value).
   currency?: string | null;
+  /**
+   * HR maker-checker (HR audit B3): when on, whoever created a payroll run
+   * or special payment can't approve it or mark it paid.
+   */
+  hrMakerChecker?: boolean | null;
   // Optional tenant brand color (hex) — set only via Super Admin's Create
   // Admin form. null means "use the platform default" (#3643AB). A Merchant
   // never sets this directly; it inherits its parent Admin's value (see
@@ -113,6 +118,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
     currency: {
       type: String,
       default: "SAR",
+    },
+    hrMakerChecker: {
+      type: Boolean,
+      default: false,
     },
     themeColor: {
       type: String,

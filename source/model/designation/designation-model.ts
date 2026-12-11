@@ -49,7 +49,12 @@ const designationSchema: Schema<IDesignationModel> = new Schema(
   }
 );
 
-designationSchema.index({ adminId: 1, merchantId: 1, code: 1 }, { unique: true, sparse: true });
+// Partial (not sparse): `code` is optional, and a compound sparse index still
+// indexes docs whose adminId is set, so two code-less designations collided.
+designationSchema.index(
+  { adminId: 1, merchantId: 1, code: 1 },
+  { unique: true, partialFilterExpression: { code: { $type: "string" } }, name: "tenant_code_unique" }
+);
 
 // Serves designation-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 designationSchema.index({ adminId: 1, merchantId: 1, _id: -1 });

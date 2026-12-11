@@ -3,7 +3,7 @@ import * as leaveService from "../../service/leave/leave-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
@@ -21,6 +21,22 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_LEAVE_INVALID_DAYS, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_LEAVE_STATUS, code: Enums.ErrorCode.failed };
+    case "employee_inactive":
+      return { message: Messages.MSG_LEAVE_EMPLOYEE_INACTIVE, code: Enums.ErrorCode.failed };
+    case "invalid_dates":
+      return { message: Messages.MSG_LEAVE_INVALID_DATES, code: Enums.ErrorCode.failed };
+    case "cross_year":
+      return { message: Messages.MSG_LEAVE_CROSS_YEAR, code: Enums.ErrorCode.failed };
+    case "no_working_days":
+      return { message: Messages.MSG_LEAVE_NO_WORKING_DAYS, code: Enums.ErrorCode.failed };
+    case "exceeds_max_days":
+      return { message: Messages.MSG_LEAVE_EXCEEDS_MAX_DAYS, code: Enums.ErrorCode.failed };
+    case "insufficient_notice":
+      return { message: Messages.MSG_LEAVE_INSUFFICIENT_NOTICE, code: Enums.ErrorCode.failed };
+    case "document_required":
+      return { message: Messages.MSG_LEAVE_DOCUMENT_REQUIRED, code: Enums.ErrorCode.failed };
+    case "leave_already_started":
+      return { message: Messages.MSG_LEAVE_ALREADY_STARTED, code: Enums.ErrorCode.failed };
     case "not_found":
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
     default:
@@ -30,8 +46,9 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
 
 const apply = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { employeeId, leaveTypeId, fromDate, toDate, days, appliedVia } = req.body;
-    if (!employeeId || !leaveTypeId || !fromDate || !toDate || !days || !appliedVia) {
+    // `days` is no longer required — the server counts working days itself.
+    const { employeeId, leaveTypeId, fromDate, toDate, appliedVia } = req.body;
+    if (!employeeId || !leaveTypeId || !fromDate || !toDate || !appliedVia) {
       return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
 
@@ -129,8 +146,27 @@ const getBalances = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.getBalancesForEmployee(req.params.employeeId, scope);
+    const year = req.query.year ? Number(req.query.year) : undefined;
+    const result = await leaveService.getBalancesForEmployee(req.params.employeeId, scope, year);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+// GET /working-days?employeeId&fromDate&toDate&halfDay — the server's own
+// day count (weekly-offs and holidays excluded) for the apply form preview.
+const getWorkingDays = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const scope = resolveTenantScope(user, req.query as { adminId?: string; merchantId?: string });
+    const { employeeId, fromDate, toDate, halfDay } = req.query as Record<string, string>;
+    if (!employeeId || !fromDate || !toDate) {
+      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    const days = await leaveService.previewDays(employeeId, fromDate, toDate, halfDay, scope);
+    if (days === null) return res.json(error(Messages.MSG_EMPLOYEE_NOT_EXIST, Enums.ErrorCode.invalid_id));
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, { days }));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
@@ -140,7 +176,7 @@ const managerApprove = async (req: Request, res: Response): Promise<Response> =>
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.managerApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await leaveService.managerApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -155,7 +191,7 @@ const managerReject = async (req: Request, res: Response): Promise<Response> => 
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.managerReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await leaveService.managerReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -170,7 +206,7 @@ const hrApprove = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.hrApprove(req.params.id, filter, user.id, req.body?.comments);
+    const result = await leaveService.hrApprove(req.params.id, filter, resolveActorId(user), req.body?.comments);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -185,7 +221,7 @@ const hrReject = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.hrReject(req.params.id, filter, user.id, req.body?.comments);
+    const result = await leaveService.hrReject(req.params.id, filter, resolveActorId(user), req.body?.comments);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);
       return res.json(error(message, code));
@@ -212,4 +248,4 @@ const cancel = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { apply, getAll, getSummary, get, getByEmployee, getBalances, managerApprove, managerReject, hrApprove, hrReject, cancel };
+export { apply, getAll, getSummary, get, getByEmployee, getBalances, getWorkingDays, managerApprove, managerReject, hrApprove, hrReject, cancel };

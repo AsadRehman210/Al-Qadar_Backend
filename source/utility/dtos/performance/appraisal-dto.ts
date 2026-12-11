@@ -17,6 +17,7 @@ export interface appraisalDto {
   status?: AppraisalStatus | null;
   kpis?: IKpiItem[] | null;
   overallRating?: number | null;
+  salaryRevision?: { percent: number | null; oldBasic: number | null; newBasic: number | null; effectiveFrom: Date | null } | null;
   submittedAt?: Date | null;
   reviewStartedAt?: Date | null;
   finalizedAt?: Date | null;

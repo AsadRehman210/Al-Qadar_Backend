@@ -10,6 +10,7 @@ interface UpsertPolicyInput {
   minServiceMonths?: number;
   vestingYears?: number;
   interestRate?: number;
+  interestCreditFrequency?: "monthly" | "yearly";
 }
 
 const SNAPSHOT_KEYS = [
@@ -19,6 +20,7 @@ const SNAPSHOT_KEYS = [
   "minServiceMonths",
   "vestingYears",
   "interestRate",
+  "interestCreditFrequency",
 ] as const;
 
 // One policy per tenant — findOneAndUpdate+upsert is the natural atomic
@@ -39,6 +41,7 @@ const upsertPolicy = async (
     minServiceMonths: data.minServiceMonths ?? 0,
     vestingYears: data.vestingYears ?? 0,
     interestRate: data.interestRate ?? 0,
+    interestCreditFrequency: data.interestCreditFrequency === "monthly" ? "monthly" : "yearly",
   };
 
   const updateData: Record<string, unknown> = {
@@ -64,6 +67,7 @@ const upsertPolicy = async (
         minServiceMonths: existing.minServiceMonths ?? null,
         vestingYears: existing.vestingYears ?? null,
         interestRate: existing.interestRate ?? null,
+        interestCreditFrequency: existing.interestCreditFrequency ?? null,
         effectiveFrom: existing.updatedAt || existing.createdAt || new Date(0),
       });
       updateData.policyHistory = history;

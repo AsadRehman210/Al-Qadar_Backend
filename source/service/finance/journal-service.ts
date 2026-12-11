@@ -5,6 +5,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { journalEntryDto } from "../../utility/dtos/finance/journal-entry-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/journal-entry-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
+import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
 
 interface JournalLineInput {
   accountId: string;
@@ -32,6 +33,22 @@ interface PostAutoJournalInput {
   memo?: string;
 }
 
+interface CodedLineInput {
+  code: string;
+  debit?: number;
+  credit?: number;
+}
+
+interface PostMultiLineJournalInput {
+  tenant: TenantScope;
+  createdBy: string;
+  date: Date;
+  memo: string;
+  lines: CodedLineInput[];
+}
+
+const toCents = (value: number): number => Math.round((Number(value) || 0) * 100);
+
 const generateJournalNo = async (tenant: TenantScope): Promise<string> => {
   const count = await JournalEntryModel.countDocuments({ adminId: tenant.adminId, merchantId: tenant.merchantId });
   return `JRN-${String(count + 1).padStart(6, "0")}`;
@@ -42,8 +59,10 @@ const generateJournalNo = async (tenant: TenantScope): Promise<string> => {
 // frontend's own Journal Entries fake data has, avoided here for real) and
 // fans the header out into individual LedgerLine rows.
 const createJournalEntry = async (input: CreateJournalEntryInput) => {
-  const totalDebit = input.lines.reduce((sum, line) => sum + (line.debit || 0), 0);
-  const totalCredit = input.lines.reduce((sum, line) => sum + (line.credit || 0), 0);
+  // Compared in integer cents — summing float amounts (e.g. 0.1 + 0.2) made a
+  // genuinely balanced multi-line entry fail a strict !== check.
+  const totalDebit = input.lines.reduce((sum, line) => sum + toCents(line.debit || 0), 0);
+  const totalCredit = input.lines.reduce((sum, line) => sum + toCents(line.credit || 0), 0);
 
   if (input.lines.length < 2 || totalDebit !== totalCredit) {
     throw new Error("Journal entry is not balanced: total debit must equal total credit.");
@@ -88,10 +107,79 @@ const createJournalEntry = async (input: CreateJournalEntryInput) => {
 // account, looked up by code within the caller's own tenant. This is what
 // Loan/Expense/Provident Fund services call — they never touch
 // ChartOfAccount/JournalEntry/LedgerLine models directly.
+// Finds the tenant's account for a code. A code that is part of the default
+// chart but missing (tenants created before it was added to the defaults —
+// e.g. 2150 Income Tax Payable, 2160 Payroll Deductions Payable, 4200
+// Interest Income) is created on first use, so older tenants never fail.
+const resolveAccountByCode = async (tenant: TenantScope, code: string, createdBy: string) => {
+  const existing = await ChartOfAccountModel.findOne({ adminId: tenant.adminId, merchantId: tenant.merchantId, code }).lean();
+  if (existing) return existing;
+  const seed = DEFAULT_CHART_OF_ACCOUNTS.find((a) => a.code === code);
+  if (!seed) return null;
+  try {
+    const created = await ChartOfAccountModel.create({
+      code: seed.code,
+      name: seed.name,
+      type: seed.type,
+      subType: seed.subType,
+      parentId: null,
+      status: "Active",
+      adminId: tenant.adminId,
+      merchantId: tenant.merchantId,
+      createdBy,
+    });
+    return created.toObject();
+  } catch {
+    // Lost a race with a concurrent create (unique tenant+code index).
+    return ChartOfAccountModel.findOne({ adminId: tenant.adminId, merchantId: tenant.merchantId, code }).lean();
+  }
+};
+
+/**
+ * One journal entry with any number of lines, addressed by account code.
+ * Zero lines are dropped and amounts rounded to cents; lines on the same
+ * account and side are merged. Used where one business event touches more
+ * than two accounts (payroll, loan repayment, final settlement) so it is
+ * recorded as a single balanced entry rather than several partial ones.
+ */
+const postMultiLineJournal = async (input: PostMultiLineJournalInput): Promise<void> => {
+  const merged = new Map<string, { code: string; debit: number; credit: number }>();
+  for (const line of input.lines) {
+    const debit = toCents(line.debit || 0);
+    const credit = toCents(line.credit || 0);
+    if (debit < 0 || credit < 0) {
+      throw new Error(`Journal line for ${line.code} has a negative amount.`);
+    }
+    if (!debit && !credit) continue;
+    const key = `${line.code}:${debit ? "D" : "C"}`;
+    const row = merged.get(key) || { code: line.code, debit: 0, credit: 0 };
+    row.debit += debit;
+    row.credit += credit;
+    merged.set(key, row);
+  }
+  const rows = [...merged.values()];
+  if (!rows.length) return;
+
+  const lines: JournalLineInput[] = [];
+  for (const row of rows) {
+    const account = await resolveAccountByCode(input.tenant, row.code, input.createdBy);
+    if (!account) throw new Error(`Chart of Accounts is missing code ${row.code} for this tenant.`);
+    lines.push({ accountId: String(account._id), debit: row.debit / 100, credit: row.credit / 100 });
+  }
+
+  await createJournalEntry({
+    tenant: input.tenant,
+    createdBy: input.createdBy,
+    date: input.date,
+    memo: input.memo,
+    lines,
+  });
+};
+
 const postAutoJournal = async (input: PostAutoJournalInput): Promise<void> => {
   const [debitAccount, creditAccount] = await Promise.all([
-    ChartOfAccountModel.findOne({ adminId: input.tenant.adminId, merchantId: input.tenant.merchantId, code: input.debitAccountCode }).lean(),
-    ChartOfAccountModel.findOne({ adminId: input.tenant.adminId, merchantId: input.tenant.merchantId, code: input.creditAccountCode }).lean(),
+    resolveAccountByCode(input.tenant, input.debitAccountCode, input.createdBy),
+    resolveAccountByCode(input.tenant, input.creditAccountCode, input.createdBy),
   ]);
 
   if (!debitAccount || !creditAccount) {
@@ -154,4 +242,4 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<journal
   return data ? mapDbToDto(data) : null;
 };
 
-export { createJournalEntry, postAutoJournal, getAll, get };
+export { createJournalEntry, postAutoJournal, postMultiLineJournal, getAll, get };

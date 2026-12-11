@@ -3,10 +3,14 @@ import * as performanceService from "../../service/performance/performance-servi
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
+    case "invalid_cycle":
+      return { message: Messages.MSG_APPRAISAL_INVALID_CYCLE, code: Enums.ErrorCode.failed };
+    case "inactive_employee":
+      return { message: Messages.MSG_EMPLOYEE_NOT_ACTIVE, code: Enums.ErrorCode.failed };
     case "invalid_employee":
       return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
     case "invalid_reviewer":
@@ -21,6 +25,18 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_INVALID_APPRAISAL_STATUS, code: Enums.ErrorCode.failed };
     case "not_found":
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
+    case "invalid_score":
+      return { message: Messages.MSG_KPI_SCORE_INVALID, code: Enums.ErrorCode.failed };
+    case "scores_incomplete":
+      return { message: Messages.MSG_KPI_SCORES_INCOMPLETE, code: Enums.ErrorCode.failed };
+    case "duplicate_appraisal":
+      return { message: Messages.MSG_APPRAISAL_DUPLICATE, code: Enums.ErrorCode.duplicate_entry };
+    case "invalid_increment":
+      return { message: Messages.MSG_APPRAISAL_INVALID_INCREMENT, code: Enums.ErrorCode.failed };
+    case "no_salary":
+      return { message: Messages.MSG_APPRAISAL_NO_SALARY, code: Enums.ErrorCode.failed };
+    case "salary_failed":
+      return { message: Messages.MSG_APPRAISAL_SALARY_FAILED, code: Enums.ErrorCode.failed };
     default:
       return { message: Messages.MSG_SOME_ERROR_OCCURED, code: Enums.ErrorCode.failed };
   }
@@ -155,13 +171,11 @@ const startReview = async (req: Request, res: Response): Promise<Response> => {
 
 const finalize = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const rating = Number(req.body.overallRating);
-    if (req.body.overallRating == null || Number.isNaN(rating) || rating < 1 || rating > 5) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
-    }
+    // overallRating is computed from the KPI scores on the server.
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await performanceService.finalize(req.params.id, req.body, filter);
+    const scope = resolveTenantScope(user, req.body);
+    const result = await performanceService.finalize(req.params.id, req.body || {}, filter, scope, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

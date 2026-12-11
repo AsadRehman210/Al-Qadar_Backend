@@ -17,6 +17,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       source?: string;
       fromDate?: string;
       toDate?: string;
+      search?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
@@ -27,6 +28,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       source: query.source,
       fromDate: query.fromDate,
       toDate: query.toDate,
+      search: query.search,
     });
 
     if (!result.result.length) {

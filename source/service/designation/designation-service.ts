@@ -4,7 +4,8 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { designationDto } from "../../utility/dtos/designation/designation-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/designation/designation-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { stripProtected } from "../../utility/helper/pick";
+import { buildSearchCondition, buildExactFilters, withEmployeeCounts } from "../../utility/helper/list-query";
 import { getTenantCurrency } from "../account/account-service";
 
 export interface DesignationListOptions {
@@ -28,7 +29,7 @@ interface CreateDesignationInput {
 }
 
 interface DesignationResult {
-  errorCode: "success" | "duplicate_entry" | "not_found" | "invalid_department";
+  errorCode: "success" | "duplicate_entry" | "not_found" | "invalid_department" | "inactive_department" | "invalid_salary_range";
   result: designationDto | null;
 }
 
@@ -42,6 +43,24 @@ const departmentExists = async (departmentId: string, scope: TenantScope): Promi
   return Boolean(department);
 };
 
+const departmentIsInactive = async (departmentId: string, scope: TenantScope): Promise<boolean> => {
+  const department = await DepartmentModel.findOne({
+    _id: departmentId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+  }).select("status").lean();
+  return department?.status === "Inactive";
+};
+
+/** min/max are optional, but when both are given min may not exceed max, and neither may be negative. */
+const salaryRangeInvalid = (min: unknown, max: unknown): boolean => {
+  const has = (v: unknown) => v !== undefined && v !== null && v !== "";
+  if (has(min) && (isNaN(Number(min)) || Number(min) < 0)) return true;
+  if (has(max) && (isNaN(Number(max)) || Number(max) < 0)) return true;
+  return has(min) && has(max) && Number(min) > Number(max);
+};
+
 const create = async (
   data: CreateDesignationInput,
   scope: TenantScope,
@@ -50,6 +69,13 @@ const create = async (
   if (!(await departmentExists(data.departmentId, scope))) {
     return { errorCode: "invalid_department", result: null };
   }
+  if (await departmentIsInactive(data.departmentId, scope)) {
+    return { errorCode: "inactive_department", result: null };
+  }
+  if (salaryRangeInvalid(data.minSalary, data.maxSalary)) {
+    return { errorCode: "invalid_salary_range", result: null };
+  }
+  if (typeof data.code === "string" && !data.code.trim()) delete (data as { code?: string }).code;
 
   if (data.code) {
     const existing = await DesignationModel.findOne({
@@ -110,12 +136,12 @@ const getAll = async (
     .lean();
   const count = await DesignationModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await withEmployeeCounts(mapDbListToDtoList(data), "designationId") };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<designationDto | null> => {
   const data = await DesignationModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
-  return data ? mapDbToDto(data) : null;
+  return data ? (await withEmployeeCounts([mapDbToDto(data)], "designationId"))[0] : null;
 };
 
 const update = async (
@@ -127,10 +153,38 @@ const update = async (
   if (data.departmentId && !(await departmentExists(data.departmentId, scope))) {
     return { errorCode: "invalid_department", result: null };
   }
+  const current = await DesignationModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
+    .select("departmentId minSalary maxSalary")
+    .lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  if (data.departmentId && String(data.departmentId) !== String(current.departmentId) && (await departmentIsInactive(data.departmentId, scope))) {
+    return { errorCode: "inactive_department", result: null };
+  }
+  if (
+    salaryRangeInvalid(
+      data.minSalary !== undefined ? data.minSalary : current.minSalary,
+      data.maxSalary !== undefined ? data.maxSalary : current.maxSalary
+    )
+  ) {
+    return { errorCode: "invalid_salary_range", result: null };
+  }
+  if (data.code !== undefined) {
+    const code = typeof data.code === "string" ? data.code.trim() : data.code;
+    if (code) {
+      const clash = await DesignationModel.findOne({
+        _id: { $ne: id },
+        adminId: scope.adminId,
+        merchantId: scope.merchantId,
+        code,
+        isDeleted: { $ne: true },
+      }).select("_id").lean();
+      if (clash) return { errorCode: "duplicate_entry", result: null };
+    }
+  }
 
   // Currency is locked to the tenant's own account currency — never
   // updatable via this endpoint no matter what the client sends.
-  const updatePayload: Record<string, unknown> = { ...data };
+  const updatePayload: Record<string, unknown> = stripProtected(data);
   delete updatePayload.currency;
 
   const updated = await DesignationModel.findOneAndUpdate(

@@ -14,6 +14,8 @@ export interface ICandidateModel extends Document {
   notes?: string | null;
   interviewDate?: Date | null;
   rating?: number | null;
+  /** Employee created by hire() — makes a retried hire reuse it. */
+  employeeId?: mongoose.Types.ObjectId | null;
   isDeleted?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -38,6 +40,7 @@ const candidateSchema: Schema<ICandidateModel> = new Schema(
     notes: { type: String, default: null },
     interviewDate: { type: Date, default: null },
     rating: { type: Number, default: null },
+    employeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null },
     isDeleted: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { LeaveModel, ILeaveModel } from "../../model/leave/leave-model";
 import { LeaveTypeModel } from "../../model/leave/leave-type-model";
@@ -6,6 +7,9 @@ import { leaveDto } from "../../utility/dtos/leave/leave-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/leave/leave-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { AttendanceModel } from "../../model/attendance/attendance-model";
+import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
+import { workingDaysBetween } from "../attendance/work-calendar";
 
 export interface LeaveListOptions {
   search?: string;
@@ -20,7 +24,8 @@ interface ApplyLeaveInput {
   leaveTypeId: string;
   fromDate: string | Date;
   toDate: string | Date;
-  days: number;
+  /** Ignored — the server counts the working days itself. */
+  days?: number;
   halfDay?: string;
   reason?: string;
   handoverToEmployeeId?: string;
@@ -38,7 +43,15 @@ type LeaveErrorCode =
   | "overlapping_leave"
   | "insufficient_balance"
   | "invalid_days"
-  | "invalid_status";
+  | "invalid_status"
+  | "employee_inactive"
+  | "invalid_dates"
+  | "cross_year"
+  | "no_working_days"
+  | "exceeds_max_days"
+  | "insufficient_notice"
+  | "document_required"
+  | "leave_already_started";
 
 interface LeaveResult {
   errorCode: LeaveErrorCode;
@@ -51,10 +64,13 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
-const generateLeaveNumber = async (scope: TenantScope): Promise<string> => {
-  const count = await LeaveModel.countDocuments({ adminId: scope.adminId, merchantId: scope.merchantId });
-  return `LV-${String(count + 1).padStart(4, "0")}`;
-};
+const generateLeaveNumber = async (scope: TenantScope): Promise<string> =>
+  nextCode({ model: LeaveModel, field: "leaveNumber", prefix: "LV-", pad: 4, scope });
+
+const tenantOfLeave = (leave: ILeaveModel): TenantScope => ({
+  adminId: leave.adminId ? String(leave.adminId) : null,
+  merchantId: leave.merchantId ? String(leave.merchantId) : null,
+});
 
 const findLeave = async (id: string, filter: Record<string, unknown>): Promise<ILeaveModel | null> => {
   return LeaveModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
@@ -79,39 +95,156 @@ const hasOverlap = async (
   return Boolean(existing);
 };
 
-// entitled = leaveType.daysPerYear + carryForward; taken/pending are summed
-// live from this employee's own Leave records for the current year, rather
-// than kept as a separately-maintained running balance — one source of
-// truth, no risk of the two drifting out of sync.
-const computeBalanceForType = async (
-  employeeId: string,
-  leaveTypeId: mongoose.Types.ObjectId,
-  scope: TenantScope,
-  entitled: number
-) => {
-  const yearStart = new Date(new Date().getFullYear(), 0, 1);
-  const yearEnd = new Date(new Date().getFullYear(), 11, 31, 23, 59, 59);
+const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
+const PENDING_STATUSES = ["Pending Manager", "Pending HR"];
+const MAX_CARRY_YEARS = 10;
 
+interface LeaveTypeLike {
+  _id?: unknown;
+  daysPerYear?: number | null;
+  carryForward?: number | null;
+}
+
+const roundHalf = (n: number): number => Math.round(n * 2) / 2;
+
+// The leave year is the calendar year (Jan–Dec). A leave is counted in the
+// year of its fromDate; apply() refuses a leave that crosses a year end.
+const yearBounds = (year: number) => ({
+  start: new Date(Date.UTC(year, 0, 1)),
+  end: new Date(Date.UTC(year + 1, 0, 1)), // exclusive
+});
+
+const usedInYear = async (employeeId: string, leaveTypeId: unknown, year: number, scope: TenantScope) => {
+  const { start, end } = yearBounds(year);
   const records = await LeaveModel.find({
     employeeId,
     leaveTypeId,
     ...inTenant(scope),
-    fromDate: { $gte: yearStart, $lte: yearEnd },
-  }).lean();
-
+    fromDate: { $gte: start, $lt: end },
+    status: { $in: ["Approved", ...PENDING_STATUSES] },
+  })
+    .select("status days")
+    .lean();
   let taken = 0;
   let pending = 0;
-  records.forEach((r) => {
+  for (const r of records) {
     if (r.status === "Approved") taken += r.days || 0;
-    else if (r.status === "Pending Manager" || r.status === "Pending HR") pending += r.days || 0;
-  });
+    else pending += r.days || 0;
+  }
+  return { taken, pending };
+};
 
-  return { entitled, taken, pending, remaining: Math.max(0, entitled - taken - pending) };
+/**
+ * Days granted for `year`:
+ *  - this year's allowance, pro-rated by the DAYS left in the year from the
+ *    joining date for an employee who joined during the year (joined 1 Oct
+ *    -> 92/365 of daysPerYear), rounded to the nearest half day;
+ *  - plus carry-forward = what was ACTUALLY left unused last year, capped at
+ *    the type's carryForward (previously every employee got the full cap
+ *    every year, whether or not they had anything left).
+ */
+const entitlementFor = async (
+  employee: { _id?: unknown; joining_date?: Date | null },
+  type: LeaveTypeLike,
+  year: number,
+  scope: TenantScope,
+  depth = 0
+): Promise<{ allowance: number; carriedIn: number }> => {
+  const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
+  const joinYear = joined ? joined.getUTCFullYear() : null;
+  if (joinYear !== null && year < joinYear) return { allowance: 0, carriedIn: 0 };
+
+  const perYear = type.daysPerYear || 0;
+  let allowance = perYear;
+  if (joinYear === year && joined) {
+    const yearStart = Date.UTC(year, 0, 1);
+    const nextYear = Date.UTC(year + 1, 0, 1);
+    const daysInYear = Math.round((nextYear - yearStart) / 86400000);
+    const daysServed = Math.round((nextYear - joined.getTime()) / 86400000);
+    allowance = roundHalf((perYear * daysServed) / daysInYear);
+  }
+
+  const cap = type.carryForward || 0;
+  let carriedIn = 0;
+  const hasPrevYear = joinYear === null ? depth < 1 : year - 1 >= joinYear;
+  if (cap > 0 && hasPrevYear && depth < MAX_CARRY_YEARS) {
+    const prev = await entitlementFor(employee, type, year - 1, scope, depth + 1);
+    const prevUsed = await usedInYear(String(employee._id), type._id, year - 1, scope);
+    const leftover = prev.allowance + prev.carriedIn - prevUsed.taken;
+    carriedIn = Math.min(cap, Math.max(0, leftover));
+  }
+  return { allowance, carriedIn };
+};
+
+const computeBalanceForType = async (
+  employee: { _id?: unknown; joining_date?: Date | null },
+  type: LeaveTypeLike,
+  scope: TenantScope,
+  year: number = new Date().getUTCFullYear()
+) => {
+  const { allowance, carriedIn } = await entitlementFor(employee, type, year, scope);
+  const entitled = roundHalf(allowance + carriedIn);
+  const { taken, pending } = await usedInYear(String(employee._id), type._id, year, scope);
+  return { year, entitled, carriedIn, taken, pending, remaining: Math.max(0, entitled - taken - pending) };
+};
+
+/** Working days a leave would consume (server-side; the client no longer decides). */
+const countLeaveDays = async (
+  employee: Parameters<typeof workingDaysBetween>[0],
+  fromDate: Date,
+  toDate: Date,
+  halfDay: string | undefined,
+  scope: TenantScope
+): Promise<number> => {
+  const days = (await workingDaysBetween(employee, fromDate, toDate, scope)).length;
+  return halfDay && halfDay !== "full" ? Math.min(days, 1) * 0.5 : days;
+};
+
+// Approved leave -> one attendance row per working day of it, tagged with
+// the leave and whether its type is paid, so payroll can deduct unpaid
+// leave and never count a leave day as absent. A half-day leave writes a
+// "Half-day" row. Replaces whatever was marked for those days.
+const syncLeaveAttendance = async (leave: ILeaveModel, scope: TenantScope): Promise<void> => {
+  const employee = await EmployeeModel.findOne({ _id: leave.employeeId, ...inTenant(scope) })
+    .select("weekly_schedule weeklyScheduleHistory")
+    .lean();
+  const type = await LeaveTypeModel.findOne({ _id: leave.leaveTypeId }).select("paid").lean();
+  if (!employee || !leave.fromDate || !leave.toDate) return;
+  const days = await workingDaysBetween(employee, leave.fromDate, leave.toDate, scope);
+  const isHalf = leave.halfDay && leave.halfDay !== "full";
+  for (const date of days) {
+    await AttendanceModel.findOneAndUpdate(
+      { employeeId: leave.employeeId, date, adminId: scope.adminId, merchantId: scope.merchantId },
+      {
+        $set: {
+          status: isHalf ? "Half-day" : "Leave",
+          leaveId: leave._id,
+          leavePaid: type?.paid !== false,
+          checkIn: null,
+          checkOut: null,
+          overtimeHours: 0,
+          lateMinutes: 0,
+          earlyLeaveMinutes: 0,
+          notes: `Leave ${leave.leaveNumber}`,
+          isDeleted: false,
+          createdBy: leave.createdBy || null,
+        },
+      },
+      { upsert: true }
+    );
+  }
+};
+
+const clearLeaveAttendance = async (leaveId: unknown): Promise<void> => {
+  await AttendanceModel.deleteMany({ leaveId });
 };
 
 const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: string): Promise<LeaveResult> => {
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
+  if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || ""))) {
+    return { errorCode: "employee_inactive", result: null };
+  }
 
   const leaveType = await LeaveTypeModel.findOne({ _id: data.leaveTypeId, ...inTenant(scope) }).lean();
   if (!leaveType || leaveType.status !== "Active") return { errorCode: "invalid_leave_type", result: null };
@@ -120,32 +253,53 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
     return { errorCode: "gender_not_applicable", result: null };
   }
 
-  // `days` is client-supplied (not derived from fromDate/toDate here), and
-  // computeBalanceForType below sums it straight into `taken` for approved
-  // records — a negative value previously passed the `data.days >
-  // balance.remaining` check trivially and then silently inflated the
-  // employee's future remaining balance once approved.
-  if (!(data.days > 0)) {
-    return { errorCode: "invalid_days", result: null };
+  const fromDate = toCalendarDate(data.fromDate);
+  const toDate = toCalendarDate(data.toDate);
+  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate > toDate) {
+    return { errorCode: "invalid_dates", result: null };
+  }
+  const isHalf = data.halfDay && data.halfDay !== "full";
+  if (isHalf && fromDate.getTime() !== toDate.getTime()) {
+    return { errorCode: "invalid_dates", result: null };
+  }
+  if (fromDate.getUTCFullYear() !== toDate.getUTCFullYear()) {
+    return { errorCode: "cross_year", result: null };
   }
 
-  const fromDate = new Date(data.fromDate);
-  const toDate = new Date(data.toDate);
+  // Days are counted here — weekly-offs and holidays excluded — instead of
+  // trusting whatever the client sent.
+  const days = await countLeaveDays(employee, fromDate, toDate, data.halfDay, scope);
+  if (!(days > 0)) return { errorCode: "no_working_days", result: null };
+
+  // The leave type's own rules, previously stored but never checked.
+  if ((leaveType.maxDaysAtOnce || 0) > 0 && days > (leaveType.maxDaysAtOnce || 0)) {
+    return { errorCode: "exceeds_max_days", result: null };
+  }
+  if (data.appliedVia === "employee" && (leaveType.minNoticeDays || 0) > 0) {
+    const noticeDays = Math.round((fromDate.getTime() - todayCalendarDate().getTime()) / 86400000);
+    if (noticeDays < (leaveType.minNoticeDays || 0)) return { errorCode: "insufficient_notice", result: null };
+  }
+  if (leaveType.requiresDocument && !(data.attachments || []).some((a) => a?.url)) {
+    return { errorCode: "document_required", result: null };
+  }
 
   if (await hasOverlap(data.employeeId, fromDate, toDate, scope)) {
     return { errorCode: "overlapping_leave", result: null };
   }
 
-  const entitled = (leaveType.daysPerYear || 0) + (leaveType.carryForward || 0);
-  const balance = await computeBalanceForType(data.employeeId, leaveType._id as mongoose.Types.ObjectId, scope, entitled);
-  if (data.days > balance.remaining) {
+  const balance = await computeBalanceForType(employee, leaveType, scope, fromDate.getUTCFullYear());
+  if (days > balance.remaining) {
     return { errorCode: "insufficient_balance", result: null };
   }
 
   const leaveNumber = await generateLeaveNumber(scope);
+  // No manager on file -> the manager step can never be taken by anyone
+  // legitimate, so a self-service request goes straight to HR instead of
+  // sitting in "Pending Manager" forever.
   const isSelfService = data.appliedVia === "employee";
-  const status = isSelfService ? "Pending Manager" : "Approved";
-  const managerApproval = isSelfService ? { status: "Pending" as const } : { status: "Skipped" as const };
+  const hasManager = Boolean(employee.managerEmployeeId);
+  const status = isSelfService ? (hasManager ? "Pending Manager" : "Pending HR") : "Approved";
+  const managerApproval = isSelfService && hasManager ? { status: "Pending" as const } : { status: "Skipped" as const };
   const hrApproval = isSelfService
     ? { status: "Pending" as const }
     : { status: "Approved" as const, approvedBy: new mongoose.Types.ObjectId(createdBy), approvedOn: new Date(), comments: "Created by HR — auto-approved." };
@@ -156,7 +310,7 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
     leaveTypeId: data.leaveTypeId,
     fromDate,
     toDate,
-    days: data.days,
+    days,
     halfDay: data.halfDay || "full",
     reason: data.reason || null,
     handoverToEmployeeId: data.handoverToEmployeeId || null,
@@ -172,6 +326,7 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
     createdBy,
   });
 
+  if (leave.status === "Approved") await syncLeaveAttendance(leave, scope);
   return { errorCode: "success", result: mapDbToDto(leave) };
 };
 
@@ -235,6 +390,7 @@ const hrApprove = async (
   };
   leave.status = "Approved";
   await leave.save();
+  await syncLeaveAttendance(leave, tenantOfLeave(leave));
   return { errorCode: "success", result: mapDbToDto(leave) };
 };
 
@@ -265,8 +421,15 @@ const cancel = async (id: string, filter: Record<string, unknown>): Promise<Leav
   if (leave.status === "Rejected" || leave.status === "Cancelled") {
     return { errorCode: "invalid_status", result: null };
   }
+  // An approved leave that has already started was (partly) taken — it
+  // can't be cancelled after the fact; payroll may already have used it.
+  if (leave.status === "Approved" && leave.fromDate && toCalendarDate(leave.fromDate) <= todayCalendarDate()) {
+    return { errorCode: "leave_already_started", result: null };
+  }
+  const wasApproved = leave.status === "Approved";
   leave.status = "Cancelled";
   await leave.save();
+  if (wasApproved) await clearLeaveAttendance(leave._id);
   return { errorCode: "success", result: mapDbToDto(leave) };
 };
 
@@ -347,6 +510,8 @@ const getByEmployee = async (employeeId: string, filter: Record<string, unknown>
 interface LeaveBalanceEntry {
   leaveTypeId: string;
   leaveTypeName: string;
+  year: number;
+  carriedIn: number;
   entitled: number;
   taken: number;
   pending: number;
@@ -355,13 +520,18 @@ interface LeaveBalanceEntry {
 
 const getBalancesForEmployee = async (
   employeeId: string,
-  scope: TenantScope
+  scope: TenantScope,
+  year?: number
 ): Promise<LeaveBalanceEntry[]> => {
-  const leaveTypes = await LeaveTypeModel.find({ ...inTenant(scope), status: "Active" }).lean();
+  const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).select("_id joining_date gender").lean();
+  if (!employee) return [];
+  // Gender-specific types (e.g. Maternity) only appear for employees they apply to.
+  const leaveTypes = (await LeaveTypeModel.find({ ...inTenant(scope), status: "Active" }).lean()).filter(
+    (t) => !t.applicableGender || t.applicableGender === "all" || !employee.gender || t.applicableGender === employee.gender
+  );
   const balances: LeaveBalanceEntry[] = [];
   for (const type of leaveTypes) {
-    const entitled = (type.daysPerYear || 0) + (type.carryForward || 0);
-    const balance = await computeBalanceForType(employeeId, type._id as mongoose.Types.ObjectId, scope, entitled);
+    const balance = await computeBalanceForType(employee, type, scope, year);
     balances.push({
       leaveTypeId: String(type._id),
       leaveTypeName: type.name || "",
@@ -371,7 +541,26 @@ const getBalancesForEmployee = async (
   return balances;
 };
 
+/** Working days a leave would take — lets the apply form show the server's count. */
+const previewDays = async (
+  employeeId: string,
+  fromDate: string,
+  toDate: string,
+  halfDay: string | undefined,
+  scope: TenantScope
+): Promise<number | null> => {
+  const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) })
+    .select("weekly_schedule weeklyScheduleHistory")
+    .lean();
+  if (!employee) return null;
+  const from = toCalendarDate(fromDate);
+  const to = toCalendarDate(toDate);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) return 0;
+  return countLeaveDays(employee, from, to, halfDay, scope);
+};
+
 export {
+  previewDays,
   apply,
   managerApprove,
   managerReject,
