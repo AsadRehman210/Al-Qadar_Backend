@@ -209,7 +209,10 @@ const computeLine = async (
       if (!isWorkingDay(employee, day, holidays)) continue;
       const rec = byDay.get(dateKey(day));
       if (!rec) {
-        absentDays += 1;
+        // Under an "Always Present" policy attendance isn't marked, so a
+        // day without a record is a worked day — only an explicit Absent
+        // or unpaid leave record deducts.
+        if (!rules.alwaysPresent) absentDays += 1;
         continue;
       }
       if (rec.status === "Absent") absentDays += 1;

@@ -301,6 +301,7 @@ const setStatus = async (merchantId: string, status: Enums.AccountStatus): Promi
   // direction (can deactivate an otherwise-current merchant, or activate one
   // whose payment has technically lapsed).
   merchant.status = status;
+  merchant.manuallyDeactivated = status !== Enums.AccountStatus.active;
   await merchant.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
@@ -478,12 +479,27 @@ const recordPayment = async (
 
   merchant.portalExpiryDate = periodEnd;
   merchant.lastPaymentDate = periodStart;
-  if (merchant.status !== Enums.AccountStatus.active) {
+  // Re-activate only an account that lapsed through expiry — never one a
+  // Super Admin deactivated on purpose (that needs an explicit activate).
+  if (merchant.status !== Enums.AccountStatus.active && !merchant.manuallyDeactivated) {
     merchant.status = Enums.AccountStatus.active;
   }
   await merchant.save();
 
   return { errorCode: Enums.ErrorCode.success, result: mapPaymentToDto(payment) };
+};
+
+// Who may read a Merchant's payment ledger: the Super Admin (any merchant),
+// the Merchant's own parent Admin, or the Merchant itself — nobody else.
+const canViewPayments = async (merchantId: string, requester: Creator): Promise<boolean> => {
+  if (requester.role === Enums.AccountRole.super_admin) return true;
+  if (!mongoose.Types.ObjectId.isValid(merchantId)) return false;
+  if (requester.role === Enums.AccountRole.merchant) return String(requester.id) === String(merchantId);
+  if (requester.role === Enums.AccountRole.admin) {
+    const merchant = await AccountModel.findOne({ _id: merchantId, role: Enums.AccountRole.merchant }).select("adminId").lean();
+    return Boolean(merchant?.adminId) && String(merchant!.adminId) === String(requester.id);
+  }
+  return false;
 };
 
 const getPaymentHistory = async (merchantId: string): Promise<merchantPaymentDto[]> => {
@@ -508,6 +524,7 @@ export {
   unlockOpeningStockMerchant,
   recordPaymentTx as recordPayment,
   getPaymentHistory,
+  canViewPayments,
   getAll,
   get,
   getSummary,

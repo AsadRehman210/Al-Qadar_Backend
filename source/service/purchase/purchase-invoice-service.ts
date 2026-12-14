@@ -522,6 +522,14 @@ const update = async (
     const effectiveTaxPercent = data.taxPercent ?? invoice.taxPercent ?? 0;
     const effectiveTaxRecoverable = invoice.taxRecoverable !== false;
     const { subtotal, taxAmount, total } = computeTotals(data.products, effectiveTaxPercent);
+    // Can't cut the invoice below what has already been paid to the supplier.
+    const paidNet = round2(
+      (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0) -
+        (invoice.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0)
+    );
+    if (round2(total) < paidNet - 0.005) {
+      invalid(`The new total (${round2(total)}) is less than the ${paidNet} already paid on this invoice.`);
+    }
     invoice.products = withLineTaxAmounts(data.products, effectiveTaxPercent, effectiveTaxRecoverable) as any;
     invoice.taxPercent = effectiveTaxPercent;
     invoice.subtotal = subtotal;
@@ -776,6 +784,11 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   }
   if (invoice.stockApplied) {
     return { errorCode: "invalid_status", result: null };
+  }
+  // A payment (or refund) on this invoice is already posted to AP and the
+  // bank — deleting the invoice would leave that money with no document.
+  if ((invoice.paymentHistory || []).length || (invoice.refundHistory || []).length) {
+    invalid("This purchase invoice has payments or refunds recorded and can't be deleted.");
   }
   await PurchaseInvoiceModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(invoice) };

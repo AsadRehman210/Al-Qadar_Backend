@@ -20,6 +20,10 @@ export interface IAccountModel extends Document {
   phone?: string | null;
   role?: AccountRole | null;
   status?: AccountStatus | null;
+  // True when a Super Admin explicitly deactivated this account. A payment
+  // only re-activates an account whose access lapsed through expiry, never
+  // one switched off on purpose — that needs an explicit activate.
+  manuallyDeactivated?: boolean | null;
   code?: string | null;
   companyName?: string | null;
   businessCategory?: string | null;
@@ -103,6 +107,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       type: String,
       enum: Object.values(AccountStatus),
       default: AccountStatus.active,
+    },
+    manuallyDeactivated: {
+      type: Boolean,
+      default: false,
     },
     code: {
       type: String,
