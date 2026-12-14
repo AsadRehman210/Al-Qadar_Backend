@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, assertAllInTenant, validateLines, percent } from "../../utility/helper/input-guard";
@@ -450,7 +451,7 @@ const createSaleInvoice = async (
     paymentStatus: "Pending",
     paymentHistory: [],
     notes: data.notes || null,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     convertedFromQuotationId: data.convertedFromQuotationId || null,
     convertedFromQuoteNumber: data.convertedFromQuoteNumber || null,
     adminId: scope.adminId,
@@ -596,7 +597,7 @@ const getReceivables = async (
     Object.assign(customerQuery, buildSearchCondition(options.search, ["name", "phone"]));
   }
   const customers = await CustomerModel.find(customerQuery)
-    .select("name openingBalance openingPaymentHistory createdAt")
+    .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
   const openingRows: saleInvoiceDto[] = [];
@@ -612,7 +613,10 @@ const getReceivables = async (
       date: formatDateOnly(c.createdAt),
       balanceDue: remaining,
       refundDue: 0,
-      currency: "SAR",
+      currency: await getTenantCurrency({
+        adminId: c.adminId ? String(c.adminId) : null,
+        merchantId: c.merchantId ? String(c.merchantId) : null,
+      }),
       source: "opening",
       total: remaining,
       paymentStatus: "Pending",

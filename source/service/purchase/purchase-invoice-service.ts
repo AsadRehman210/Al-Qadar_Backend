@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, assertAllInTenant, validateLines, notInFuture, percent, positive } from "../../utility/helper/input-guard";
@@ -233,7 +234,7 @@ const create = async (
     paymentStatus: "Pending",
     paymentHistory: [],
     notes: data.notes || null,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,

@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
 import { IncomeEntryModel } from "../../model/finance/income-entry-model";
@@ -65,7 +66,7 @@ const create = async (
     source: data.source,
     description: data.description || null,
     amount: data.amount,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     bankAccountId: bankAccount._id,
     revenueAccountId: data.revenueAccountId,
     journalEntryId: journal._id,

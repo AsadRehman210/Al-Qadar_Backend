@@ -15,8 +15,12 @@ import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
 import { RequestUser } from "../../utility/helper/tenant-scope";
 import { countryCodeByName } from "../reference/geo-service";
 
-const MAX_FAILED_ATTEMPTS = 3;
-const LOCK_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours, matching MSG_TEMP_ACCOUNT_BLOCKED wording
+// Anyone who knows an email can trip the lock on purpose, so it must slow
+// down guessing without shutting the real user out for long: 5 tries, then
+// 15 minutes (the per-IP login limiter still caps sweeping). Keep in step
+// with MSG_TEMP_ACCOUNT_BLOCKED's wording.
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const OTP_TTL_MS = 60 * 1000; // 1 minute, per the requested forgot-password flow
 
 interface LoginResult {
@@ -272,12 +276,22 @@ interface SimpleResult {
   message: string;
 }
 
+// Password reset works for both kinds of login: an owner Account, or a
+// sub-user (User). Emails are unique across both collections (see
+// user-service emailTaken), and Account wins, same as login.
+const findResetPrincipal = async (email: string): Promise<any | null> => {
+  const normalized = email.toLowerCase().trim();
+  const account = await AccountModel.findOne({ email: normalized });
+  if (account) return account;
+  return userModel.findOne({ email: normalized, action_type: { $ne: Enums.ActivityFlag.delete } });
+};
+
 // Always responds success (even for an unknown email) so the endpoint can't
 // be used to enumerate registered emails — the OTP is simply never sent for
 // one that doesn't exist. A locked account is rejected here too, not just
 // at the final reset step, so a locked user gets no OTP at all.
 const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() }).lean();
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };
   }
@@ -324,7 +338,7 @@ const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => 
 // stays resetPasswordWithOtp's job, so this can be called freely (rate
 // limiting on the route is what keeps it from being a guessing oracle).
 const verifyPasswordResetOtp = async (email: string, otp: string): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() }).select("_id email").lean();
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }
@@ -348,7 +362,7 @@ const resetPasswordWithOtp = async (
   otp: string,
   newPassword: string
 ): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() });
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }

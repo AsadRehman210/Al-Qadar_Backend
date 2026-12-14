@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, validateLines } from "../../utility/helper/input-guard";
@@ -228,7 +229,7 @@ const create = async (
     taxPercent: data.taxPercent || 0,
     taxAmount,
     total,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     status: "Draft",
     notes: data.notes || null,
     stockApplied: false,

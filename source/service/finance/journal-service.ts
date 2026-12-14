@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { guardCashOutflows } from "./bank-funds";
@@ -77,6 +78,8 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
   await guardCashOutflows(input.lines, input.tenant);
 
   const journalNo = await generateJournalNo(input.tenant);
+  // Ledger lines are in the tenant's own currency, not a fixed SAR.
+  const currency = await getTenantCurrency(input.tenant);
 
   const journal = await JournalEntryModel.create({
     journalNo,
@@ -101,7 +104,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
       credit: line.credit,
       ref: journal.journalNo,
       source: input.memo || "Manual Journal Entry",
-      currency: "SAR",
+      currency,
       journalEntryId: journal._id,
       adminId: input.tenant.adminId,
       merchantId: input.tenant.merchantId,

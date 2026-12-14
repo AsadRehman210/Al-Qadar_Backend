@@ -37,7 +37,7 @@ export const Messages = {
     MSG_PHONE_NOT_EXIST: "Phone does not exist.",
     MSG_PHONE_EXIST: "Phone number exist.",
     MSG_CODE_NOT_EXIST: "Code does not exist.",
-    MSG_TEMP_ACCOUNT_BLOCKED: "Your account has been temporarily locked for 2 hours due to multiple unsuccessful login attempts. Please try again later or contact support for assistance.",
+    MSG_TEMP_ACCOUNT_BLOCKED: "Your account has been temporarily locked for 15 minutes due to multiple unsuccessful login attempts. Please try again later or contact support for assistance.",
     MSG_EMAIL_NOT_FOUND_OR_USER_DELETED: "Email not found or user deleted.",
     MSG_LOGIN_SUCCESS: "Login successful.",
     MSG_LOGOUT_SUCCESS: "Logout successful.",

@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -217,7 +218,7 @@ const create = async (data: CreateInput, scope: TenantScope, createdBy: string):
     initialPaymentDate: intent.initialPaymentDate,
     initialPaymentReference: intent.initialPaymentReference,
     notes: data.notes || null,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,

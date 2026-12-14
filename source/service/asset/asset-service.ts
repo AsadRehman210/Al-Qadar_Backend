@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -253,7 +254,7 @@ const create = async (
     warrantyUntil: data.warrantyUntil ? toDateOnly(data.warrantyUntil) : null,
     currentValue,
     capitalizedAmount,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     status: data.status || "In storage",
     notes: data.notes || null,
     depreciationMethod:
