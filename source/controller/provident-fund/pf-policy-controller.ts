@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as pfPolicyService from "../../service/provident-fund/pf-policy-service";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, RequestUser } from "../../utility/helper/tenant-scope";
@@ -9,7 +9,7 @@ const upsert = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeRate, employerRate } = req.body;
     if (employeeRate === undefined || employerRate === undefined) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeRate", employeeRate === undefined], ["employerRate", employerRate === undefined]]));
     }
 
     const user = req.user as RequestUser;

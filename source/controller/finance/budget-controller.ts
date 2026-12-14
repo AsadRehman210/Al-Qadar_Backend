@@ -1,15 +1,16 @@
 import { Request, Response } from "express";
 import * as budgetService from "../../service/finance/budget-service";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { getSettings } from "../../service/setup/tenant-settings-service";
 
 const upsert = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { accountId, period, budgetAmount } = req.body;
     if (!accountId || !period || budgetAmount === undefined || budgetAmount === null) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["accountId", !accountId], ["period", !period], ["budgetAmount", budgetAmount === undefined], ["budgetAmount", budgetAmount === null]]));
     }
 
     const user = req.user as RequestUser;
@@ -64,8 +65,10 @@ const getBudgetVsActual = async (req: Request, res: Response): Promise<Response>
     const user = req.user as RequestUser;
     const query = req.query as { adminId?: string; merchantId?: string; year?: string };
     const filter = buildScopeFilter(user, query);
-    const year = query.year || String(new Date().getFullYear());
-    const result = await budgetService.getBudgetVsActual(filter, year);
+    // Fiscal year from Settings → Financial; default = the current one.
+    const settings = await getSettings(resolveTenantScope(user, {}));
+    const year = /^\d{4}$/.test(String(query.year || "")) ? String(query.year) : settings.currentFiscalYear.from.slice(0, 4);
+    const result = await budgetService.getBudgetVsActual(filter, year, settings.fiscalYearStartMonth);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

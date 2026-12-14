@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as roleService from "../../service/role/role-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildOwnerScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -12,7 +12,10 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const result = await roleService.create(req.body, { adminId: scope.adminId, merchantId: scope.merchantId }, user.id);
 
     if (result.errorCode === "invalid") {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["role_name", true]]));
+    }
+    if (result.errorCode === "no_permissions") {
+      return res.json(error("Select at least one valid permission for this portal.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "duplicate_entry") {
       return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));
@@ -83,6 +86,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "no_permissions") {
+      return res.json(error("Select at least one valid permission for this portal.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "duplicate_entry") {
       return res.json(error(Messages.MSG_DUPLICATE_NAME, Enums.ErrorCode.duplicate_entry));

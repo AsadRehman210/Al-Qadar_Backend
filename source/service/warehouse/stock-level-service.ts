@@ -6,6 +6,7 @@ import { VariantModel } from "../../model/inventory/variant-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
+import { getReservedByVariantWarehouse } from "../sales/stock-reservation";
 
 export interface StockRow {
   variantId: string;
@@ -15,10 +16,20 @@ export interface StockRow {
   productName: string | null;
   productType: string | null;
   totalQty: number;
+  // Held by open (Pending / In Transit) sale invoices; available = total − reserved.
+  reservedQty: number;
+  availableQty: number;
   minQty: number;
   status?: "in_stock" | "low_stock" | "out_of_stock";
   batchCount: number;
-  byWarehouse: { warehouseId: string; warehouseName: string | null; qty: number; minQty: number }[];
+  byWarehouse: {
+    warehouseId: string;
+    warehouseName: string | null;
+    qty: number;
+    reservedQty: number;
+    availableQty: number;
+    minQty: number;
+  }[];
 }
 
 /**
@@ -247,11 +258,18 @@ const getStockView = async (
     { $group: { _id: "$variantId", count: { $sum: 1 } } },
   ]);
   const batchCountByVariant = new Map(batchCounts.map((b) => [String(b._id), b.count as number]));
+  const reserved = await getReservedByVariantWarehouse(matchScope, variantIds, options.warehouseId);
 
   let rows: StockRow[] = variants.map((v) => {
     const variantLevels = levels.filter((l) => String(l.variantId) === String(v._id));
     const product = v.productId as any;
     const totalQty = variantLevels.reduce((sum, l) => sum + (l.qty || 0), 0);
+    const reservedAt = (warehouseId: string) => reserved.get(`${String(v._id)}|${warehouseId}`) || 0;
+    const levelWarehouseId = (l: (typeof variantLevels)[number]) => {
+      const wh = l.warehouseId as any;
+      return wh && typeof wh === "object" && "_id" in wh ? String(wh._id) : String(wh);
+    };
+    const reservedQty = variantLevels.reduce((sum, l) => sum + reservedAt(levelWarehouseId(l)), 0);
     const minQty = Math.max(0, Number((v as { lowStockQty?: number }).lowStockQty) || 0);
     return {
       variantId: String(v._id),
@@ -261,6 +279,8 @@ const getStockView = async (
       productName: product?.productName || null,
       productType: product?.productType || null,
       totalQty,
+      reservedQty,
+      availableQty: Math.max(0, totalQty - reservedQty),
       minQty,
       status: computeStockStatus(totalQty, minQty),
       batchCount: batchCountByVariant.get(String(v._id)) || 0,
@@ -271,6 +291,8 @@ const getStockView = async (
           warehouseId: isPopulated ? String(wh._id) : String(wh),
           warehouseName: isPopulated ? wh.name || null : null,
           qty: l.qty || 0,
+          reservedQty: reservedAt(levelWarehouseId(l)),
+          availableQty: Math.max(0, (l.qty || 0) - reservedAt(levelWarehouseId(l))),
           minQty,
         };
       }),

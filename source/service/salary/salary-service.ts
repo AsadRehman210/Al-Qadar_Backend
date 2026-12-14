@@ -1,4 +1,5 @@
 import moment from "moment";
+import { transactional } from "../../utility/helper/transaction";
 import { toCalendarDate } from "../../utility/helper/date-only";
 import { SalaryModel, ISalaryAllowances, ISalaryDeductions } from "../../model/salary/salary-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
@@ -383,4 +384,8 @@ const validateDraft = async (
   return "success";
 };
 
-export { create, getCurrent, getHistory, update, validateDraft };
+// Closing the current salary row + creating the new one + clearing
+// setupPending commit together.
+const createTx = transactional(create);
+
+export { createTx as create, getCurrent, getHistory, update, validateDraft };

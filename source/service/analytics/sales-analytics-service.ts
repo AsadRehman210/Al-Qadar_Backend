@@ -1,4 +1,5 @@
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
+import { VariantModel } from "../../model/inventory/variant-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import * as reportsService from "../finance/reports-service";
 import * as saleInvoiceService from "../sales/sale-invoice-service";
@@ -55,6 +56,33 @@ export interface TopProductRow {
   profit: number;
 }
 
+// Invoice lines only snapshot productName when the client sent one — lines
+// created without it left the Dashboard showing "—". Resolve the real
+// product name + SKU from the variant/product themselves instead.
+const withVariantLabels = async (rows: any[]): Promise<TopProductRow[]> => {
+  const ids = rows.map((g) => g._id).filter(Boolean);
+  const variants = ids.length
+    ? await VariantModel.find({ _id: { $in: ids } }, { sku: 1, variantName: 1, productId: 1 })
+        .populate("productId", "productName")
+        .lean()
+    : [];
+  const byId = new Map(variants.map((v: any) => [String(v._id), v]));
+  return rows.map((g) => {
+    const v: any = byId.get(String(g._id));
+    const productLabel = v?.productId?.productName
+      ? `${v.productId.productName}${v.variantName ? ` — ${v.variantName}` : ""}`
+      : null;
+    return {
+      variantId: String(g._id),
+      sku: v?.sku || null,
+      productName: g.productName || productLabel || v?.sku || "—",
+      qtySold: g.qtySold || 0,
+      revenue: Math.round((g.revenue || 0) * 100) / 100,
+      profit: Math.round((g.profit || 0) * 100) / 100,
+    };
+  });
+};
+
 // $unwind + $group straight off Sale Invoice line items — each line already
 // carries its own snapshotted costPrice (see sale-invoice-model.ts), so
 // profit-per-line is `(price - costPrice) * qty`, no re-derivation needed.
@@ -109,14 +137,7 @@ const getTopProductsImpl = async (
     { $limit: options.limit || 10 },
   ]);
 
-  return grouped.map((g) => ({
-    variantId: String(g._id),
-    sku: null,
-    productName: g.productName || "—",
-    qtySold: g.qtySold || 0,
-    revenue: Math.round((g.revenue || 0) * 100) / 100,
-    profit: Math.round((g.profit || 0) * 100) / 100,
-  }));
+  return withVariantLabels(grouped);
 };
 
 // Same grouping as getTopProducts above, but real page/limit pagination via
@@ -177,14 +198,7 @@ const getTopProductsPaginated = async (
 
   return {
     totalCount,
-    result: rows.map((g: any) => ({
-      variantId: String(g._id),
-      sku: null,
-      productName: g.productName || "—",
-      qtySold: g.qtySold || 0,
-      revenue: Math.round((g.revenue || 0) * 100) / 100,
-      profit: Math.round((g.profit || 0) * 100) / 100,
-    })),
+    result: await withVariantLabels(rows),
   };
 };
 

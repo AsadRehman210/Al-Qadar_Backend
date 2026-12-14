@@ -15,8 +15,9 @@ import { saleInvoiceDto } from "../../utility/dtos/sales/sale-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/sale-invoice-mapper";
 import { buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { sumOpeningPayments } from "../../utility/helper/customer-balance";
-import { adjustStock, getStockMapForWarehouse } from "../warehouse/stock-level-service";
+import { adjustStock } from "../warehouse/stock-level-service";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
+import { getAvailableByBatch, getAvailableMapForWarehouse, lockStockRows } from "./stock-reservation";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
@@ -283,10 +284,15 @@ const goodsCost = (products: { qty?: number | null; costPrice?: number | null }[
 // this has to catch an oversell before that write happens, not after —
 // aggregating quantities per variant across all lines (the same variant can
 // legitimately appear on more than one line).
+// "Available" is on-hand minus what other open (Pending / In Transit) sale
+// invoices have reserved — see stock-reservation.ts. excludeInvoiceId is the
+// invoice being edited or delivered, whose own reservation doesn't count
+// against itself.
 const findStockShortages = async (
   scope: TenantScope,
   warehouseId: string,
-  products: SaleLineInput[]
+  products: SaleLineInput[],
+  excludeInvoiceId?: string | null
 ): Promise<StockShortage[]> => {
   const requestedByVariant = new Map<string, number>();
   for (const line of products) {
@@ -294,10 +300,8 @@ const findStockShortages = async (
     requestedByVariant.set(variantId, (requestedByVariant.get(variantId) || 0) + (Number(line.qty) || 0));
   }
 
-  const availableMap = await getStockMapForWarehouse(
-    { adminId: scope.adminId, merchantId: scope.merchantId },
-    warehouseId
-  );
+  await lockStockRows(scope, warehouseId, Array.from(requestedByVariant.keys()));
+  const availableMap = await getAvailableMapForWarehouse(scope, warehouseId, excludeInvoiceId);
   const variantIds = Array.from(requestedByVariant.keys());
   const variants = await VariantModel.find({ _id: { $in: variantIds } }).select("variantName sku").lean();
   const variantById = new Map(variants.map((v) => [String(v._id), v]));
@@ -330,12 +334,13 @@ const findStockShortages = async (
   if (requestedByBatch.size) {
     const batches = await StockBatchModel.find({ _id: { $in: Array.from(requestedByBatch.keys()) } }).lean();
     const batchById = new Map(batches.map((b) => [String(b._id), b]));
+    const batchAvailable = await getAvailableByBatch(scope, batches, excludeInvoiceId);
     for (const [batchId, requested] of requestedByBatch) {
       const batch = batchById.get(batchId);
       // Missing / wrong-warehouse batch is the same as 0 left — otherwise a
       // stale or mistyped batchId would skip the check and oversell.
       const sameWarehouse = batch && String(batch.warehouseId) === String(warehouseId);
-      const available = batch && sameWarehouse ? Number(batch.remainingQty) || 0 : 0;
+      const available = batch && sameWarehouse ? batchAvailable.get(batchId) || 0 : 0;
       if (requested > available) {
         const variantId = batch?.variantId ? String(batch.variantId) : "";
         const variant = variantById.get(variantId);
@@ -703,9 +708,23 @@ const update = async (
   };
   await validateSaleInput(data, scope, false);
 
-  if (data.products !== undefined) {
+  // New lines, or the same lines moved to another warehouse, must fit in what
+  // that warehouse has free (an open invoice holds its stock there).
+  const movesWarehouse =
+    data.warehouseId !== undefined && String(data.warehouseId) !== String(invoice.warehouseId);
+  const isOpen = !invoice.stockApplied && (invoice.deliveryStatus === "Pending" || invoice.deliveryStatus === "InTransit");
+  if (data.products !== undefined || (movesWarehouse && isOpen)) {
     const newWarehouseId = data.warehouseId !== undefined ? data.warehouseId : String(invoice.warehouseId);
-    const shortages = await findStockShortages(scope, newWarehouseId, data.products);
+    const lines =
+      data.products !== undefined
+        ? data.products
+        : toStockLines(invoice.products || []).map((l) => ({
+            variantId: String(l.variantId),
+            qty: l.qty,
+            price: 0,
+            batchId: l.batchId ? String(l.batchId) : undefined,
+          }));
+    const shortages = await findStockShortages(scope, newWarehouseId, lines as SaleLineInput[], id);
     if (shortages.length) {
       return { errorCode: "insufficient_stock", result: null, shortages };
     }
@@ -771,7 +790,7 @@ const updateDeliveryStatus = async (
       price: 0,
       batchId: l.batchId ? String(l.batchId) : undefined,
     }));
-    const shortages = await findStockShortages(scope, String(invoice.warehouseId), lines);
+    const shortages = await findStockShortages(scope, String(invoice.warehouseId), lines, String(invoice._id));
     if (shortages.length) {
       return { errorCode: "insufficient_stock", result: null, shortages };
     }

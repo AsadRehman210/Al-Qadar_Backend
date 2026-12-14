@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as attendancePolicyService from "../../service/attendance/attendance-policy-service";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || !req.body.implementedDate) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name], ["implementedDate", !req.body.implementedDate]]));
     }
 
     const user = req.user as RequestUser;

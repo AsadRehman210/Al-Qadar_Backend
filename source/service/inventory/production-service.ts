@@ -9,7 +9,8 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { productionOrderDto } from "../../utility/dtos/inventory/production-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/production-mapper";
 import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
-import { adjustStock, getStockByVariant, getStockMapForWarehouse } from "../warehouse/stock-level-service";
+import { adjustStock, getStockByVariant } from "../warehouse/stock-level-service";
+import { getAvailableByBatch, getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { consumeBatch, addStockBatch, releaseBatch } from "./stock-batch-service";
 import { consume as consumeQuarantineLot, get as getQuarantineLot, restore as restoreQuarantineLot } from "./quarantine-lot-service";
 import { updateCostWeightedAverage, reverseCostWeightedAverage } from "./variant-service";
@@ -111,13 +112,21 @@ interface ProductionResult {
   shortages?: ProductionShortage[];
 }
 
-const consumeFefo = async (variantId: string, warehouseId: string, qty: number): Promise<FefoTake[]> => {
+// Earliest expiry first, skipping what open sale invoices have reserved on a
+// batch (an invoice that picked a batch must still find it at delivery).
+const consumeFefo = async (
+  scope: TenantScope,
+  variantId: string,
+  warehouseId: string,
+  qty: number
+): Promise<FefoTake[]> => {
   const batches = await StockBatchModel.find({ variantId, warehouseId, remainingQty: { $gt: 0 } }).sort({ expiryDate: 1 }).lean();
+  const free = await getAvailableByBatch(scope, batches);
   const taken: FefoTake[] = [];
   let remaining = qty;
   for (const batch of batches) {
     if (remaining <= 0) break;
-    const take = Math.min(Number(batch.remainingQty) || 0, remaining);
+    const take = Math.min(free.get(String(batch._id)) || 0, remaining);
     if (take <= 0) continue;
     await consumeBatch(String(batch._id), take);
     taken.push({
@@ -199,7 +208,8 @@ const findRawShortages = async (
     if (byWarehouse.has(warehouseId)) continue;
     byWarehouse.set(
       warehouseId,
-      await getStockMapForWarehouse({ adminId: scope.adminId, merchantId: scope.merchantId }, warehouseId)
+      // Stock held by open sale invoices is not available to production.
+      await getAvailableMapForWarehouse(scope, warehouseId)
     );
   }
 
@@ -655,7 +665,7 @@ const complete = async (
       `Production ${order.orderNumber} — raw material consumed`,
       actor
     );
-    const taken = await consumeFefo(line.variantId, warehouseId, consumedQty);
+    const taken = await consumeFefo(scope, line.variantId, warehouseId, consumedQty);
     consumedBatches.push(...taken);
     const takenQty = taken.reduce((s, t) => s + t.qty, 0);
     const takenCost = taken.reduce((s, t) => s + t.qty * t.unitCost, 0);
@@ -798,15 +808,15 @@ const reverse = async (
         sourceRef: order.orderNumber,
       });
     }
-    const remaining = Number(outputBatch?.remainingQty) || 0;
+    const remaining = outputBatch
+      ? (await getAvailableByBatch(scope, [outputBatch])).get(String(outputBatch._id)) || 0
+      : 0;
     if (!qtyClose(remaining, qty)) {
       return { errorCode: "output_consumed", result: null };
     }
 
-    const stockMap = await getStockMapForWarehouse(
-      { adminId: scope.adminId, merchantId: scope.merchantId },
-      line.warehouseId
-    );
+    // Output already promised to an open sale invoice can't be un-produced.
+    const stockMap = await getAvailableMapForWarehouse(scope, line.warehouseId);
     const available = stockMap.get(String(order.outputVariantId)) || 0;
     if (available + 0.0001 < qty) {
       return { errorCode: "output_consumed", result: null };

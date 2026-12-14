@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as offboardingService from "../../service/offboarding/offboarding-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -16,7 +16,7 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
     case "invalid_status":
       return { message: Messages.MSG_INVALID_EXIT_STATUS, code: Enums.ErrorCode.failed };
     case "invalid_amount":
-      return { message: Messages.MSG_INVALID_DATA, code: Enums.ErrorCode.failed };
+      return { message: "PF deduction must be a number of zero or more.", code: Enums.ErrorCode.failed };
     case "pf_cut_required":
       return { message: Messages.MSG_EXIT_PF_CUT_REQUIRED, code: Enums.ErrorCode.failed };
     case "pf_cut_exceeds":
@@ -38,7 +38,7 @@ const initiateExit = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeId, exitType, lastWorkingDay } = req.body;
     if (!employeeId || !exitType || !lastWorkingDay) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["exitType", !exitType], ["lastWorkingDay", !lastWorkingDay]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -57,7 +57,7 @@ const initiateExit = async (req: Request, res: Response): Promise<Response> => {
 const updateClearanceItem = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.status) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["status", !req.body.status]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

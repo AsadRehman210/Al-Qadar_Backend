@@ -1,3 +1,4 @@
+import { attachApproverNames } from "../../utility/helper/approver-names";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { validateLines, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
@@ -9,7 +10,8 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { stockIssueDto } from "../../utility/dtos/warehouse/stock-issue-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/stock-issue-mapper";
 import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
-import { adjustStock, getStockMapForWarehouse } from "./stock-level-service";
+import { adjustStock } from "./stock-level-service";
+import { getAvailableByBatch, getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
 import { createJournalEntry } from "../finance/journal-service";
@@ -119,10 +121,8 @@ const findShortages = async (
   warehouseId: string,
   items: IssueItemInput[]
 ): Promise<IssueShortage[]> => {
-  const availableMap = await getStockMapForWarehouse(
-    { adminId: scope.adminId, merchantId: scope.merchantId },
-    String(warehouseId)
-  );
+  // Stock held by open (Pending / In Transit) sale invoices is not available.
+  const availableMap = await getAvailableMapForWarehouse(scope, String(warehouseId));
   const requestedByVariant = new Map<string, number>();
   for (const item of items || []) {
     const variantId = String(item.variantId);
@@ -155,6 +155,7 @@ const findShortages = async (
   if (requestedByBatch.size) {
     const batches = await StockBatchModel.find({ _id: { $in: Array.from(requestedByBatch.keys()) } }).lean();
     const batchById = new Map(batches.map((b) => [String(b._id), b]));
+    const batchAvailable = await getAvailableByBatch(scope, batches);
     for (const [batchId, requested] of requestedByBatch) {
       const batch = batchById.get(batchId);
       const sameWarehouse = batch && String(batch.warehouseId) === String(warehouseId);
@@ -165,7 +166,7 @@ const findShortages = async (
               String(it.batchId) === batchId &&
               String(it.variantId) === String(batch.variantId)
           );
-      const available = batch && sameWarehouse && sameVariantOk ? Number(batch.remainingQty) || 0 : 0;
+      const available = batch && sameWarehouse && sameVariantOk ? batchAvailable.get(batchId) || 0 : 0;
       if (requested > available) {
         shortages.push({
           variantId: batch?.variantId ? String(batch.variantId) : "",
@@ -288,14 +289,14 @@ const getAll = async (
   const data = await cursor.lean();
   const count = await StockIssueModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await attachApproverNames(mapDbListToDtoList(data)) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<stockIssueDto | null> => {
   let cursor = StockIssueModel.findOne({ _id: id, ...filter });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
   const data = await cursor.lean();
-  return data ? mapDbToDto(data) : null;
+  return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
 
 // Full undo of an Issued stock issue: restore warehouse stock, release the

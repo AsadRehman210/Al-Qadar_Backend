@@ -1,5 +1,6 @@
+import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, notInFuture, assertAccountType, accountBalance, invalid } from "../../utility/helper/input-guard";
+import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -48,10 +49,8 @@ const create = async (
   if (!bankAccount) {
     return { errorCode: "not_found", result: null };
   }
-  // Cash can't go below zero (a bank account may run an overdraft).
-  if (bankAccount.type === "Cash" && (await accountBalance(bankAccount.chartAccountId, scope)) < Number(data.amount)) {
-    invalid("Not enough cash in this account for this expense.");
-  }
+  // No overdraft: neither a cash nor a bank account may go below zero.
+  await assertBankFunds(bankAccount, Number(data.amount), scope);
 
   const journal = await createJournalEntry({
     tenant: scope,

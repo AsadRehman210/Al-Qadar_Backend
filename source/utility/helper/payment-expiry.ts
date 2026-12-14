@@ -40,6 +40,32 @@ export const syncExpiredStatus = async (account: IAccountModel): Promise<boolean
   return false;
 };
 
+/**
+ * Create-time check for an Admin/Merchant portal expiry ("YYYY-MM-DD" or ISO).
+ * Returns an error message, or null when it's a real date of today or later
+ * (UTC calendar day, same as isPaymentExpired).
+ */
+export const portalExpiryError = (value: unknown): string | null => {
+  if (value === undefined || value === null || value === "") return "Portal expiry date is required.";
+  const d = new Date(value as string);
+  if (Number.isNaN(d.getTime())) return "Portal expiry date is not a valid date.";
+  if (endOfDayUTC(d) < Date.now()) return "Portal expiry date cannot be in the past.";
+  return null;
+};
+
+/** Record-payment body check: positive amount, valid payment date, and a
+ * valid expiry that is not in the past and not before the payment date. */
+export const paymentInputError = (body: { amount?: unknown; date?: unknown; expiryDate?: unknown }): string | null => {
+  const amount = Number(body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return "Amount must be a number greater than 0.";
+  const paid = new Date(body.date as string);
+  if (Number.isNaN(paid.getTime())) return "Payment date is not a valid date.";
+  const expiryErr = portalExpiryError(body.expiryDate);
+  if (expiryErr) return expiryErr;
+  if (new Date(body.expiryDate as string).getTime() < paid.getTime()) return "Expiry date cannot be before the payment date.";
+  return null;
+};
+
 /** Monthly -> 1, Yearly -> 12, anything else -> 1 (safe default). */
 export const monthsForPlan = (plan?: string | null): number => {
   if (plan === "Yearly") return 12;

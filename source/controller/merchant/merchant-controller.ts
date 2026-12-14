@@ -14,16 +14,26 @@ import {
   get,
   getSummary,
 } from "../../service/merchant/merchant-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
+import { portalExpiryError, paymentInputError } from "../../utility/helper/payment-expiry";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { credentialsError } from "../../utility/helper/credentials";
 import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const { name, email, password } = req.body;
     if (!name || !email || !password) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !name], ["email", !email], ["password", !password]]));
+    }
+    // No expiry date = no portal access (see isPaymentExpired), so an account
+    // created without one could never log in. Must be today or later.
+    const expiryError = portalExpiryError(req.body.portalExpiryDate);
+    if (expiryError) {
+      return res.json(error(expiryError, Enums.ErrorCode.failed));
     }
 
     const creator = {
@@ -57,6 +67,8 @@ const create = async (req: Request, res: Response): Promise<Response> => {
 
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const requester = {
       id: req.user?.id as string,
       role: req.user?.role as Enums.AccountRole,
@@ -85,7 +97,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 const linkAdmin = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.adminId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["adminId", !req.body.adminId]]));
     }
     const result = await linkToAdmin(req.params.id, req.body.adminId);
     if (result.errorCode === Enums.ErrorCode.not_exist) {
@@ -183,7 +195,11 @@ const unlockOpeningStock = async (req: Request, res: Response): Promise<Response
 const addPayment = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.amount || !req.body.date || !req.body.expiryDate) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["amount", !req.body.amount], ["date", !req.body.date], ["expiryDate", !req.body.expiryDate]]));
+    }
+    const paymentErr = paymentInputError(req.body);
+    if (paymentErr) {
+      return res.json(error(paymentErr, Enums.ErrorCode.failed));
     }
     const recorder = {
       id: req.user?.id as string,

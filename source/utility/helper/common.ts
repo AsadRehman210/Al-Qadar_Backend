@@ -129,6 +129,42 @@ const successList = <T>(list: T[] = [], message: string, error_code: ErrorCode):
  * (a malformed id in the URL, an unknown enum value, an unparseable date, a
  * unique-index clash), so map them here — once — to the client errors they are.
  */
+// "employeeId" -> "Employee", "first_name" -> "First name", "products" -> "Products".
+const humanizeField = (key: string): string => {
+  const last = String(key).split(".").pop() || String(key);
+  const words = last
+    .replace(/\?$/, "")
+    .replace(/(Id|_id)$/, "")
+    .replace(/_/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+    .toLowerCase();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : String(key);
+};
+
+// Mongoose "X validation failed: a: msg, b: msg" -> "A is required. B ..." so the
+// reason reaches the toast instead of a bare "Invalid Data.".
+const describeValidation = (text: string): string | null => {
+  const body = text.split(/validation failed:\s*/i)[1];
+  if (!body) return null;
+  const parts = body.split(/,\s*(?=[\w.]+:\s)/).map((seg) => {
+    const m = seg.match(/^([\w.]+):\s*(.*)$/);
+    if (!m) return seg.trim();
+    const label = humanizeField(m[1]);
+    const msg = m[2].trim();
+    if (/is required/i.test(msg)) return `${label} is required.`;
+    const en = msg.match(/`([^`]*)` is not a valid enum value/);
+    if (en) return `Invalid value "${en[1]}" for ${label}.`;
+    if (/Cast to/i.test(msg)) return `Invalid value for ${label}.`;
+    const mn = msg.match(/is less than minimum allowed value \((.*?)\)/);
+    if (mn) return `${label} must be at least ${mn[1]}.`;
+    const mx = msg.match(/is more than maximum allowed value \((.*?)\)/);
+    if (mx) return `${label} must be at most ${mx[1]}.`;
+    return msg.replace(/^Path `[^`]+`\s*/, `${label} `);
+  });
+  return parts.filter(Boolean).join(" ") || null;
+};
+
 const classifyException = (raw: unknown): { code: ErrorCode; message: string; detail: string } | null => {
   const text = String((raw as { message?: string })?.message ?? raw ?? "");
   // Thrown by utility/helper/input-guard.ts — the rest is the user message.
@@ -139,26 +175,28 @@ const classifyException = (raw: unknown): { code: ErrorCode; message: string; de
     return { code: ErrorCode.not_exist, message: text.slice("NOTFOUND:".length), detail: text.slice("NOTFOUND:".length) };
   }
   if (/Cast to ObjectId failed/i.test(text)) {
-    return { code: ErrorCode.not_exist, message: message.Messages.MSG_NO_RECORD, detail: "Invalid id." };
+    const p = text.match(/at path "([^"]+)"/)?.[1];
+    const label = p && p !== "_id" ? ` for ${humanizeField(p)}` : "";
+    return { code: ErrorCode.not_exist, message: `Record not found: invalid id${label}.`, detail: "Invalid id." };
   }
   if (/E11000 duplicate key/i.test(text)) {
     const field = text.match(/index: \S*?_?(\w+)_1\s+dup key/)?.[1];
     return {
       code: ErrorCode.duplicate_entry,
-      message: message.Messages.MSG_DUPLICATE_ENTRY,
+      message: field ? `A record with this ${humanizeField(field).toLowerCase()} already exists. Please use a unique value.` : message.Messages.MSG_DUPLICATE_ENTRY,
       detail: field ? `Duplicate value for "${field}".` : "Duplicate value.",
     };
   }
   const enumField = text.match(/`([^`]*)` is not a valid enum value for path `([^`]+)`/);
   if (enumField) {
-    return { code: ErrorCode.failed, message: `Invalid value "${enumField[1]}" for ${enumField[2]}.`, detail: text };
+    return { code: ErrorCode.failed, message: describeValidation(text) || `Invalid value "${enumField[1]}" for ${humanizeField(enumField[2])}.`, detail: text };
   }
   const castField = text.match(/Cast to (\w+) failed for value .*? at path "([^"]+)"/);
   if (castField) {
-    return { code: ErrorCode.failed, message: `Invalid ${castField[1].toLowerCase()} for ${castField[2]}.`, detail: text };
+    return { code: ErrorCode.failed, message: describeValidation(text) || `Invalid ${castField[1].toLowerCase()} for ${humanizeField(castField[2])}.`, detail: text };
   }
   if (/validation failed/i.test(text)) {
-    return { code: ErrorCode.failed, message: message.Messages.MSG_INVALID_DATA, detail: text };
+    return { code: ErrorCode.failed, message: describeValidation(text) || message.Messages.MSG_INVALID_DATA, detail: text };
   }
   return null;
 };
@@ -187,4 +225,14 @@ const error = (message: string, error_code: ErrorCode | ErrorCodeInternal, error
   return response;
 };
 
-export { success, pagination, successList, error };
+// Required-field guard response that names what is missing. Each entry is
+// [field key, isMissing] so every call keeps its original truthiness rule.
+const missingError = (checks: Array<[string, unknown]>): ApiResponse => {
+  const missing = [...new Set(checks.filter(([, isMissing]) => Boolean(isMissing)).map(([k]) => humanizeField(k)))];
+  const msg = missing.length
+    ? `Required field${missing.length > 1 ? "s" : ""} missing: ${missing.join(", ")}.`
+    : message.Messages.MSG_INVALID_DATA;
+  return error(msg, ErrorCode.failed);
+};
+
+export { success, pagination, successList, error, missingError, humanizeField };

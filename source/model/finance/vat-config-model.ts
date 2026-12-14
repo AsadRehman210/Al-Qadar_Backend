@@ -4,6 +4,7 @@ import { auditPlugin } from "../../utility/helper/audit";
 // One VatConfig row per tenant — the rate/registration number a Customer
 // Invoice or Vendor Bill uses to compute its VAT amount at creation time.
 export interface IVatConfigModel extends Document {
+  vatRegistered?: boolean | null;
   rate?: number | null;
   registrationNumber?: string | null;
   adminId?: mongoose.Types.ObjectId | null;
@@ -15,6 +16,7 @@ export interface IVatConfigModel extends Document {
 
 const vatConfigSchema: Schema<IVatConfigModel> = new Schema(
   {
+    vatRegistered: { type: Boolean, default: false },
     rate: { type: Number, default: 0 },
     registrationNumber: { type: String, default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as reconciliationSessionService from "../../service/finance/reconciliation-session-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -9,7 +9,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { bankAccountId, periodStart, periodEnd, statementEndingBalance } = req.body;
     if (!bankAccountId || !periodStart || !periodEnd || statementEndingBalance === undefined || statementEndingBalance === null) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["bankAccountId", !bankAccountId], ["periodStart", !periodStart], ["periodEnd", !periodEnd], ["statementEndingBalance", statementEndingBalance === undefined], ["statementEndingBalance", statementEndingBalance === null]]));
     }
 
     const user = req.user as RequestUser;

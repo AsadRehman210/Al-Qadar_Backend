@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as spService from "../../service/payroll/special-payment-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -26,7 +26,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { title, typeId, target } = req.body;
     if (!title || !typeId || !target) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["title", !title], ["typeId", !typeId], ["target", !target]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);

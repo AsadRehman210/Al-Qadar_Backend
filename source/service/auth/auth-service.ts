@@ -12,6 +12,7 @@ import { getTenantThemeColor } from "../account/account-service";
 import { agenda } from "../../config/agenda";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
 import { RequestUser } from "../../utility/helper/tenant-scope";
+import { countryCodeByName } from "../reference/geo-service";
 
 const MAX_FAILED_ATTEMPTS = 3;
 const LOCK_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours, matching MSG_TEMP_ACCOUNT_BLOCKED wording
@@ -42,12 +43,16 @@ const toTenantDto = (account: IAccountModel, themeColor: string | null): tenantD
   address: account.address || null,
   city: account.city || null,
   country: account.country || null,
+  countryCode: countryCodeByName(account.country),
   taxNumber: account.taxNumber || null,
   website: account.website || null,
   currency: account.currency || null,
   businessCategory: account.businessCategory || null,
   themeColor: themeColor || null,
   logoUrl: account.logoUrl || null,
+  legalName: account.legalName || null,
+  crNumber: account.crNumber || null,
+  fiscalYearStartMonth: account.fiscalYearStartMonth || 1,
 });
 
 const toSessionAccount = async (account: IAccountModel): Promise<accountDto> => {
@@ -65,14 +70,15 @@ const applyOwnerIdentity = (dto: accountDto, account: IAccountModel): accountDto
 };
 
 const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?: string | null; last_name?: string | null; user_name?: string | null; email?: string | null; phone?: string | null; roleId?: unknown }): accountDto => {
-  const role = user.roleId as { permissions?: string[]; role_name?: string | null } | null;
+  const role = user.roleId as { permissions?: string[]; role_name?: string | null; status?: string | null } | null;
   dto.userId = String(user._id);
   dto.name = `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.user_name || dto.name;
   dto.email = user.email || null;
   dto.phone = user.phone || dto.phone;
   dto.is_default_user = false;
   dto.is_super_admin = false;
-  dto.permissions = Array.isArray(role?.permissions) ? role.permissions : [];
+  // Same rule as verifyToken: an inactive Role grants no permissions.
+  dto.permissions = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
   dto.roleName = role?.role_name || null;
   dto.employeeId = (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : null;
   return dto;
@@ -94,19 +100,9 @@ const login = async (
     return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_TEMP_ACCOUNT_BLOCKED, result: null };
   }
 
-  // A Merchant whose payment period has lapsed is rejected here too, not
-  // just eventually noticed elsewhere — persists the flip to inactive so
-  // it's visible to whoever manages them without a separate check.
-  await syncExpiredStatus(account);
-
-  if (account.status !== Enums.AccountStatus.active) {
-    return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
-  }
-
-  if (portal && account.role !== portal) {
-    return { errorCode: Enums.ErrorCode.unauthorized, message: Messages.MSG_PORTAL_MISMATCH, result: null };
-  }
-
+  // Password first: status / portal / role are only revealed to someone who
+  // already knows the password (otherwise any guess leaks that the email
+  // exists, which portal it belongs to and whether it is deactivated).
   const passwordMatches = await bcrypt.compare(password, account.password || "");
   if (!passwordMatches) {
     const attempts = (account.failed_attempts || 0) + 1;
@@ -118,6 +114,19 @@ const login = async (
     }
     await account.save();
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
+  }
+
+  // A Merchant whose payment period has lapsed is rejected here too, not
+  // just eventually noticed elsewhere — persists the flip to inactive so
+  // it's visible to whoever manages them without a separate check.
+  await syncExpiredStatus(account);
+
+  if (account.status !== Enums.AccountStatus.active) {
+    return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
+  }
+
+  if (portal && account.role !== portal) {
+    return { errorCode: Enums.ErrorCode.unauthorized, message: Messages.MSG_PORTAL_MISMATCH, result: null };
   }
 
   account.failed_attempts = 0;
@@ -163,6 +172,22 @@ const loginAsSubUser = async (
     return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_TEMP_ACCOUNT_BLOCKED, result: null };
   }
 
+  // Password first: status / portal / role are only revealed to someone who
+  // already knows the password (otherwise any guess leaks that the email
+  // exists, which portal it belongs to and whether it is deactivated).
+  const passwordMatches = await bcrypt.compare(password, user.password || "");
+  if (!passwordMatches) {
+    const attempts = (user.failed_attempts || 0) + 1;
+    if (attempts >= MAX_FAILED_ATTEMPTS) {
+      user.failed_attempts = 0;
+      user.lock_until = new Date(Date.now() + LOCK_DURATION_MS);
+    } else {
+      user.failed_attempts = attempts;
+    }
+    await user.save();
+    return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
+  }
+
   // Resolve the parent Account this user belongs to.
   let parent = null;
   if (user.merchantId) {
@@ -188,19 +213,6 @@ const loginAsSubUser = async (
 
   if (portal && parent.role !== portal) {
     return { errorCode: Enums.ErrorCode.unauthorized, message: Messages.MSG_PORTAL_MISMATCH, result: null };
-  }
-
-  const passwordMatches = await bcrypt.compare(password, user.password || "");
-  if (!passwordMatches) {
-    const attempts = (user.failed_attempts || 0) + 1;
-    if (attempts >= MAX_FAILED_ATTEMPTS) {
-      user.failed_attempts = 0;
-      user.lock_until = new Date(Date.now() + LOCK_DURATION_MS);
-    } else {
-      user.failed_attempts = attempts;
-    }
-    await user.save();
-    return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
   }
 
   user.failed_attempts = 0;

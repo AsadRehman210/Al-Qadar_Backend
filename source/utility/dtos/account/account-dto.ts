@@ -11,12 +11,18 @@ export interface tenantDto {
   address?: string | null;
   city?: string | null;
   country?: string | null;
+  // ISO 3166 code of `country` (e.g. "SA"), null when unknown — the default
+  // country of every phone picker in this tenant.
+  countryCode?: string | null;
   taxNumber?: string | null;
   website?: string | null;
   currency?: string | null;
   businessCategory?: string | null;
   themeColor?: string | null;
   logoUrl?: string | null;
+  legalName?: string | null;
+  crNumber?: string | null;
+  fiscalYearStartMonth?: number;
 }
 
 // Note: password is intentionally NOT part of this DTO — it must never be
@@ -50,6 +56,9 @@ export interface accountDto {
   lastPaymentDate?: Date | null;
   openingStockImported?: boolean;
   openingStockImportedAt?: Date | null;
+  // First-login setup done? (false = portal shows only the Setup page)
+  setupCompleted?: boolean;
+  setupCompletedAt?: Date | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
   // Auth-only fields — set by auth-service.ts on the login response, never by

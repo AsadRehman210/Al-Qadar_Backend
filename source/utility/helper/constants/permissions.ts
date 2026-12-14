@@ -68,7 +68,6 @@ export const PERMISSIONS = {
   bankAccount: crud("finance-bank"),
   vendorBill: crud("finance-payable"),
   customerInvoice: crud("finance-receivable"),
-  payment: crud("finance-payment"),
   incomeEntry: crud("finance-income"),
   businessExpense: crud("finance-expense"),
   vatConfig: crud("finance-vat"),
@@ -128,23 +127,13 @@ const MERCHANT_EXCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.adminManagement),
 ]);
 
+// The super_admin portal has only Dashboard, Admins, Merchants and Access Control.
 const SUPER_ADMIN_INCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.user),
   ...Object.values(PERMISSIONS.role),
   ...Object.values(PERMISSIONS.dashboard),
   ...Object.values(PERMISSIONS.adminManagement),
   ...Object.values(PERMISSIONS.merchantManagement),
-  ...Object.values(PERMISSIONS.employee),
-  ...Object.values(PERMISSIONS.department),
-  ...Object.values(PERMISSIONS.designation),
-  ...Object.values(PERMISSIONS.asset),
-  ...Object.values(PERMISSIONS.assetCategory),
-  ...Object.values(PERMISSIONS.product),
-  ...Object.values(PERMISSIONS.category),
-  ...Object.values(PERMISSIONS.variant),
-  ...Object.values(PERMISSIONS.warehouse),
-  ...Object.values(PERMISSIONS.chartOfAccount),
-  ...Object.values(PERMISSIONS.journal),
 ]);
 
 export const PORTAL_PERMISSIONS: Record<AccountRole, string[]> = {
@@ -210,12 +199,14 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/finance/ledger": { base: "ledger", viewOnly: true },
   "/finance/reports": { base: "financeReports", viewOnly: true },
   "/finance/bank-account": { base: "bankAccount" },
-  "/finance/vendor-bill": { base: "vendorBill" },
-  "/finance/customer-invoice": { base: "customerInvoice" },
-  "/finance/payment": { base: "payment" },
   "/finance/income-entry": { base: "incomeEntry" },
   "/finance/business-expense": { base: "businessExpense" },
   "/finance/vat-config": { base: "vatConfig" },
+  // Settings → Company (GET view, PUT edit).
+  "/tenant-profile": { base: "settings" },
+  "/tenant-settings": { base: "settings" },
+  // Super admin Dashboard.
+  "/platform": { base: "dashboard", viewOnly: true },
   "/finance/bank-statement-line": { base: "bankStatementLine" },
   "/finance/reconciliation-session": { base: "reconciliationSession" },
   "/finance/budget": { base: "budget" },

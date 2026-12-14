@@ -1,9 +1,11 @@
 import { VatConfigModel } from "../../model/finance/vat-config-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { mapAudit } from "../../utility/helper/audit";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface vatConfigDto {
   id: string | null;
+  vatRegistered: boolean;
   rate: number;
   registrationNumber: string | null;
   createdBy?: string | null;
@@ -12,10 +14,14 @@ export interface vatConfigDto {
   updatedByName?: string | null;
 }
 
-const mapDbToDto = (dbModel: { _id?: unknown; rate?: number | null; registrationNumber?: string | null } | null): vatConfigDto => {
-  if (!dbModel) return { id: null, rate: 0, registrationNumber: null };
+const mapDbToDto = (
+  dbModel: { _id?: unknown; vatRegistered?: boolean | null; rate?: number | null; registrationNumber?: string | null } | null
+): vatConfigDto => {
+  if (!dbModel) return { id: null, vatRegistered: false, rate: 0, registrationNumber: null };
   return {
     id: dbModel._id ? String(dbModel._id) : null,
+    // Rows saved before the flag existed: a non-zero rate means registered.
+    vatRegistered: dbModel.vatRegistered ?? (dbModel.rate || 0) > 0,
     rate: dbModel.rate || 0,
     registrationNumber: dbModel.registrationNumber || null,
     ...mapAudit(dbModel),
@@ -29,15 +35,25 @@ const get = async (filter: Record<string, unknown>): Promise<vatConfigDto> => {
   return mapDbToDto(data);
 };
 
+// Not registered = 0% and no VAT number. Registered = a rate above 0 (max
+// 100) and a VAT number are both required.
 const upsert = async (
-  data: { rate: number; registrationNumber?: string },
+  data: { vatRegistered?: boolean; rate?: number | string | null; registrationNumber?: string | null },
   scope: TenantScope,
   createdBy: string
 ): Promise<vatConfigDto> => {
+  const registered = data.vatRegistered === undefined ? Number(data.rate) > 0 : Boolean(data.vatRegistered);
+  const rate = registered ? Number(data.rate) : 0;
+  const registrationNumber = registered ? String(data.registrationNumber || "").trim() : "";
+  if (registered) {
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 100) invalid("VAT rate must be more than 0 and at most 100.");
+    if (!registrationNumber) invalid("VAT number is required when the business is VAT registered.");
+    if (registrationNumber.length > 50) invalid("VAT number is too long.");
+  }
   const updated = await VatConfigModel.findOneAndUpdate(
     { adminId: scope.adminId, merchantId: scope.merchantId },
     {
-      $set: { rate: data.rate, registrationNumber: data.registrationNumber || null },
+      $set: { vatRegistered: registered, rate, registrationNumber: registrationNumber || null },
       $setOnInsert: { adminId: scope.adminId, merchantId: scope.merchantId, createdBy },
     },
     { new: true, upsert: true }

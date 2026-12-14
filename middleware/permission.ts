@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import * as jwt from "jsonwebtoken";
 import { error } from "../source/utility/helper/common";
-import { Messages } from "../source/utility/helper/constants/message";
 import * as Enums from "../source/utility/helper/constants/enum";
 import { RequestUser } from "../source/utility/helper/tenant-scope";
 import { permissionForRoute } from "../source/utility/helper/constants/permissions";
@@ -25,7 +24,7 @@ const requirePermission = (...keys: string[]) => {
       next();
       return;
     }
-    res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
+    res.json(error(`Access denied: your role needs the "${keys.join("\" or \"")}" permission for this action.`, Enums.ErrorCode.no_access));
   };
 };
 
@@ -70,13 +69,14 @@ const enforceModulePermissions = async (req: Request, res: Response, next: NextF
       .populate({ path: "roleId", select: "permissions status" })
       .lean();
     const role = (subUser as any)?.roleId;
-    const held: string[] = Array.isArray(role?.permissions) ? role.permissions : [];
+    // An inactive Role grants nothing (same rule as verifyToken / login).
+    const held: string[] = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
 
     if (held.includes(required)) {
       next();
       return;
     }
-    res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
+    res.json(error(`Access denied: your role needs the "${required}" permission for this action.`, Enums.ErrorCode.no_access));
   } catch (err: any) {
     // Never hard-fail the request here — verifyToken remains the authority.
     next();

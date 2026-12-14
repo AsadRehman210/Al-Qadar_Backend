@@ -15,6 +15,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       merchantId?: string;
       variantId?: string;
       warehouseId?: string;
+      excludeInvoiceId?: string;
       onlyAvailable?: string;
       sortId?: string;
     };
@@ -25,6 +26,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const result = await stockBatchService.getAll(filter, page, limit, {
       variantId: query.variantId,
       warehouseId: query.warehouseId,
+      excludeInvoiceId: query.excludeInvoiceId,
       onlyAvailable: query.onlyAvailable === "true",
       sortId: query.sortId,
     });

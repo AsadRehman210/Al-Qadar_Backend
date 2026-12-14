@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as salaryService from "../../service/salary/salary-service";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.employeeId || req.body.basic_salary === undefined || !req.body.effective_from) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !req.body.employeeId], ["basic_salary", req.body.basic_salary === undefined], ["effective_from", !req.body.effective_from]]));
     }
 
     const user = req.user as RequestUser;

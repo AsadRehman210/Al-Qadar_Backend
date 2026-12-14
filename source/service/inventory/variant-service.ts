@@ -6,7 +6,8 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { variantDto } from "../../utility/dtos/inventory/variant-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/variant-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
-import { getStockTotalsByVariantIds, getStockByVariant, getStockMapForWarehouse } from "../warehouse/stock-level-service";
+import { getStockTotalsByVariantIds, getStockByVariant } from "../warehouse/stock-level-service";
+import { getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { variantsHaveStockHistory, variantIdsWithStockHistory } from "./stock-history-guard";
 
 const POPULATE_FIELD = "productId";
@@ -20,6 +21,8 @@ export interface VariantListOptions {
   // warehouse (Sale Invoice's variant picker) and attaches that warehouse's
   // qty as `availableQty` on each row instead of the cross-warehouse total.
   warehouseId?: string;
+  // The sale invoice being edited: its own reservation still counts as free.
+  excludeInvoiceId?: string;
 }
 
 interface CreateVariantInput {
@@ -96,8 +99,10 @@ const getAll = async (
 
   // Resolved before the main query (not after) so pagination/totalCount are
   // correct against the warehouse-restricted set, not the full catalog.
+  // availableQty = on hand minus what open sale invoices hold (variants
+  // whose stock is fully reserved are still listed, with 0 available).
   const warehouseStock = options.warehouseId
-    ? await getStockMapForWarehouse(filter, options.warehouseId)
+    ? await getAvailableMapForWarehouse(filter, options.warehouseId, options.excludeInvoiceId)
     : null;
 
   const query = {

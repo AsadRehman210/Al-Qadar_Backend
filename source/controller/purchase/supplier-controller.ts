@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as supplierService from "../../service/purchase/supplier-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } fro
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || !req.body.phone) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name], ["phone", !req.body.phone]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -225,7 +225,7 @@ const getDebitCreditSummary = async (req: Request, res: Response): Promise<Respo
 const addOpeningPayment = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.date || req.body.amount === undefined) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["date", !req.body.date], ["amount", req.body.amount === undefined]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

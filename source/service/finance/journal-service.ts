@@ -1,5 +1,6 @@
 import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
+import { guardCashOutflows } from "./bank-funds";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { JournalEntryModel } from "../../model/finance/journal-entry-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -71,6 +72,9 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
   if (input.lines.length < 2 || totalDebit !== totalCredit) {
     throw new Error("Journal entry is not balanced: total debit must equal total credit.");
   }
+
+  // No overdraft: money may only leave a bank/cash account that has it.
+  await guardCashOutflows(input.lines, input.tenant);
 
   const journalNo = await generateJournalNo(input.tenant);
 

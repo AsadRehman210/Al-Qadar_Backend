@@ -30,6 +30,8 @@ const mapDbToDto = (dbModel: IAccountModel): accountDto => {
     lastPaymentDate: dbModel.lastPaymentDate || null,
     openingStockImported: Boolean(dbModel.openingStockImported),
     openingStockImportedAt: dbModel.openingStockImportedAt || null,
+    setupCompleted: Boolean(dbModel.setupCompletedAt),
+    setupCompletedAt: dbModel.setupCompletedAt || null,
     createdAt: dbModel.createdAt || null,
     updatedAt: dbModel.updatedAt || null,
   };

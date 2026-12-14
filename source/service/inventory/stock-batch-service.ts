@@ -4,6 +4,7 @@ import { stockBatchDto } from "../../utility/dtos/inventory/stock-batch-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/stock-batch-mapper";
 import { buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly } from "../../utility/helper/date-only";
+import { getAvailableByBatch } from "../sales/stock-reservation";
 
 const POPULATE: [string, string][] = [
   ["variantId", "variantName sku"],
@@ -99,6 +100,8 @@ export interface StockBatchListOptions {
   variantId?: string;
   warehouseId?: string;
   onlyAvailable?: boolean;
+  // The sale invoice being edited: its own reservation still counts as free.
+  excludeInvoiceId?: string;
   sortId?: string;
 }
 
@@ -140,7 +143,14 @@ const getAll = async (
   const data = await cursor.lean();
   const count = await StockBatchModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  const free = await getAvailableByBatch(filter, data as any[], options.excludeInvoiceId);
+  const result = mapDbListToDtoList(data).map((dto) => {
+    const availableQty = free.get(dto.id) ?? Number(dto.remainingQty) ?? 0;
+    return { ...dto, availableQty, reservedQty: Math.max(0, round3((Number(dto.remainingQty) || 0) - availableQty)) };
+  });
+  return { totalCount: count, result };
 };
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
 export { addStockBatch, consumeBatch, releaseBatch, updateBatchExpiryBySource, getAll };

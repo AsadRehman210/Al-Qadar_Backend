@@ -11,7 +11,8 @@ interface NextCodeOptions {
   /** Fixed text before the number, e.g. "EMP-" or "APR-2026-". */
   prefix: string;
   pad: number;
-  scope: TenantScope;
+  /** "global" = one sequence across all tenants (e.g. ADM-/MER- account codes). */
+  scope: TenantScope | "global";
 }
 
 /**
@@ -27,8 +28,10 @@ interface NextCodeOptions {
  *    auto code never collides with a manual one.
  */
 export const nextCode = async ({ model, field, prefix, pad, scope }: NextCodeOptions): Promise<string> => {
-  const tenantFilter = { adminId: scope.adminId, merchantId: scope.merchantId };
-  const key = `${scope.adminId || "-"}:${scope.merchantId || "-"}:${model.modelName}:${prefix}`;
+  const tenantFilter = scope === "global" ? {} : { adminId: scope.adminId, merchantId: scope.merchantId };
+  const key = scope === "global"
+    ? `global:${model.modelName}:${prefix}`
+    : `${scope.adminId || "-"}:${scope.merchantId || "-"}:${model.modelName}:${prefix}`;
 
   if (!(await CounterModel.exists({ key }))) {
     const pattern = `^${escapeRegex(prefix)}(\\d+)$`;

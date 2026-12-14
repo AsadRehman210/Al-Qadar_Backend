@@ -1,4 +1,5 @@
 import { nextCode } from "../../utility/helper/sequence";
+import { transactional } from "../../utility/helper/transaction";
 import { AppraisalModel, IAppraisalModel, IKpiItem } from "../../model/performance/appraisal-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { SalaryModel } from "../../model/salary/salary-model";
@@ -456,4 +457,7 @@ const getSummary = async (filter: Record<string, unknown>): Promise<AppraisalSum
   };
 };
 
-export { create, update, submit, startReview, finalize, getAll, get, getSummary };
+// The salary increment and the Finalized appraisal commit together.
+const finalizeTx = transactional(finalize);
+
+export { create, update, submit, startReview, finalizeTx as finalize, getAll, get, getSummary };

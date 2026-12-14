@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as variantService from "../../service/inventory/variant-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.productId || !req.body.sku) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["productId", !req.body.productId], ["sku", !req.body.sku]]));
     }
 
     const user = req.user as RequestUser;
@@ -36,6 +36,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       productId?: string;
       productType?: string;
       warehouseId?: string;
+      excludeInvoiceId?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
@@ -46,6 +47,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       productId: query.productId,
       productType: query.productType,
       warehouseId: query.warehouseId,
+      excludeInvoiceId: query.excludeInvoiceId,
     });
 
     if (!result.result.length) {

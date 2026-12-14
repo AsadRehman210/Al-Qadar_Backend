@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as leaveService from "../../service/leave/leave-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -49,7 +49,7 @@ const apply = async (req: Request, res: Response): Promise<Response> => {
     // `days` is no longer required — the server counts working days itself.
     const { employeeId, leaveTypeId, fromDate, toDate, appliedVia } = req.body;
     if (!employeeId || !leaveTypeId || !fromDate || !toDate || !appliedVia) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["leaveTypeId", !leaveTypeId], ["fromDate", !fromDate], ["toDate", !toDate], ["appliedVia", !appliedVia]]));
     }
 
     const user = req.user as RequestUser;
@@ -162,7 +162,7 @@ const getWorkingDays = async (req: Request, res: Response): Promise<Response> =>
     const scope = resolveTenantScope(user, req.query as { adminId?: string; merchantId?: string });
     const { employeeId, fromDate, toDate, halfDay } = req.query as Record<string, string>;
     if (!employeeId || !fromDate || !toDate) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["fromDate", !fromDate], ["toDate", !toDate]]));
     }
     const days = await leaveService.previewDays(employeeId, fromDate, toDate, halfDay, scope);
     if (days === null) return res.json(error(Messages.MSG_EMPLOYEE_NOT_EXIST, Enums.ErrorCode.invalid_id));

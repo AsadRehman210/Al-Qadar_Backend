@@ -4,7 +4,7 @@ import { userModel } from "../../model/user/user-model";
 import { roleDto } from "../../utility/dtos/role/role-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/role/role-mapper";
 import * as Enums from "../../utility/helper/constants/enum";
-import { isValidPermission } from "../../utility/helper/constants/permissions";
+import { PORTAL_PERMISSIONS } from "../../utility/helper/constants/permissions";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 
@@ -20,14 +20,22 @@ interface RoleInput {
 }
 
 interface RoleResult {
-  errorCode: "success" | "updated" | "duplicate_entry" | "not_found" | "invalid";
+  errorCode: "success" | "updated" | "duplicate_entry" | "not_found" | "invalid" | "no_permissions";
   result: roleDto | null;
 }
 
 const NOT_DELETED = { action_type: { $ne: Enums.ActivityFlag.delete } };
 
-const sanitizePermissions = (permissions?: string[]): string[] =>
-  Array.from(new Set((permissions || []).filter((p) => typeof p === "string" && isValidPermission(p))));
+// A role only ever holds keys its own portal offers (PORTAL_PERMISSIONS):
+// e.g. a Merchant's role can't carry merchant-management.*, an Admin's can't
+// carry admin-management.*. Which portal = whose role it is (tenant fields).
+const portalOf = (owner: { adminId?: unknown; merchantId?: unknown }): Enums.AccountRole =>
+  owner.merchantId ? Enums.AccountRole.merchant : owner.adminId ? Enums.AccountRole.admin : Enums.AccountRole.super_admin;
+
+const sanitizePermissions = (permissions: string[] | undefined, portal: Enums.AccountRole): string[] => {
+  const allowed = new Set(PORTAL_PERMISSIONS[portal] || []);
+  return Array.from(new Set((permissions || []).filter((p) => typeof p === "string" && allowed.has(p))));
+};
 
 const withUserCounts = async (
   roles: any[],
@@ -67,9 +75,16 @@ const create = async (data: RoleInput, scope: RoleScope, createdBy: string): Pro
     return { errorCode: "duplicate_entry", result: null };
   }
 
+  // Unknown keys / keys from another portal are dropped; a role left with
+  // nothing would silently grant no access, so reject it instead.
+  const permissions = sanitizePermissions(data.permissions, portalOf(scope));
+  if (!permissions.length) {
+    return { errorCode: "no_permissions", result: null };
+  }
+
   const role = await roleModel.create({
     role_name: data.role_name.trim(),
-    permissions: sanitizePermissions(data.permissions),
+    permissions,
     status: data.status || "active",
     action_type: Enums.ActivityFlag.add,
     adminId: scope.adminId,
@@ -157,7 +172,12 @@ const update = async (
 
   const payload: Record<string, unknown> = { action_type: Enums.ActivityFlag.edit };
   if (data.role_name !== undefined) payload.role_name = data.role_name.trim();
-  if (data.permissions !== undefined) payload.permissions = sanitizePermissions(data.permissions);
+  if (data.permissions !== undefined) {
+    const owner = await roleModel.findOne({ _id: id, ...filter, ...NOT_DELETED }).select("adminId merchantId").lean();
+    if (!owner) return { errorCode: "not_found", result: null };
+    payload.permissions = sanitizePermissions(data.permissions, portalOf(owner as any));
+    if (!(payload.permissions as string[]).length) return { errorCode: "no_permissions", result: null };
+  }
   if (data.status !== undefined) payload.status = data.status;
 
   const updated = await roleModel

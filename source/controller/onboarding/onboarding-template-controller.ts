@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as templateService from "../../service/onboarding/onboarding-template-service";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.label) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["label", !req.body.label]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -66,6 +66,7 @@ const reorder = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const orderedIds = Array.isArray(req.body.orderedIds) ? req.body.orderedIds : [];
+    if (!orderedIds.length) return res.json(missingError([["orderedIds", true]]));
     const result = await templateService.reorder(orderedIds, filter);
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
   } catch (err: any) {

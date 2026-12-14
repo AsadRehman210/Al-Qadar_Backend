@@ -1,3 +1,4 @@
+import { attachApproverNames } from "../../utility/helper/approver-names";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -521,17 +522,17 @@ const getAll = async (
     .lean();
   const count = await LoanModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await attachApproverNames(mapDbListToDtoList(data)) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<loanDto | null> => {
   const data = await findLoan(id, filter);
-  return data ? mapDbToDto(data) : null;
+  return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<loanDto[]> => {
   const data = await LoanModel.find({ employeeId, ...filter, isDeleted: { $ne: true } }).sort({ _id: -1 }).lean();
-  return mapDbListToDtoList(data);
+  return attachApproverNames(mapDbListToDtoList(data));
 };
 
 // Every write path is one all-or-nothing transaction (document + balances +

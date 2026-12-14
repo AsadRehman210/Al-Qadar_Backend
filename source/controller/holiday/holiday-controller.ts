@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as holidayService from "../../service/holiday/holiday-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || !req.body.date) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name], ["date", !req.body.date]]));
     }
 
     const user = req.user as RequestUser;
@@ -114,6 +114,9 @@ const getForDate = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    if (Number.isNaN(new Date(req.params.date).getTime())) {
+      return res.json(error("Invalid date. Use the YYYY-MM-DD format.", Enums.ErrorCode.failed));
+    }
     const result = await holidayService.getForDate(req.params.date, filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {

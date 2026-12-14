@@ -35,7 +35,7 @@ const getExpiryBucketDetail = async (req: Request, res: Response): Promise<Respo
   try {
     const bucket = req.params.bucket;
     if (!EXPIRY_BUCKET_KEYS.includes(bucket)) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error(`Invalid expiry bucket. Use one of: ${EXPIRY_BUCKET_KEYS.join(", ")}.`, Enums.ErrorCode.failed));
     }
     const user = req.user as RequestUser;
     const query = req.query as { adminId?: string; merchantId?: string; page?: string; limit?: string };

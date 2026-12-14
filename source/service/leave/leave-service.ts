@@ -1,3 +1,4 @@
+import { attachApproverNames } from "../../utility/helper/approver-names";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -472,7 +473,7 @@ const getAll = async (
     .sort({ _id: -1 })
     .lean();
   const count = await LeaveModel.countDocuments(query);
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await attachApproverNames(mapDbListToDtoList(data)) };
 };
 
 interface LeaveSummary {
@@ -500,12 +501,12 @@ const getSummary = async (filter: Record<string, unknown>): Promise<LeaveSummary
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<leaveDto | null> => {
   const data = await findLeave(id, filter);
-  return data ? mapDbToDto(data) : null;
+  return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<leaveDto[]> => {
   const data = await LeaveModel.find({ employeeId, ...filter, isDeleted: { $ne: true } }).sort({ _id: -1 }).lean();
-  return mapDbListToDtoList(data);
+  return attachApproverNames(mapDbListToDtoList(data));
 };
 
 interface LeaveBalanceEntry {

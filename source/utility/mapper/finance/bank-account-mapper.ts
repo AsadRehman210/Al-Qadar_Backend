@@ -18,6 +18,8 @@ const mapDbToDto = (dbModel: IBankAccountModel, currentBalance = 0): bankAccount
     chartAccountId: isPopulated ? String((chartAccount as Record<string, unknown>)._id) : dbModel.chartAccountId ? String(dbModel.chartAccountId) : null,
     chartAccountCode: isPopulated ? ((chartAccount as Record<string, unknown>).code as string) || null : null,
     openingBalance: dbModel.openingBalance || 0,
+    openingBalanceDate: dbModel.openingBalanceDate || null,
+    isSystem: !!dbModel.isSystem,
     currentBalance,
     status: dbModel.status || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,

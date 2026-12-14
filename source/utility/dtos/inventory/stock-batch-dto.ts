@@ -8,6 +8,9 @@ export interface stockBatchDto {
   batchNo?: string | null;
   qty?: number | null;
   remainingQty?: number | null;
+  // Held by open (Pending / In Transit) sale invoices, and what's left free.
+  reservedQty?: number | null;
+  availableQty?: number | null;
   unitCost?: number | null;
   expiryDate?: string | null;
   receivedDate?: string | null;

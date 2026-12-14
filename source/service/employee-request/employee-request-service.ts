@@ -1,3 +1,4 @@
+import { attachApproverNames } from "../../utility/helper/approver-names";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { EmployeeRequestModel, IEmployeeRequestModel } from "../../model/employee-request/employee-request-model";
@@ -205,12 +206,12 @@ const getAll = async (
     .lean();
   const count = await EmployeeRequestModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data) };
+  return { totalCount: count, result: await attachApproverNames(mapDbListToDtoList(data)) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<employeeRequestDto | null> => {
   const data = await findRequest(id, filter);
-  return data ? mapDbToDto(data) : null;
+  return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
 
 interface EmployeeRequestSummary {
@@ -237,7 +238,7 @@ const getSummary = async (filter: Record<string, unknown>): Promise<EmployeeRequ
 
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<employeeRequestDto[]> => {
   const data = await EmployeeRequestModel.find({ employeeId, ...filter, isDeleted: { $ne: true } }).sort({ _id: -1 }).lean();
-  return mapDbListToDtoList(data);
+  return attachApproverNames(mapDbListToDtoList(data));
 };
 
 export {

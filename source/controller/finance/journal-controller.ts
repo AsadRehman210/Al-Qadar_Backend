@@ -2,7 +2,7 @@ import { invalid, assertAllInTenant, notInFuture } from "../../utility/helper/in
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { Request, Response } from "express";
 import * as journalService from "../../service/finance/journal-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -14,8 +14,11 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       memo?: string;
       lines?: { accountId: string; debit: number; credit: number }[];
     };
-    if (!date || !Array.isArray(lines) || lines.length < 2) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    if (!date) {
+      return res.json(missingError([["date", true]]));
+    }
+    if (!Array.isArray(lines) || lines.length < 2) {
+      return res.json(error("A journal entry needs at least two lines (one debit and one credit).", Enums.ErrorCode.failed));
     }
 
     const user = req.user as RequestUser;

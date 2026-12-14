@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as requestService from "../../service/employee-request/employee-request-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -22,7 +22,7 @@ const apply = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { type, employeeId, appliedVia } = req.body;
     if (!type || !employeeId || !appliedVia) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["type", !type], ["employeeId", !employeeId], ["appliedVia", !appliedVia]]));
     }
 
     const user = req.user as RequestUser;

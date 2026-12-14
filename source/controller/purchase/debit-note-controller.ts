@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as debitNoteService from "../../service/purchase/debit-note-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.supplierId || !req.body.originalInvoiceId || !req.body.warehouseId || !req.body.products?.length) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["supplierId", !req.body.supplierId], ["originalInvoiceId", !req.body.originalInvoiceId], ["warehouseId", !req.body.warehouseId], ["products", !req.body.products?.length]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -92,7 +92,7 @@ const getReturnableLines = async (req: Request, res: Response): Promise<Response
 const updateStatus = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.status) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["status", !req.body.status]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as bankStatementLineService from "../../service/finance/bank-statement-line-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -9,7 +9,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { bankAccountId, date, amount } = req.body;
     if (!bankAccountId || !date || amount === undefined || amount === null) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["bankAccountId", !bankAccountId], ["date", !date], ["amount", amount === undefined], ["amount", amount === null]]));
     }
 
     const user = req.user as RequestUser;
@@ -58,7 +58,7 @@ const match = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { ledgerLineId } = req.body;
     if (!ledgerLineId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["ledgerLineId", !ledgerLineId]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

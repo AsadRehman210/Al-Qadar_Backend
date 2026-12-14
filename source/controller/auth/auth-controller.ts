@@ -7,9 +7,10 @@ import {
   resetPasswordWithOtp,
 } from "../../service/auth/auth-service";
 import { RequestUser } from "../../utility/helper/tenant-scope";
-import { success, error } from "../../utility/helper/common";
+import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { credentialsError } from "../../utility/helper/credentials";
 
 const login = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -57,7 +58,7 @@ const forgotPassword = async (req: Request, res: Response): Promise<Response> =>
   try {
     const { email } = req.body;
     if (!email) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["email", !email]]));
     }
     const result = await requestPasswordResetOtp(email);
     if (result.errorCode === Enums.ErrorCode.success) {
@@ -73,7 +74,7 @@ const verifyOtp = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { email, otp } = req.body;
     if (!email || !otp) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["email", !email], ["otp", !otp]]));
     }
     const result = await verifyPasswordResetOtp(email, otp);
     if (result.errorCode === Enums.ErrorCode.success) {
@@ -87,9 +88,11 @@ const verifyOtp = async (req: Request, res: Response): Promise<Response> => {
 
 const resetPassword = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const { email, otp, password } = req.body;
     if (!email || !otp || !password) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["email", !email], ["otp", !otp], ["password", !password]]));
     }
     const result = await resetPasswordWithOtp(email, otp, password);
     if (result.errorCode === Enums.ErrorCode.success) {

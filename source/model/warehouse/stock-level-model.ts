@@ -9,6 +9,7 @@ export interface IStockLevelModel extends Document {
   variantId?: mongoose.Types.ObjectId | null;
   qty?: number | null;
   minQty?: number | null;
+  reserveVersion?: number | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdAt?: Date | null;
@@ -21,6 +22,9 @@ const stockLevelSchema: Schema<IStockLevelModel> = new Schema(
     variantId: { type: Schema.Types.ObjectId, ref: "Variant", required: true },
     qty: { type: Number, default: 0 },
     minQty: { type: Number, default: 0 },
+    // Bumped when a sale invoice reserves this stock — a write lock only
+    // (see service/sales/stock-reservation.ts), never a quantity.
+    reserveVersion: { type: Number, default: 0 },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
   },

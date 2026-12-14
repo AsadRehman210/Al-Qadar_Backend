@@ -1,3 +1,6 @@
+import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
+import { runInTransaction } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
 import bcrypt from "bcrypt";
 import mongoose from "mongoose";
 import { AccountModel } from "../../model/account/account-model";
@@ -7,6 +10,7 @@ import { MerchantPaymentModel } from "../../model/merchant/merchant-payment-mode
 import { merchantPaymentDto } from "../../utility/dtos/merchant/merchant-payment-dto";
 import { mapDbToDto as mapPaymentToDto, mapDbListToDtoList as mapPaymentListToDtoList } from "../../utility/mapper/merchant/merchant-payment-mapper";
 import * as Enums from "../../utility/helper/constants/enum";
+import { userModel } from "../../model/user/user-model";
 import { seedDefaultChartOfAccounts } from "../finance/chart-of-account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
@@ -73,16 +77,23 @@ interface CreateMerchantResult {
   result: accountDto | null;
 }
 
-const generateMerchantCode = async (): Promise<string> => {
-  const count = await AccountModel.countDocuments({ role: Enums.AccountRole.merchant });
-  return `MER-${String(count + 1).padStart(4, "0")}`;
-};
+// Atomic counter (was count+1: two merchants created together got the same
+// code, and a deleted merchant's number came back).
+const generateMerchantCode = (): Promise<string> =>
+  nextCode({ model: AccountModel, field: "code", prefix: "MER-", pad: 4, scope: "global" });
 
 const createMerchant = async (
   data: CreateMerchantInput,
   creator: Creator
 ): Promise<CreateMerchantResult> => {
-  const existing = await AccountModel.findOne({ email: data.email.toLowerCase() }).select("_id").lean();
+  // A sub-user (user collection) with this email would be shadowed at login
+  // (Account wins), so the email must be free in both collections.
+  const existing =
+    (await AccountModel.findOne({ email: data.email.toLowerCase() }).select("_id").lean()) ||
+    (await userModel
+      .findOne({ email: data.email.toLowerCase(), action_type: { $ne: Enums.ActivityFlag.delete } })
+      .select("_id")
+      .lean());
   if (existing) {
     return { errorCode: Enums.ErrorCode.duplicate_entry, result: null };
   }
@@ -134,6 +145,8 @@ const createMerchant = async (
   // a Merchant's finances are tracked separately from its parent Admin's.
   const merchantId = String(merchant._id);
   await seedDefaultChartOfAccounts({ adminId, merchantId }, merchantId);
+  // Cash on Hand / Bank - Main appear under Bank & Cash from day one.
+  await ensureDefaultBankAccounts({ adminId, merchantId }, merchantId);
 
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
@@ -154,8 +167,15 @@ const buildMerchantScopeFilter = (
   const base: Record<string, unknown> = { role: Enums.AccountRole.merchant };
   if (requester.role === Enums.AccountRole.admin) {
     base.adminId = new mongoose.Types.ObjectId(String(requester.id));
+  } else if (requester.role === Enums.AccountRole.super_admin && query.adminId === "none") {
+    // The Super Admin's own (direct) merchants, i.e. not linked to any Admin.
+    base.adminId = null;
   } else if (requester.role === Enums.AccountRole.super_admin && query.adminId) {
-    base.adminId = new mongoose.Types.ObjectId(query.adminId);
+    if (!mongoose.Types.ObjectId.isValid(query.adminId)) {
+      base._id = null; // unknown admin id → empty list, not a 500
+    } else {
+      base.adminId = new mongoose.Types.ObjectId(query.adminId);
+    }
   }
   return base;
 };
@@ -471,8 +491,14 @@ const getPaymentHistory = async (merchantId: string): Promise<merchantPaymentDto
   return mapPaymentListToDtoList(payments);
 };
 
+// Account + chart of accounts + default bank accounts (and payment + expiry)
+// commit together; ErrorCode is numeric here, so abort on anything but success.
+const okOnly = { abortIf: (r: { errorCode: Enums.ErrorCode }) => r?.errorCode !== Enums.ErrorCode.success };
+const createMerchantTx = (...args: Parameters<typeof createMerchant>) => runInTransaction(() => createMerchant(...args), okOnly);
+const recordPaymentTx = (...args: Parameters<typeof recordPayment>) => runInTransaction(() => recordPayment(...args), okOnly);
+
 export {
-  createMerchant,
+  createMerchantTx as createMerchant,
   updateMerchant,
   linkToAdmin,
   unlinkFromAdmin,
@@ -480,7 +506,7 @@ export {
   deactivateMerchant,
   unlockMerchant,
   unlockOpeningStockMerchant,
-  recordPayment,
+  recordPaymentTx as recordPayment,
   getPaymentHistory,
   getAll,
   get,

@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as stockTransferService from "../../service/warehouse/stock-transfer-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,10 +8,10 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.fromWarehouseId || !req.body.toWarehouseId || !req.body.items?.length) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["fromWarehouseId", !req.body.fromWarehouseId], ["toWarehouseId", !req.body.toWarehouseId], ["items", !req.body.items?.length]]));
     }
     if (req.body.items.some((it: any) => !it.variantId || !it.batchId || !(Number(it.qty) > 0))) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error("Every transfer line needs a product variant, a batch and a quantity greater than zero.", Enums.ErrorCode.failed));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -88,10 +88,10 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.fromWarehouseId || !req.body.toWarehouseId || !req.body.items?.length) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["fromWarehouseId", !req.body.fromWarehouseId], ["toWarehouseId", !req.body.toWarehouseId], ["items", !req.body.items?.length]]));
     }
     if (req.body.items.some((it: any) => !it.variantId || !it.batchId || !(Number(it.qty) > 0))) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error("Every transfer line needs a product variant, a batch and a quantity greater than zero.", Enums.ErrorCode.failed));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

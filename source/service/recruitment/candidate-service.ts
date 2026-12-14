@@ -1,4 +1,5 @@
 import { CandidateModel } from "../../model/recruitment/candidate-model";
+import { transactional } from "../../utility/helper/transaction";
 import { JobModel } from "../../model/recruitment/job-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { candidateDto } from "../../utility/dtos/recruitment/candidate-dto";
@@ -247,4 +248,7 @@ const hire = async (
   };
 };
 
-export { apply, getAll, getByJob, updateStage, hire };
+// Hire writes candidate + employee + onboarding + job status: all or nothing.
+const hireTx = transactional(hire);
+
+export { apply, getAll, getByJob, updateStage, hireTx as hire };

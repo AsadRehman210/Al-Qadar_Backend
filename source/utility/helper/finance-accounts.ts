@@ -20,9 +20,8 @@ const getActiveAccountByCode = async (
 
 // Accounts Receivable (code "1100") was added to the default seed list after
 // some tenants were already created — self-heal by creating it on first use
-// (Customer Invoice send, or a standalone receipt Payment), same pattern
-// Bank & Cash uses for its own backing account. Shared here since both
-// customer-invoice-service and payment-service need it.
+// (sale invoices, credit notes, opening balances), same pattern Bank & Cash
+// uses for its own backing account.
 const ensureAccountsReceivable = async (
   scope: TenantScope,
   createdBy: string

@@ -37,9 +37,11 @@ const citiesCache = new Map<string, CityOption[]>();
 const getCities = (countryCode: string, search?: string): CityOption[] => {
   let all = citiesCache.get(countryCode);
   if (!all) {
-    all = (City.getCitiesOfCountry(countryCode) || [])
-      .map((c) => ({ id: c.name, name: c.name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    // The dataset lists one city name under several states (e.g. "Jeddah"
+    // twice for SA); the name is the id, so keep each name once — duplicate
+    // ids broke the picker (React keys) and showed stale search results.
+    const names = Array.from(new Set((City.getCitiesOfCountry(countryCode) || []).map((c) => c.name)));
+    all = names.map((name) => ({ id: name, name })).sort((a, b) => a.name.localeCompare(b.name));
     citiesCache.set(countryCode, all);
   }
   if (!search || !search.trim()) return all;
@@ -47,4 +49,13 @@ const getCities = (countryCode: string, search?: string): CityOption[] => {
   return all.filter((c) => c.name.toLowerCase().includes(needle));
 };
 
-export { getCountries, getCities };
+// Tenants store the country *name*; the phone picker needs its ISO code.
+// Accepts an ISO code too (e.g. "SA"), so older data still resolves.
+const countryCodeByName = (name?: string | null): string | null => {
+  const needle = String(name || "").trim().toLowerCase();
+  if (!needle) return null;
+  const hit = ALL_COUNTRIES.find((c) => c.name.toLowerCase() === needle || c.id.toLowerCase() === needle);
+  return hit ? hit.id : null;
+};
+
+export { getCountries, getCities, countryCodeByName };

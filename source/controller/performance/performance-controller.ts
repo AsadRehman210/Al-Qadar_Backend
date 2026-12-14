@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as performanceService from "../../service/performance/performance-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -46,7 +46,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeId, reviewerId, year, kpis } = req.body;
     if (!employeeId || !reviewerId || !year || !Array.isArray(kpis) || !kpis.length) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["reviewerId", !reviewerId], ["year", !year], ["kpis", !Array.isArray(kpis)], ["kpis", !kpis?.length]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);

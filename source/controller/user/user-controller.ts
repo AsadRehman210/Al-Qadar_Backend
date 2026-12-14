@@ -1,18 +1,21 @@
 import { Request, Response } from "express";
 import * as userService from "../../service/user/user-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { credentialsError } from "../../utility/helper/credentials";
 import { resolveTenantScope, buildOwnerScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await userService.create(req.body, scope, user.id);
 
     if (result.errorCode === "invalid") {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["email", !req.body.email || !String(req.body.email).trim()], ["password", req.method === "POST" && !req.body.password], ["first_name", req.method === "POST" && !req.body.first_name]]));
     }
     if (result.errorCode === "invalid_role") {
       return res.json(error(Messages.MSG_ROLE_NOT_EXIST, Enums.ErrorCode.failed));
@@ -76,6 +79,8 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const user = req.user as RequestUser;
     if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
@@ -86,7 +91,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     if (result.errorCode === "invalid") {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["email", !req.body.email || !String(req.body.email).trim()], ["password", req.method === "POST" && !req.body.password], ["first_name", req.method === "POST" && !req.body.first_name]]));
     }
     if (result.errorCode === "invalid_role") {
       return res.json(error(Messages.MSG_ROLE_NOT_EXIST, Enums.ErrorCode.failed));

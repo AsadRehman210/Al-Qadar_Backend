@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as salesAnalyticsService from "../../service/analytics/sales-analytics-service";
+import * as businessAnalyticsService from "../../service/analytics/business-analytics-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
@@ -61,3 +62,18 @@ const getTopProductsPaginated = async (req: Request, res: Response): Promise<Res
 };
 
 export { getOverview, getProfitTrend, getTopProducts, getTopProductsPaginated };
+
+const getBusinessSummary = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as { adminId?: string; merchantId?: string; months?: string };
+    const filter = buildScopeFilter(user, query);
+    const months = !query.months || isNaN(Number(query.months)) ? 12 : Number(query.months);
+    const result = await businessAnalyticsService.getBusinessSummary(filter, months);
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { getBusinessSummary };

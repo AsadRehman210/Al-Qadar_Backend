@@ -8,6 +8,8 @@ export interface bankAccountDto {
   chartAccountId?: string | null;
   chartAccountCode?: string | null;
   openingBalance: number;
+  openingBalanceDate?: Date | null;
+  isSystem: boolean;
   currentBalance: number;
   status?: string | null;
   adminId?: string | null;

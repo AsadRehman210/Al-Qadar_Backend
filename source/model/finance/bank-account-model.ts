@@ -15,7 +15,14 @@ export interface IBankAccountModel extends Document {
   // never stored/duplicated here.
   chartAccountId?: mongoose.Types.ObjectId | null;
   openingBalance?: number | null;
+  /** "As of" date of the opening balance (set via setOpeningBalance / create). */
+  openingBalanceDate?: Date | null;
   status?: string | null;
+  /** The tenant's default Cash on Hand (1000) / Bank - Main (1010) account:
+   *  used by payroll, supplier payments, loans etc.; can't be deactivated. */
+  isSystem?: boolean | null;
+  /** Bumped by every outgoing payment; serializes concurrent spends (see bank-funds.ts). */
+  fundsVersion?: number | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -32,7 +39,10 @@ const bankAccountSchema: Schema<IBankAccountModel> = new Schema(
     currency: { type: String, default: "SAR" },
     chartAccountId: { type: Schema.Types.ObjectId, ref: "ChartOfAccount", required: true },
     openingBalance: { type: Number, default: 0 },
+    openingBalanceDate: { type: Date, default: null },
     status: { type: String, default: "Active" },
+    isSystem: { type: Boolean, default: false },
+    fundsVersion: { type: Number, default: 0 },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -45,6 +55,9 @@ const bankAccountSchema: Schema<IBankAccountModel> = new Schema(
 
 // Serves bank-account-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 bankAccountSchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+// One Bank & Cash record per chart account (the default Cash/Bank records are
+// upserted by chart account on start-up — this keeps that race-safe).
+bankAccountSchema.index({ chartAccountId: 1 }, { unique: true });
 
 bankAccountSchema.plugin(auditPlugin);
 

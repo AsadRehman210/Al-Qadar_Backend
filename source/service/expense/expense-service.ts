@@ -323,11 +323,9 @@ const getAll = async (
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
-const get = async (id: string, filter: Record<string, unknown>): Promise<expenseDto | null> => {
-  const data = await findExpense(id, filter);
-  if (!data) return null;
+// History rows store the actor's id — show who it was, and surface the final approver.
+const withApprover = async (data: any): Promise<expenseDto> => {
   const dto = mapDbToDto(data) as expenseDto & { approvedBy?: string | null; approvalDate?: Date | null };
-  // History rows store the actor's id — show who it was.
   const history = await Promise.all(
     (dto.approvalHistory || []).map(async (h: any) => ({
       ...(h.toObject ? h.toObject() : h),
@@ -341,9 +339,15 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<expense
   return dto;
 };
 
+const get = async (id: string, filter: Record<string, unknown>): Promise<expenseDto | null> => {
+  const data = await findExpense(id, filter);
+  if (!data) return null;
+  return withApprover(data);
+};
+
 const getByEmployee = async (employeeId: string, filter: Record<string, unknown>): Promise<expenseDto[]> => {
   const data = await ExpenseModel.find({ employeeId, ...filter, isDeleted: { $ne: true } }).sort({ _id: -1 }).lean();
-  return mapDbListToDtoList(data);
+  return Promise.all(data.map(withApprover));
 };
 
 // Every write path is one all-or-nothing transaction (document + balances +

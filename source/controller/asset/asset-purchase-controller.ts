@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as assetPurchaseService from "../../service/asset/asset-purchase-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -10,16 +10,16 @@ const ERROR_MESSAGE: Record<string, string> = {
   already_posted: Messages.MSG_ASSET_PURCHASE_ALREADY_POSTED,
   not_posted: Messages.MSG_ASSET_PURCHASE_NOT_POSTED,
   category_required: Messages.MSG_ASSET_CATEGORY_REQUIRED_FOR_CAPITALIZE,
-  invalid_status: Messages.MSG_INVALID_DATA,
+  invalid_status: "This action is not allowed for the asset purchase's current status.",
   exceeds_balance: Messages.MSG_PAYMENT_EXCEEDS_BALANCE,
-  invalid_paid_amount: Messages.MSG_INVALID_DATA,
-  bank_account_required: Messages.MSG_INVALID_DATA,
+  invalid_paid_amount: "Paid amount is not valid: for a Partial payment it must be more than zero and less than the total; for Cleared it must cover the full total.",
+  bank_account_required: "Select a bank/cash account (linked to the Chart of Accounts) to record this payment.",
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.supplierId || !req.body.lines?.length) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["supplierId", !req.body.supplierId], ["lines", !req.body.lines?.length]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -107,7 +107,7 @@ const post = async (req: Request, res: Response): Promise<Response> => {
 const addPayment = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.date || !req.body.amount) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["date", !req.body.date], ["amount", !req.body.amount]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

@@ -1,3 +1,6 @@
+import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
+import { runInTransaction } from "../../utility/helper/transaction";
+import { nextCode } from "../../utility/helper/sequence";
 import bcrypt from "bcrypt";
 import mongoose from "mongoose";
 import { AccountModel } from "../../model/account/account-model";
@@ -7,6 +10,7 @@ import { AdminPaymentModel } from "../../model/admin/admin-payment-model";
 import { adminPaymentDto } from "../../utility/dtos/admin/admin-payment-dto";
 import { mapDbToDto as mapPaymentToDto, mapDbListToDtoList as mapPaymentListToDtoList } from "../../utility/mapper/admin/admin-payment-mapper";
 import * as Enums from "../../utility/helper/constants/enum";
+import { userModel } from "../../model/user/user-model";
 import { seedDefaultChartOfAccounts } from "../finance/chart-of-account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
@@ -63,16 +67,23 @@ interface CreateAdminResult {
   result: accountDto | null;
 }
 
-const generateAdminCode = async (): Promise<string> => {
-  const count = await AccountModel.countDocuments({ role: Enums.AccountRole.admin });
-  return `ADM-${String(count + 1).padStart(4, "0")}`;
-};
+// Atomic counter (was count+1: two admins created together got the same code,
+// and a deleted admin's number came back).
+const generateAdminCode = (): Promise<string> =>
+  nextCode({ model: AccountModel, field: "code", prefix: "ADM-", pad: 4, scope: "global" });
 
 const createAdmin = async (
   data: CreateAdminInput,
   createdById: mongoose.Types.ObjectId | string
 ): Promise<CreateAdminResult> => {
-  const existing = await AccountModel.findOne({ email: data.email.toLowerCase() }).select("_id").lean();
+  // A sub-user (user collection) with this email would be shadowed at login
+  // (Account wins), so the email must be free in both collections.
+  const existing =
+    (await AccountModel.findOne({ email: data.email.toLowerCase() }).select("_id").lean()) ||
+    (await userModel
+      .findOne({ email: data.email.toLowerCase(), action_type: { $ne: Enums.ActivityFlag.delete } })
+      .select("_id")
+      .lean());
   if (existing) {
     return { errorCode: Enums.ErrorCode.duplicate_entry, result: null };
   }
@@ -106,6 +117,8 @@ const createAdmin = async (
   // Loan/Expense/Provident Fund postings always have somewhere to land.
   const adminId = String(admin._id);
   await seedDefaultChartOfAccounts({ adminId, merchantId: null }, adminId);
+  // Cash on Hand / Bank - Main appear under Bank & Cash from day one.
+  await ensureDefaultBankAccounts({ adminId, merchantId: null }, adminId);
 
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
@@ -339,8 +352,14 @@ const getPaymentHistory = async (adminId: string): Promise<adminPaymentDto[]> =>
   return mapPaymentListToDtoList(payments);
 };
 
+// Account + chart of accounts + default bank accounts (and payment + expiry)
+// commit together; ErrorCode is numeric here, so abort on anything but success.
+const okOnly = { abortIf: (r: { errorCode: Enums.ErrorCode }) => r?.errorCode !== Enums.ErrorCode.success };
+const createAdminTx = (...args: Parameters<typeof createAdmin>) => runInTransaction(() => createAdmin(...args), okOnly);
+const recordPaymentTx = (...args: Parameters<typeof recordPayment>) => runInTransaction(() => recordPayment(...args), okOnly);
+
 export {
-  createAdmin,
+  createAdminTx as createAdmin,
   getAll,
   get,
   getSummary,
@@ -349,6 +368,6 @@ export {
   deactivateAdmin,
   unlockAdmin,
   unlockOpeningStockAdmin,
-  recordPayment,
+  recordPaymentTx as recordPayment,
   getPaymentHistory,
 };

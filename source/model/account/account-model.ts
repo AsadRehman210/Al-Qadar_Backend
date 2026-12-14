@@ -2,6 +2,17 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { AccountRole, AccountStatus } from "../../utility/helper/constants/enum";
 import { auditPlugin } from "../../utility/helper/audit";
 
+export interface INotificationSettings {
+  emailAlerts?: boolean;
+  alertEmail?: string | null;
+  lowStockAlert?: boolean;
+  paymentDueAlert?: boolean;
+  leaveApproval?: boolean;
+  payrollReminder?: boolean;
+  assetWarranty?: boolean;
+  budgetOverrun?: boolean;
+}
+
 export interface IAccountModel extends Document {
   name?: string | null;
   email?: string | null;
@@ -48,6 +59,16 @@ export interface IAccountModel extends Document {
   // (Super Admin for an Admin; parent Admin or Super Admin for a Merchant).
   openingStockImported?: boolean | null;
   openingStockImportedAt?: Date | null;
+  // First-login setup (opening balances, bank, profile, VAT). Until it is
+  // set, the owner only sees the Setup page and every business API answers
+  // setup_required (middleware/auth.ts).
+  setupCompletedAt?: Date | null;
+  legalName?: string | null;
+  crNumber?: string | null;
+  // Settings → Financial: month (1-12) the fiscal year starts on (day 1).
+  fiscalYearStartMonth?: number | null;
+  // Settings → Notifications: which daily alerts run, and where emails go.
+  notificationSettings?: INotificationSettings | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }
@@ -167,6 +188,26 @@ const accountSchema: Schema<IAccountModel> = new Schema(
     },
     openingStockImportedAt: {
       type: Date,
+      default: null,
+    },
+    setupCompletedAt: { type: Date, default: null },
+    legalName: { type: String, default: null },
+    crNumber: { type: String, default: null },
+    fiscalYearStartMonth: { type: Number, default: 1, min: 1, max: 12 },
+    notificationSettings: {
+      type: new Schema(
+        {
+          emailAlerts: { type: Boolean, default: false },
+          alertEmail: { type: String, default: null },
+          lowStockAlert: { type: Boolean, default: true },
+          paymentDueAlert: { type: Boolean, default: true },
+          leaveApproval: { type: Boolean, default: true },
+          payrollReminder: { type: Boolean, default: true },
+          assetWarranty: { type: Boolean, default: true },
+          budgetOverrun: { type: Boolean, default: true },
+        },
+        { _id: false }
+      ),
       default: null,
     },
   },

@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as candidateService from "../../service/recruitment/candidate-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
   switch (errorCode) {
     case "invalid_job":
-      return { message: Messages.MSG_INVALID_DATA, code: Enums.ErrorCode.invalid_id };
+      return { message: "Job opening not found.", code: Enums.ErrorCode.invalid_id };
     case "invalid_department":
       return { message: Messages.MSG_DEPARTMENT_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
     case "invalid_designation":
@@ -26,6 +26,11 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
     case "hire_via_endpoint":
     case "not_at_offer":
       return { message: Messages.MSG_CANDIDATE_HIRE_FROM_OFFER, code: Enums.ErrorCode.failed };
+    // Hire creates an employee: same uniqueness rules as Employees.
+    case "duplicate_email":
+      return { message: Messages.MSG_EMPLOYEE_DUPLICATE_EMAIL, code: Enums.ErrorCode.duplicate_entry };
+    case "duplicate_phone":
+      return { message: Messages.MSG_EMPLOYEE_DUPLICATE_PHONE, code: Enums.ErrorCode.duplicate_entry };
     case "duplicate_entry":
       return { message: Messages.MSG_DUPLICATE_ENTRY, code: Enums.ErrorCode.duplicate_entry };
     default:
@@ -36,7 +41,7 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
 const apply = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.jobId || !req.body.name) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["jobId", !req.body.jobId], ["name", !req.body.name]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -92,7 +97,7 @@ const getByJob = async (req: Request, res: Response): Promise<Response> => {
 const updateStage = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.stage) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["stage", !req.body.stage]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

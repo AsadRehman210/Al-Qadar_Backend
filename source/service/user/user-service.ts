@@ -139,7 +139,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query: Record<string, unknown> = { ...filter, ...NOT_DELETED };
   if (options.search) {
-    const rx = new RegExp(options.search.trim(), "i");
+    const rx = new RegExp(options.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     query.$or = [{ first_name: rx }, { last_name: rx }, { user_name: rx }, { email: rx }, { phone: rx }];
   }
   if (options.status === "active" || options.status === "inactive") {

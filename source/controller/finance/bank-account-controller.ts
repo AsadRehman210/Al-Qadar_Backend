@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as bankAccountService from "../../service/finance/bank-account-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -8,7 +8,7 @@ import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || !req.body.type) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name], ["type", !req.body.type]]));
     }
 
     const user = req.user as RequestUser;
@@ -81,23 +81,28 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 
 const postEntry = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { date, type, amount, contraAccountId, description, reference } = req.body as {
+    const { date, type, amount, contraAccountId, targetBankAccountId, description, reference } = req.body as {
       date?: string;
-      type?: "deposit" | "withdrawal" | "bank_charge";
+      type?: "deposit" | "withdrawal" | "bank_charge" | "transfer";
       amount?: number;
       contraAccountId?: string;
+      targetBankAccountId?: string;
       description?: string;
       reference?: string;
     };
-    if (!date || !type || !amount || !contraAccountId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    const validType = type && ["deposit", "withdrawal", "bank_charge", "transfer"].includes(type);
+    if (type && !validType) {
+      return res.json(error('Invalid entry type. Use deposit, withdrawal, bank_charge or transfer.', Enums.ErrorCode.failed));
+    }
+    if (!date || !validType || !amount || (type === "transfer" ? !targetBankAccountId : !contraAccountId)) {
+      return res.json(missingError([["date", !date], ["type", !type], ["amount", !amount], type === "transfer" ? ["targetBankAccountId", !targetBankAccountId] : ["contraAccountId", !contraAccountId]]));
     }
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await bankAccountService.postEntry(
       req.params.id,
-      { date: new Date(date), type, amount, contraAccountId, description, reference },
+      { date: new Date(date), type: type!, amount, contraAccountId, targetBankAccountId, description, reference },
       scope,
       user.id
     );
@@ -114,4 +119,23 @@ const postEntry = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, get, update, postEntry };
+const setOpeningBalance = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const scope = resolveTenantScope(user, req.body);
+    const result = await bankAccountService.setOpeningBalance(
+      req.params.id,
+      { amount: req.body.amount, date: req.body.date },
+      scope,
+      user.id
+    );
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_BANK_ACCOUNT_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { create, getAll, get, update, postEntry, setOpeningBalance };

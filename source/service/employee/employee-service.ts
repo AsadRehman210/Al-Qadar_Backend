@@ -1,4 +1,5 @@
 import { nextCode } from "../../utility/helper/sequence";
+import { runInTransaction, transactional } from "../../utility/helper/transaction";
 import {
   EmployeeModel,
   IEducation,
@@ -552,4 +553,18 @@ const extendProbation = async (
   return { errorCode: "success", result: mapDbToDto(employee) };
 };
 
-export { create, getAll, get, update, deleteByID, confirmProbation, extendProbation, reassignReports };
+// Employee + department HOD / direct-report changes commit together.
+const updateTx = transactional(update);
+const deleteByIDTx = transactional(deleteByID);
+const reassignReportsTx = (...args: Parameters<typeof reassignReports>) => runInTransaction(() => reassignReports(...args));
+
+export {
+  create,
+  getAll,
+  get,
+  updateTx as update,
+  deleteByIDTx as deleteByID,
+  confirmProbation,
+  extendProbation,
+  reassignReportsTx as reassignReports,
+};

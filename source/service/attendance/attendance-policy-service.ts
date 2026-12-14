@@ -1,4 +1,5 @@
 import moment from "moment";
+import { transactional } from "../../utility/helper/transaction";
 import { AttendancePolicyModel, IAttendancePolicyRules } from "../../model/attendance/attendance-policy-model";
 import { attendancePolicyDto } from "../../utility/dtos/attendance/attendance-policy-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-policy-mapper";
@@ -132,4 +133,8 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-export { create, getAll, getById, getCurrentPolicy, update };
+// Closing the previous policy and saving the new one commit together.
+const createTx = transactional(create);
+const updateTx = transactional(update);
+
+export { createTx as create, getAll, getById, getCurrentPolicy, updateTx as update };

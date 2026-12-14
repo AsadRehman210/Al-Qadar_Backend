@@ -1,5 +1,7 @@
+import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, nonNegative, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { positive, nonNegative, notInFuture, assertInTenant, invalid } from "../../utility/helper/input-guard";
+import { getTenantCurrency } from "../account/account-service";
 import mongoose from "mongoose";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -60,6 +62,7 @@ const create = async (
     currency: data.currency || "SAR",
     chartAccountId: chartAccount._id,
     openingBalance: data.openingBalance || 0,
+    openingBalanceDate: data.openingBalance ? new Date() : null,
     status: "Active",
     adminId: scope.adminId,
     merchantId: scope.merchantId,
@@ -131,9 +134,10 @@ const getAll = async (
 
   const data = await BankAccountModel.find(query)
     .populate("chartAccountId", "code")
+    // The tenant's default Cash / Bank - Main accounts first.
+    .sort({ isSystem: -1, _id: -1 })
     .skip(startIndex)
     .limit(limit)
-    .sort({ _id: -1 })
     .lean();
   const count = await BankAccountModel.countDocuments(query);
 
@@ -157,6 +161,12 @@ const update = async (
   data: { name?: string; bankName?: string; accountNumber?: string; status?: string },
   filter: Record<string, unknown>
 ): Promise<BankAccountResult> => {
+  if (data.status && data.status !== "Active") {
+    const current = await BankAccountModel.findOne({ _id: id, ...filter }).select("isSystem").lean();
+    if (current?.isSystem) {
+      invalid("The default Cash on Hand / Bank - Main account can't be deactivated — payroll, supplier payments and loans use it.");
+    }
+  }
   const updatePayload: Record<string, unknown> = {};
   if (data.name) updatePayload.name = data.name;
   if (data.bankName !== undefined) updatePayload.bankName = data.bankName;
@@ -178,9 +188,12 @@ const update = async (
 
 interface PostEntryInput {
   date: Date;
-  type: "deposit" | "withdrawal" | "bank_charge";
+  type: "deposit" | "withdrawal" | "bank_charge" | "transfer";
   amount: number;
-  contraAccountId: string;
+  /** Required for deposit / withdrawal / bank charge. */
+  contraAccountId?: string;
+  /** Required for transfer: the bank/cash account the money moves to. */
+  targetBankAccountId?: string;
   description?: string;
   reference?: string;
 }
@@ -201,28 +214,51 @@ const postEntry = async (
 ): Promise<PostEntryResult> => {
   positive(input.amount, "Amount");
   notInFuture(input.date, "Date");
-  await assertInTenant(ChartOfAccountModel, input.contraAccountId, scope, "Contra account");
   const bankAccount = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
   if (!bankAccount) {
     return { errorCode: "not_found" };
   }
-
   const bankChartAccountId = String(bankAccount.chartAccountId);
+
+  // Transfer: money moves from this account to another bank/cash account.
+  let contraAccountId = input.contraAccountId;
+  let memo = input.description || undefined;
+  if (input.type === "transfer") {
+    if (!input.targetBankAccountId || String(input.targetBankAccountId) === String(bankAccount._id)) {
+      invalid("Choose a different bank/cash account to transfer to.");
+    }
+    if (!mongoose.Types.ObjectId.isValid(String(input.targetBankAccountId))) invalid("Choose a valid account to transfer to.");
+    const target = await BankAccountModel.findOne({
+      _id: input.targetBankAccountId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      status: "Active",
+    }).lean();
+    if (!target) invalid("Transfer target account not found or inactive.");
+    contraAccountId = String(target!.chartAccountId);
+    memo = input.description || `Transfer — ${bankAccount.name} → ${target!.name}`;
+  } else {
+    await assertInTenant(ChartOfAccountModel, contraAccountId, scope, "Contra account");
+    if (String(contraAccountId) === bankChartAccountId) invalid("The contra account can't be this same account.");
+  }
+
   const isInflow = input.type === "deposit";
+  // Money going out may not take the account below zero (no overdraft).
+  if (!isInflow) await assertBankFunds(bankAccount, Number(input.amount), scope);
 
   await createJournalEntry({
     tenant: scope,
     createdBy,
     date: input.date,
-    memo: input.description || undefined,
+    memo,
     lines: [
       {
-        accountId: isInflow ? bankChartAccountId : input.contraAccountId,
+        accountId: isInflow ? bankChartAccountId : (contraAccountId as string),
         debit: input.amount,
         credit: 0,
       },
       {
-        accountId: isInflow ? input.contraAccountId : bankChartAccountId,
+        accountId: isInflow ? (contraAccountId as string) : bankChartAccountId,
         debit: 0,
         credit: input.amount,
       },
@@ -232,9 +268,117 @@ const postEntry = async (
   return { errorCode: "success" };
 };
 
+const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+/**
+ * Sets (or corrects) an account's opening balance "as of" a date. The ledger
+ * gets one entry for the DIFFERENCE against what was already recorded —
+ * against 3000 Retained Earnings, like the opening balance given at
+ * creation — so the history shows every change and the balance stays right.
+ * Lowering it below what has already been spent is refused (no overdraft).
+ */
+const setOpeningBalance = async (
+  id: string,
+  input: { amount: number; date: string | Date },
+  scope: TenantScope,
+  createdBy: string
+): Promise<BankAccountResult> => {
+  nonNegative(input.amount, "Opening balance");
+  if (input.amount === undefined || input.amount === null || isNaN(Number(input.amount))) invalid("Opening balance is required.");
+  if (!input.date || isNaN(new Date(input.date).getTime())) invalid("Opening balance date is required.");
+  notInFuture(input.date, "Opening balance date");
+  const bank = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId });
+  if (!bank) return { errorCode: "not_found", result: null };
+
+  const before = round2(bank.openingBalance || 0);
+  const amount = round2(Number(input.amount));
+  const delta = round2(amount - before);
+  const date = new Date(input.date);
+  if (delta !== 0) {
+    const retainedEarnings = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "3000" }).lean();
+    if (!retainedEarnings) invalid("Chart of Accounts is missing 3000 Retained Earnings for this tenant.");
+    const bankId = String(bank.chartAccountId);
+    const reId = String(retainedEarnings!._id);
+    await createJournalEntry({
+      tenant: scope,
+      createdBy,
+      date,
+      memo: before === 0 && !bank.openingBalanceDate
+        ? `Opening balance — ${bank.name}`
+        : `Opening balance adjusted — ${bank.name} (${before.toFixed(2)} → ${amount.toFixed(2)})`,
+      lines: delta > 0
+        ? [{ accountId: bankId, debit: delta, credit: 0 }, { accountId: reId, debit: 0, credit: delta }]
+        : [{ accountId: reId, debit: -delta, credit: 0 }, { accountId: bankId, debit: 0, credit: -delta }],
+    });
+  }
+  bank.openingBalance = amount;
+  bank.openingBalanceDate = date;
+  await bank.save();
+
+  const fresh = await BankAccountModel.findById(bank._id).populate("chartAccountId", "code").lean();
+  const balances = await balancesByChartAccountIds({ adminId: bank.adminId, merchantId: bank.merchantId }, [String(bank.chartAccountId)]);
+  return { errorCode: "success", result: mapDbToDto(fresh as any, balances.get(String(bank.chartAccountId)) || 0) };
+};
+
+/**
+ * Every tenant's default Cash on Hand (1000) and Bank - Main (1010) chart
+ * accounts are what payroll, supplier payments, loans and refunds pay from.
+ * They get a Bank & Cash record too, so they show up there with their
+ * balance and can be given an opening balance, deposits and transfers.
+ * Idempotent (upsert by chart account) — safe to call on every start-up.
+ */
+const DEFAULT_MONEY_ACCOUNTS: { code: string; type: "Bank" | "Cash" }[] = [
+  { code: "1000", type: "Cash" },
+  { code: "1010", type: "Bank" },
+];
+const ensureDefaultBankAccounts = async (scope: TenantScope, createdBy?: string | null): Promise<void> => {
+  const charts = await ChartOfAccountModel.find({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    code: { $in: DEFAULT_MONEY_ACCOUNTS.map((d) => d.code) },
+  }).lean();
+  if (!charts.length) return;
+  const currency = await getTenantCurrency(scope);
+  for (const chart of charts) {
+    const def = DEFAULT_MONEY_ACCOUNTS.find((d) => d.code === chart.code)!;
+    await BankAccountModel.updateOne(
+      { chartAccountId: chart._id },
+      {
+        $setOnInsert: {
+          name: chart.name,
+          type: def.type,
+          currency,
+          chartAccountId: chart._id,
+          openingBalance: 0,
+          status: "Active",
+          isSystem: true,
+          adminId: scope.adminId,
+          merchantId: scope.merchantId,
+          createdBy: createdBy || scope.merchantId || scope.adminId || null,
+        },
+      },
+      { upsert: true }
+    );
+  }
+};
+
+const ensureDefaultBankAccountsForAllTenants = async (): Promise<void> => {
+  const tenants = await ChartOfAccountModel.aggregate([
+    { $match: { code: "1010" } },
+    { $group: { _id: { adminId: "$adminId", merchantId: "$merchantId" } } },
+  ]);
+  for (const t of tenants) {
+    await ensureDefaultBankAccounts({
+      adminId: t._id.adminId ? String(t._id.adminId) : null,
+      merchantId: t._id.merchantId ? String(t._id.merchantId) : null,
+    });
+  }
+};
+
 // Every write path is one all-or-nothing transaction (document + journal +
 // related records commit together or not at all); a non-"success" result rolls back.
 const createTx = transactional(create);
+const setOpeningBalanceTx = transactional(setOpeningBalance);
 const updateTx = transactional(update);
 const postEntryTx = transactional(postEntry);
 
@@ -244,4 +388,7 @@ export {
   get,
   updateTx as update,
   postEntryTx as postEntry,
+  setOpeningBalanceTx as setOpeningBalance,
+  ensureDefaultBankAccounts,
+  ensureDefaultBankAccountsForAllTenants,
 };

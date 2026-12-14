@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as productionService from "../../service/inventory/production-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -21,14 +21,14 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       req.body.quarantineLotId ||
       (Array.isArray(req.body.rawLines) && req.body.rawLines.length > 0);
     if (!hasOutput || !hasRaw) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["hasOutput", !hasOutput], ["hasRaw", !hasRaw]]));
     }
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await productionService.create(req.body, scope, user.id);
     if (result.errorCode === "invalid") {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error("Add at least one raw material and one output product, each with a warehouse and a quantity greater than zero.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "warehouse_not_found") {
       return res.json(error(Messages.MSG_PRODUCTION_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));
@@ -113,7 +113,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_INVALID_PRODUCTION_STATUS, Enums.ErrorCode.failed));
     }
     if (result.errorCode === "invalid") {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error("Add at least one raw material and one output product, each with a warehouse and a quantity greater than zero.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "warehouse_not_found") {
       return res.json(error(Messages.MSG_PRODUCTION_WAREHOUSE_NOT_FOUND, Enums.ErrorCode.not_exist));

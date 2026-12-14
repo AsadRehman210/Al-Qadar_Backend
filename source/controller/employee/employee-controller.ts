@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as employeeService from "../../service/employee/employee-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -49,7 +49,7 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.first_name || !req.body.departmentId || !req.body.designationId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["first_name", !req.body.first_name], ["departmentId", !req.body.departmentId], ["designationId", !req.body.designationId]]));
     }
 
     const user = req.user as RequestUser;

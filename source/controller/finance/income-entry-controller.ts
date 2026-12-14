@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as incomeEntryService from "../../service/finance/income-entry-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -9,7 +9,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { date, source, amount, bankAccountId, revenueAccountId } = req.body;
     if (!date || !source || !amount || !bankAccountId || !revenueAccountId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["date", !date], ["source", !source], ["amount", !amount], ["bankAccountId", !bankAccountId], ["revenueAccountId", !revenueAccountId]]));
     }
 
     const user = req.user as RequestUser;

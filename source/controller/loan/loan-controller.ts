@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as loanService from "../../service/loan/loan-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -34,7 +34,7 @@ const apply = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeId, loanType, loanAmount, numberOfInstallments, appliedVia } = req.body;
     if (!employeeId || !loanType || !loanAmount || !numberOfInstallments || !appliedVia) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["loanType", !loanType], ["loanAmount", !loanAmount], ["numberOfInstallments", !numberOfInstallments], ["appliedVia", !appliedVia]]));
     }
 
     const user = req.user as RequestUser;
@@ -135,7 +135,7 @@ const recordRepayment = async (req: Request, res: Response): Promise<Response> =
   try {
     const installmentNo = Number(req.params.installmentNo);
     if (isNaN(installmentNo)) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(error("Installment number must be a number.", Enums.ErrorCode.failed));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });

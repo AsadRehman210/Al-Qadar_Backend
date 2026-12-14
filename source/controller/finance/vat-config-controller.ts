@@ -18,15 +18,10 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 
 const upsert = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { rate } = req.body;
-    if (rate === undefined || rate === null || isNaN(Number(rate))) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
-    }
-
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await vatConfigService.upsert(
-      { rate: Number(rate), registrationNumber: req.body.registrationNumber },
+      { vatRegistered: req.body.vatRegistered, rate: req.body.rate, registrationNumber: req.body.registrationNumber },
       scope,
       user.id
     );

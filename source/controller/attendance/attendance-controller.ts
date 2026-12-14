@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as attendanceService from "../../service/attendance/attendance-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
@@ -31,7 +31,7 @@ const attendanceError = (errorCode: string): { message: string; code: Enums.Erro
 const mark = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.employeeId || !req.body.date || !req.body.status) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !req.body.employeeId], ["date", !req.body.date], ["status", !req.body.status]]));
     }
 
     const user = req.user as RequestUser;
@@ -50,7 +50,7 @@ const markBulk = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeIds, startDate, endDate, status } = req.body;
     if (!Array.isArray(employeeIds) || !employeeIds.length || !startDate || !endDate || !status) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeIds", !Array.isArray(employeeIds)], ["employeeIds", !employeeIds?.length], ["startDate", !startDate], ["endDate", !endDate], ["status", !status]]));
     }
 
     const user = req.user as RequestUser;
@@ -109,7 +109,7 @@ const getSummary = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { month, year } = req.query as { month?: string; year?: string };
     if (!month || !year) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["month", !month], ["year", !year]]));
     }
 
     const user = req.user as RequestUser;

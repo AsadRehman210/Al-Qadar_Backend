@@ -10,6 +10,13 @@ import { runWithActor } from '../source/utility/helper/audit';
 
 const config = process.env as any;
 
+// Paths (after /api) a tenant may call before its first-login setup is done.
+const SETUP_EXEMPT_PREFIXES = ["/auth/", "/setup", "/geo/"];
+const isSetupExempt = (req: any): boolean => {
+    const path = (String(req.originalUrl || "").split("?")[0] || "").replace(/^\/api/, "");
+    return SETUP_EXEMPT_PREFIXES.some((p) => path === p.replace(/\/$/, "") || path.startsWith(p));
+};
+
 const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
     let token: string | undefined = req.headers.authorization;
     if (!token) {
@@ -46,6 +53,19 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
             return;
         }
 
+        // First-login setup gate: an Admin/Merchant whose setup isn't done can
+        // only reach login/session, the setup endpoints and the lookup lists
+        // the setup form needs. Everything else answers setup_required, so no
+        // business data can be created before opening balances exist.
+        if (
+            (account.role === Enums.AccountRole.admin || account.role === Enums.AccountRole.merchant) &&
+            !account.setupCompletedAt &&
+            !isSetupExempt(req)
+        ) {
+            res.json(error(messages.Messages.MSG_SETUP_REQUIRED, Enums.ErrorCode.setup_required));
+            return;
+        }
+
         // Sub-user session: re-load the user + their Role on every request so
         // deactivating the user, or editing their Role's permissions, takes
         // effect immediately (same philosophy as the Account check above).
@@ -58,7 +78,9 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
                 return;
             }
             const role = subUser.roleId as any;
-            decoded.permissions = Array.isArray(role?.permissions) ? role.permissions : [];
+            // An inactive Role grants nothing: deactivating it must take effect
+            // for users who already hold it, not only hide it from pickers.
+            decoded.permissions = role?.status !== 'inactive' && Array.isArray(role?.permissions) ? role.permissions : [];
             // Re-read live too, so linking/unlinking an employee applies at once.
             decoded.employeeId = subUser.employeeId ? String(subUser.employeeId) : null;
         }

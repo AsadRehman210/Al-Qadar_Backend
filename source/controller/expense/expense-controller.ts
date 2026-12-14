@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as expenseService from "../../service/expense/expense-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -30,7 +30,7 @@ const apply = async (req: Request, res: Response): Promise<Response> => {
   try {
     const { employeeId, expenseType, expenseDate, amount, appliedVia } = req.body;
     if (!employeeId || !expenseType || !expenseDate || !amount || !appliedVia) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !employeeId], ["expenseType", !expenseType], ["expenseDate", !expenseDate], ["amount", !amount], ["appliedVia", !appliedVia]]));
     }
 
     const user = req.user as RequestUser;

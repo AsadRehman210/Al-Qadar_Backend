@@ -36,9 +36,12 @@ import { error } from "./source/utility/helper/common";
 import { Messages } from "./source/utility/helper/constants/message";
 import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
+import { dbReady } from "./source/config/database";
+import { ensureDefaultBankAccountsForAllTenants } from "./source/service/finance/bank-account-service";
 import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
 import { registerAssetDepreciationJobs } from "./source/service/asset/asset-depreciation-job";
+import { registerTenantAlertsJob } from "./source/service/notification/tenant-alerts-job";
 
 // Wide-open CORS is fine for local dev but not for a real deployment — make
 // it configurable via env instead of unconditionally allowing every origin.
@@ -110,6 +113,21 @@ const noCacheMiddleware = (req: Request, res: Response, next: NextFunction) => {
 // Apply this middleware to your routes or globally
 app.use(noCacheMiddleware);
 
+// List paging guard, once for every endpoint: a negative / zero / non-numeric
+// page or limit (e.g. ?page=-1) made Mongo throw "skip must be >= 0" -> 500 on
+// ~40 list APIs. Bad values are dropped so each controller falls back to its
+// own default; good values are normalised to whole numbers.
+app.use("/api", (req: Request, _res: Response, next: NextFunction) => {
+  const q = req.query as Record<string, unknown>;
+  for (const key of ["page", "limit"]) {
+    if (q[key] === undefined) continue;
+    const n = Math.floor(Number(Array.isArray(q[key]) ? (q[key] as unknown[])[0] : q[key]));
+    if (!Number.isFinite(n) || n < 1) delete q[key];
+    else q[key] = String(n);
+  }
+  next();
+});
+
 app.use("/api", router);
 
 // Unmatched route — respond with the same JSON envelope as everything else,
@@ -135,9 +153,15 @@ app.listen(port, () => {
 // Agenda mongo client — that used to crash nodemon on Mongo timeouts.
 HelperFunctions.registerEmailJobs();
 registerArchiveJob();
+// Every tenant's default Cash on Hand / Bank - Main gets its Bank & Cash
+// record (idempotent upsert) so it shows there with its real balance.
+dbReady
+  .then(() => ensureDefaultBankAccountsForAllTenants())
+  .catch((err) => console.error("[bank] default accounts check failed:", err?.message || err));
 startAgenda()
   .then(() => {
     registerAssetDepreciationJobs();
+    registerTenantAlertsJob();
   })
   .catch((err) => console.error("[agenda] failed to start:", err));
 

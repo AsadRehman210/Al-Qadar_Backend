@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getOverview, getProfitTrend, getTopProducts, getTopProductsPaginated } from "../../controller/analytics/sales-analytics-controller";
+import { getOverview, getProfitTrend, getTopProducts, getTopProductsPaginated, getBusinessSummary } from "../../controller/analytics/sales-analytics-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -12,6 +12,7 @@ salesAnalyticsRoute
   .get("/overview", verifyToken, canRead, getOverview)
   .get("/profit-trend", verifyToken, canRead, getProfitTrend)
   .get("/top-products", verifyToken, canRead, getTopProducts)
-  .get("/top-products-paginated", verifyToken, canRead, getTopProductsPaginated);
+  .get("/top-products-paginated", verifyToken, canRead, getTopProductsPaginated)
+  .get("/business-summary", verifyToken, canRead, getBusinessSummary);
 
 export default salesAnalyticsRoute;

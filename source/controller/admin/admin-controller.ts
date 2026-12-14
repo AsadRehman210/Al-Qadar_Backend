@@ -12,16 +12,26 @@ import {
   recordPayment,
   getPaymentHistory,
 } from "../../service/admin/admin-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
+import { portalExpiryError, paymentInputError } from "../../utility/helper/payment-expiry";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { credentialsError } from "../../utility/helper/credentials";
 import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const { name, email, password, themeColor } = req.body;
     if (!name || !email || !password) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !name], ["email", !email], ["password", !password]]));
+    }
+    // No expiry date = no portal access (see isPaymentExpired), so an account
+    // created without one could never log in. Must be today or later.
+    const expiryError = portalExpiryError(req.body.portalExpiryDate);
+    if (expiryError) {
+      return res.json(error(expiryError, Enums.ErrorCode.failed));
     }
     if (themeColor && !/^#[0-9a-fA-F]{6}$/.test(themeColor)) {
       return res.json(error(Messages.MSG_INVALID_THEME_COLOR, Enums.ErrorCode.failed));
@@ -90,6 +100,8 @@ const getAdmin = async (req: Request, res: Response): Promise<Response> => {
 
 const updateAdmin = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const credErr = credentialsError(req.body);
+    if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const logoUrl = req.file ? publicLogoPath(req.file) : undefined;
     const result = await update(req.params.id, logoUrl ? { ...req.body, logoUrl } : req.body);
     if (result.errorCode !== Enums.ErrorCode.success && logoUrl) {
@@ -161,7 +173,11 @@ const unlockOpeningStock = async (req: Request, res: Response): Promise<Response
 const addPayment = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.amount || !req.body.date || !req.body.expiryDate) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["amount", !req.body.amount], ["date", !req.body.date], ["expiryDate", !req.body.expiryDate]]));
+    }
+    const paymentErr = paymentInputError(req.body);
+    if (paymentErr) {
+      return res.json(error(paymentErr, Enums.ErrorCode.failed));
     }
     const recorder = { id: req.user?.id as string };
     const result = await recordPayment(req.params.id, req.body, recorder);

@@ -37,6 +37,8 @@ export enum ActivityFlag {
     user_not_admin=403,
     rate_limited=429,
     locked_account=423,
+    // First-login setup not done yet — the portal redirects to /setup.
+    setup_required=428,
   
   
     

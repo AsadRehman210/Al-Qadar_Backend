@@ -1,3 +1,4 @@
+import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { positive } from "../../utility/helper/input-guard";
@@ -351,6 +352,21 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
     return { errorCode: "category_required", result: null };
   }
 
+  // The draft's payment (Partial / Fully paid) is applied right after
+  // posting — check the paying account has the money BEFORE anything is
+  // posted, so a refusal never leaves a posted-but-unpaid purchase behind.
+  if ((doc.paymentStatus === "Partial" || doc.paymentStatus === "Cleared") && (doc.initialPaidAmount || 0) > 0) {
+    let payChartId: unknown = null;
+    if (doc.initialBankAccountId) {
+      const bank = await BankAccountModel.findOne({ _id: doc.initialBankAccountId, ...inTenant(scope), status: "Active" }).select("chartAccountId").lean();
+      if (!bank?.chartAccountId) return { errorCode: "bank_account_required", result: null };
+      payChartId = bank.chartAccountId;
+    } else {
+      payChartId = (await getCashOrBankAccount(scope, doc.initialPaymentMethod || undefined))._id;
+    }
+    await assertFundsForChartAccount(payChartId, round2(doc.initialPaidAmount || 0), scope);
+  }
+
   const taxRecoverable = doc.taxRecoverable !== false;
   const accountsPayable = await ensureAccountsPayable(scope, actor);
   const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
@@ -484,6 +500,8 @@ async function addPayment(
     }
     cashOrBankChartId = String(bankAccount.chartAccountId);
     bankAccountId = String(bankAccount._id);
+    // No overdraft on the chosen bank/cash account.
+    await assertBankFunds(bankAccount, Number(data.amount), scope);
   } else {
     const cashOrBank = await getCashOrBankAccount(scope, data.method);
     cashOrBankChartId = String(cashOrBank._id);

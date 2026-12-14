@@ -8,7 +8,15 @@ const requireRole = (...allowedRoles: Enums.AccountRole[]) => {
   return (req: Request, res: Response, next: NextFunction): void => {
     const role = (req as any).user?.role;
     if (!role || !allowedRoles.includes(role)) {
-      res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
+      const label = (r: string) => r.replace("_", " ");
+      res.json(
+        error(
+          role
+            ? `Access denied: this action is only available to ${allowedRoles.map(label).join(" / ")} accounts, not ${label(role)}.`
+            : Messages.MSG_USER_IS_NOT_AUTHORIZED,
+          Enums.ErrorCode.no_access
+        )
+      );
       return;
     }
     next();

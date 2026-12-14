@@ -1,3 +1,4 @@
+import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { positive, nonNegative, invalid } from "../../utility/helper/input-guard";
@@ -220,6 +221,14 @@ const create = async (
           return { errorCode: "bank_account_required", result: null };
         }
         initialBankAccount = bankAccount as any;
+        // No overdraft on the chosen bank/cash account — checked before the
+        // asset is created, so a refusal leaves nothing behind.
+        // Opening assets only record history (no cash leaves the ledger).
+        if (acquisitionType === "purchased" && initialPayAmount > 0) await assertBankFunds(bankAccount as any, Number(initialPayAmount), scope);
+      } else if (acquisitionType === "purchased" && initialPayAmount > 0) {
+        // Paid from the default Cash on Hand / Bank - Main: same check, up front.
+        const fallback = await ChartOfAccountModel.findOne({ ...inTenant(scope), code: data.paymentMethod === "Cash" ? "1000" : "1010" }).select("_id").lean();
+        if (fallback) await assertFundsForChartAccount(fallback._id, Number(initialPayAmount), scope);
       }
     }
   } else if (acquisitionType === "purchased") {

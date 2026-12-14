@@ -13,9 +13,9 @@ import { mapDbToDto } from "../source/utility/mapper/department/department-mappe
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../source/utility/helper/tenant-scope";
 import { AccountRole, AccountStatus, ActivityFlag } from "../source/utility/helper/constants/enum";
 
-const fail = (msg: string): never => {
+function fail(msg: string): never {
   throw new Error(msg);
-};
+}
 
 const withActor = <T>(actorId: string, work: () => Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {

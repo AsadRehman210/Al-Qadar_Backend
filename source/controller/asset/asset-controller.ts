@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import * as assetService from "../../service/asset/asset-service";
-import { success, error, pagination } from "../../utility/helper/common";
+import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -20,15 +20,15 @@ const ERROR_MESSAGE: Record<string, string> = {
   opening_value_required: Messages.MSG_ASSET_OPENING_VALUE_REQUIRED,
   purchase_value_required: Messages.MSG_ASSET_PURCHASE_VALUE_REQUIRED,
   exceeds_balance: Messages.MSG_PAYMENT_EXCEEDS_BALANCE,
-  payment_not_applicable: Messages.MSG_INVALID_DATA,
-  bank_account_required: Messages.MSG_INVALID_DATA,
-  invalid_paid_amount: Messages.MSG_INVALID_DATA,
+  payment_not_applicable: "Payments can only be recorded for purchased or opening-balance assets.",
+  bank_account_required: "Select a bank/cash account (linked to the Chart of Accounts) to record this payment.",
+  invalid_paid_amount: "Paid amount is not valid: for a Partial payment it must be more than zero and less than the total; for Cleared it must cover the full total.",
 };
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || !req.body.categoryId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name], ["categoryId", !req.body.categoryId]]));
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
@@ -106,7 +106,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 const assign = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.employeeId) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["employeeId", !req.body.employeeId]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
@@ -184,7 +184,7 @@ const updateInsurance = async (req: Request, res: Response): Promise<Response> =
 const transferLocation = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.location) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["location", !req.body.location]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
@@ -202,7 +202,7 @@ const transferLocation = async (req: Request, res: Response): Promise<Response> 
 const addDocument = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["name", !req.body.name]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
@@ -299,7 +299,7 @@ const postAppreciation = async (req: Request, res: Response): Promise<Response> 
 const addPayment = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.date || !req.body.amount) {
-      return res.json(error(Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+      return res.json(missingError([["date", !req.body.date], ["amount", !req.body.amount]]));
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
