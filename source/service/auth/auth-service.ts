@@ -7,7 +7,8 @@ import { mapDbToDto } from "../../utility/mapper/account/account-mapper";
 import { HelperFunctions } from "../../utility/helper/helper-function";
 import * as Enums from "../../utility/helper/constants/enum";
 import { Messages } from "../../utility/helper/constants/message";
-import { syncExpiredStatus } from "../../utility/helper/payment-expiry";
+import { syncExpiredStatus, parentAdminInactive } from "../../utility/helper/payment-expiry";
+import { newAuthTime } from "../../utility/helper/session";
 import { getTenantThemeColor } from "../account/account-service";
 import { agenda } from "../../config/agenda";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
@@ -121,7 +122,7 @@ const login = async (
   // it's visible to whoever manages them without a separate check.
   await syncExpiredStatus(account);
 
-  if (account.status !== Enums.AccountStatus.active) {
+  if (account.status !== Enums.AccountStatus.active || (await parentAdminInactive(account))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -138,6 +139,7 @@ const login = async (
     id: account._id,
     role: account.role,
     adminId: account.adminId || null,
+    authTime: newAuthTime(),
   });
 
   const accountDtoResult = applyOwnerIdentity(await toSessionAccount(account), account);
@@ -203,7 +205,7 @@ const loginAsSubUser = async (
   }
 
   await syncExpiredStatus(parent);
-  if (parent.status !== Enums.AccountStatus.active) {
+  if (parent.status !== Enums.AccountStatus.active || (await parentAdminInactive(parent))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -226,6 +228,7 @@ const loginAsSubUser = async (
     sub: String(user._id),
     isSubUser: true,
     employeeId: user.employeeId ? String(user.employeeId) : null,
+    authTime: newAuthTime(),
   });
 
   // Identity is the sub-user's; tenant/branding stays the parent Account.
@@ -245,7 +248,7 @@ const getSession = async (user: RequestUser): Promise<LoginResult> => {
   }
 
   await syncExpiredStatus(account);
-  if (account.status !== Enums.AccountStatus.active) {
+  if (account.status !== Enums.AccountStatus.active || (await parentAdminInactive(account))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -372,9 +375,25 @@ const resetPasswordWithOtp = async (
 
   account.password = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
   account.failed_attempts = 0;
+  // A reset password must end every session opened with the old one.
+  account.sessionsValidAfter = new Date();
   await account.save();
 
   return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_PASSWORD_RESET_SUCCESS };
 };
 
-export { login, getSession, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };
+/**
+ * Server-side logout: every session of this principal (owner Account, or
+ * the sub-user) that started before now is refused from here on. The JWT
+ * itself can't be recalled, so this is what makes logout actually end it.
+ */
+const endSessions = async (user: RequestUser): Promise<void> => {
+  const now = new Date();
+  if (user.isSubUser && user.sub) {
+    await userModel.updateOne({ _id: user.sub }, { $set: { sessionsValidAfter: now } });
+    return;
+  }
+  await AccountModel.updateOne({ _id: user.id }, { $set: { sessionsValidAfter: now } });
+};
+
+export { endSessions, login, getSession, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };

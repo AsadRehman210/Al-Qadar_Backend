@@ -5,6 +5,7 @@ import {
   requestPasswordResetOtp,
   verifyPasswordResetOtp,
   resetPasswordWithOtp,
+  endSessions,
 } from "../../service/auth/auth-service";
 import { RequestUser } from "../../utility/helper/tenant-scope";
 import { success, error, missingError } from "../../utility/helper/common";
@@ -46,8 +47,9 @@ const me = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-const logout = async (_req: Request, res: Response): Promise<Response> => {
+const logout = async (req: Request, res: Response): Promise<Response> => {
   try {
+    await endSessions(req.user as RequestUser);
     return res.json(success(Messages.MSG_LOGOUT_SUCCESS, Enums.ErrorCode.success));
   } catch (err: any) {
     return res.json(error(Messages.MSG_LOGOUT_FAILED, Enums.ErrorCode.exception, err.message));

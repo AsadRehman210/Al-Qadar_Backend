@@ -54,6 +54,9 @@ export interface IAccountModel extends Document {
   failed_attempts?: number | null;
   lock_until?: Date | null;
   last_login?: Date | null;
+  // Tokens issued (authTime) before this moment are refused — set on
+  // logout and on any password change, so old sessions end at once.
+  sessionsValidAfter?: Date | null;
   // Meaningful only for role: merchant — when their current payment/subscription
   // period ends. See utility/helper/payment-expiry.ts for the enforcement.
   portalExpiryDate?: Date | null;
@@ -179,6 +182,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       default: null,
     },
     last_login: {
+      type: Date,
+      default: null,
+    },
+    sessionsValidAfter: {
       type: Date,
       default: null,
     },

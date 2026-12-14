@@ -4,7 +4,8 @@ import * as messages from '../source/utility/helper/constants/message';
 import * as Enums from '../source/utility/helper/constants/enum';
 import { AccountModel } from '../source/model/account/account-model';
 import { userModel } from '../source/model/user/user-model';
-import { syncExpiredStatus } from '../source/utility/helper/payment-expiry';
+import { syncExpiredStatus, parentAdminInactive } from '../source/utility/helper/payment-expiry';
+import { sessionTooOld, revokedBy } from '../source/utility/helper/session';
 import { resolveActorId } from '../source/utility/helper/tenant-scope';
 import { runWithActor } from '../source/utility/helper/audit';
 
@@ -47,11 +48,31 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
             res.json(error(messages.Messages.MSG_TOKEN_INVALID, Enums.ErrorCode.token_invalid));
             return;
         }
+        // Absolute session lifetime: the token is re-issued on every response,
+        // so without this a session that keeps being used never ends.
+        if (sessionTooOld(decoded)) {
+            res.json(error(messages.Messages.MSG_TOKEN_EXPIRED, Enums.ErrorCode.token_invalid));
+            return;
+        }
+        // Logout / password change ends every session started before it.
+        if (!decoded.isSubUser && revokedBy(account, decoded)) {
+            res.json(error(messages.Messages.MSG_TOKEN_EXPIRED, Enums.ErrorCode.token_invalid));
+            return;
+        }
         await syncExpiredStatus(account);
         if (account.status !== Enums.AccountStatus.active) {
             res.json(error(messages.Messages.MSG_USER_DEACTIVATED, Enums.ErrorCode.de_active));
             return;
         }
+        // A Merchant is blocked while its parent Admin is inactive/expired.
+        if (await parentAdminInactive(account)) {
+            res.json(error(messages.Messages.MSG_USER_DEACTIVATED, Enums.ErrorCode.de_active));
+            return;
+        }
+        // Tenant parent comes from the live Account, never the token: a
+        // Merchant re-linked to another Admin (or unlinked) must tag new
+        // records with its CURRENT Admin, not the one it had at login.
+        decoded.adminId = account.adminId ? String(account.adminId) : null;
 
         // First-login setup gate: an Admin/Merchant whose setup isn't done can
         // only reach login/session, the setup endpoints and the lookup lists
@@ -75,6 +96,10 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
                 .populate({ path: 'roleId', select: 'permissions status' });
             if (!subUser || subUser.status !== 'active') {
                 res.json(error(messages.Messages.MSG_USER_DEACTIVATED, Enums.ErrorCode.de_active));
+                return;
+            }
+            if (revokedBy(subUser, decoded)) {
+                res.json(error(messages.Messages.MSG_TOKEN_EXPIRED, Enums.ErrorCode.token_invalid));
                 return;
             }
             const role = subUser.roleId as any;

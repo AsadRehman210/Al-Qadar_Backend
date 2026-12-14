@@ -284,6 +284,14 @@ export const permissionForRoute = (method: string, path: string): string | null 
     return group.approve;
   }
 
+  // Steps that move money (process / mark-paid / reverse) need the module's
+  // `.process` key when it has one (Payroll Runs) — before, they fell
+  // through to `.edit`, so the "Process Payroll" permission gated nothing.
+  const isProcessPath = /\/(process|mark-paid|reverse)(\/|$)/.test(path);
+  if (isProcessPath && method.toUpperCase() === "PATCH" && group.process) {
+    return group.process;
+  }
+
   const action = entry.viewOnly ? "view" : METHOD_ACTION[method.toUpperCase()] || "view";
   return group[action] || group.view || null;
 };

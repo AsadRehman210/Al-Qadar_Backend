@@ -37,6 +37,7 @@ import { Messages } from "./source/utility/helper/constants/message";
 import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
 import { dbReady } from "./source/config/database";
+import { transactionsSupported } from "./source/utility/helper/transaction";
 import { ensureDefaultBankAccountsForAllTenants } from "./source/service/finance/bank-account-service";
 import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
@@ -155,6 +156,19 @@ HelperFunctions.registerEmailJobs();
 registerArchiveJob();
 // Every tenant's default Cash on Hand / Bank - Main gets its Bank & Cash
 // record (idempotent upsert) so it shows there with its real balance.
+// Payroll, invoices, stock and ledger writes are only all-or-nothing on a
+// replica set. Say so loudly at startup instead of one quiet warning on the
+// first write — in production this must be fixed in the database setup.
+dbReady
+  .then(() => transactionsSupported())
+  .then((ok) => {
+    if (ok) return;
+    const msg =
+      "[db] MongoDB is NOT a replica set — multi-step writes (payroll, invoices, stock, journals) run WITHOUT transactions and can be left half-done on a failure. Run MongoDB as a replica set (a single-node one is enough).";
+    if (process.env.PRODUCTION === "TRUE") console.error(`\n!!!!! ${msg}\n`);
+    else console.warn(msg);
+  })
+  .catch(() => undefined);
 dbReady
   .then(() => ensureDefaultBankAccountsForAllTenants())
   .catch((err) => console.error("[bank] default accounts check failed:", err?.message || err));

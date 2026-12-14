@@ -4,6 +4,7 @@ import { success, error, pagination, missingError } from "../../utility/helper/c
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { credentialsError } from "../../utility/helper/credentials";
+import { ESCALATION_MESSAGE, canAssignRole, canManageUser } from "../../utility/helper/delegation-guard";
 import { resolveTenantScope, buildOwnerScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
@@ -11,6 +12,9 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const credErr = credentialsError(req.body);
     if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const user = req.user as RequestUser;
+    if (!(await canAssignRole(user, req.body?.roleId))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const scope = resolveTenantScope(user, req.body);
     const result = await userService.create(req.body, scope, user.id);
 
@@ -85,6 +89,12 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
+    if (!(await canManageUser(user, req.params.id))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
+    if (req.body?.roleId !== undefined && !(await canAssignRole(user, req.body.roleId))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const result = await userService.update(req.params.id, req.body, buildOwnerScopeFilter(user));
 
     if (result.errorCode === "not_found") {
@@ -117,6 +127,9 @@ const changeStatus = (status: "active" | "inactive") => async (req: Request, res
     if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
+    if (!(await canManageUser(user, req.params.id))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const result = await userService.setStatus(req.params.id, buildOwnerScopeFilter(user), status);
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
@@ -132,6 +145,9 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (!(await canManageUser(user, req.params.id))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
     }
     const result = await userService.deleteByID(req.params.id, buildOwnerScopeFilter(user));
     if (result.errorCode === "not_found") {

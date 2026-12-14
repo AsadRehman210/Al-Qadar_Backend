@@ -1,4 +1,4 @@
-import { IAccountModel } from "../../model/account/account-model";
+import { AccountModel, IAccountModel } from "../../model/account/account-model";
 import { AccountRole, AccountStatus } from "./constants/enum";
 
 // The stored date is a UTC calendar-day boundary (e.g. "2027-08-26" ->
@@ -82,4 +82,20 @@ export const extendExpiry = (currentExpiry: Date | null | undefined, months: num
   const next = new Date(base);
   next.setMonth(next.getMonth() + months);
   return next;
+};
+
+/**
+ * A Merchant under an Admin is only usable while that Admin is: when the
+ * parent Admin is deactivated or its own portal access has expired, the
+ * Merchant (and its sub-users) are blocked too. The Merchant's own status is
+ * left untouched, so it works again as soon as the Admin is active again.
+ */
+export const parentAdminInactive = async (
+  account: Pick<IAccountModel, "role" | "adminId">
+): Promise<boolean> => {
+  if (account.role !== AccountRole.merchant || !account.adminId) return false;
+  const parent = await AccountModel.findById(account.adminId);
+  if (!parent) return true;
+  await syncExpiredStatus(parent);
+  return parent.status !== AccountStatus.active;
 };
