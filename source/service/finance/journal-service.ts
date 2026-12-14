@@ -10,6 +10,7 @@ import { journalEntryDto } from "../../utility/dtos/finance/journal-entry-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/journal-entry-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
+import { invalid } from "../../utility/helper/input-guard";
 
 interface JournalLineInput {
   accountId: string;
@@ -23,6 +24,8 @@ interface CreateJournalEntryInput {
   date: Date;
   memo?: string;
   lines: JournalLineInput[];
+  isManual?: boolean;
+  reversalOfId?: string | null;
 }
 
 interface PostAutoJournalInput {
@@ -86,6 +89,8 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
     date: input.date,
     memo: input.memo || null,
     status: "Posted",
+    isManual: Boolean(input.isManual),
+    reversalOfId: input.reversalOfId || null,
     lines: input.lines.map((line) => ({
       accountId: line.accountId,
       debit: line.debit,
@@ -257,4 +262,56 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<journal
   return data ? mapDbToDto(data) : null;
 };
 
-export { createJournalEntry, postAutoJournal, postMultiLineJournal, getAll, get };
+/**
+ * Posts the mirror image of a journal (every debit becomes a credit) dated
+ * `date`, and links the two. Used to void a Business Expense / Income Entry
+ * and to reverse a manual journal — the original stays on record.
+ */
+const postReversal = async (
+  journalId: unknown,
+  tenant: TenantScope,
+  createdBy: string,
+  date: Date,
+  memo: string
+) =>
+  runInTransaction(async () => {
+    const original = await JournalEntryModel.findOne({
+      _id: journalId,
+      adminId: tenant.adminId,
+      merchantId: tenant.merchantId,
+    });
+    if (!original) invalid("The journal entry behind this record was not found.");
+    if (original!.reversedById) invalid("This journal entry has already been reversed.");
+    if (original!.reversalOfId) invalid("A reversal entry can't itself be reversed.");
+    const reversal = await createJournalEntry({
+      tenant,
+      createdBy,
+      date,
+      memo,
+      reversalOfId: String(original!._id),
+      lines: (original!.lines || []).map((l) => ({
+        accountId: String(l.accountId),
+        debit: Number(l.credit) || 0,
+        credit: Number(l.debit) || 0,
+      })),
+    });
+    original!.reversedById = reversal._id as any;
+    await original!.save();
+    return reversal;
+  });
+
+/** Reverses a manual journal entry (Journal Entries screen only). */
+const reverseManual = async (id: string, filter: Record<string, unknown>, actor: string) => {
+  const journal = await JournalEntryModel.findOne({ _id: id, ...filter }).lean();
+  if (!journal) return null;
+  if (!journal.isManual) {
+    invalid("Only a manual journal entry can be reversed here. Correct a system entry from the document that created it.");
+  }
+  const tenant: TenantScope = {
+    adminId: journal.adminId ? String(journal.adminId) : null,
+    merchantId: journal.merchantId ? String(journal.merchantId) : null,
+  };
+  return postReversal(journal._id, tenant, actor, new Date(), `Reversal of ${journal.journalNo}${journal.memo ? ` — ${journal.memo}` : ""}`);
+};
+
+export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get };

@@ -11,6 +11,9 @@ export interface journalEntryDto {
   journalNo?: string | null;
   date?: Date | null;
   memo?: string | null;
+  isManual?: boolean;
+  reversalOfId?: string | null;
+  reversedById?: string | null;
   status?: string | null;
   lines: journalLineDto[];
   totalDebit: number;

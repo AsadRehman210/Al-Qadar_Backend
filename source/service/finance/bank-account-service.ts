@@ -11,6 +11,7 @@ import { bankAccountDto } from "../../utility/dtos/finance/bank-account-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/bank-account-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { createJournalEntry } from "./journal-service";
+import { assertPostableAccounts } from "../../utility/helper/control-accounts";
 
 export interface BankAccountListOptions {
   search?: string;
@@ -218,6 +219,9 @@ const postEntry = async (
   if (!bankAccount) {
     return { errorCode: "not_found" };
   }
+  if (bankAccount.status && bankAccount.status !== "Active") {
+    invalid(`${bankAccount.name || "This account"} is inactive.`);
+  }
   const bankChartAccountId = String(bankAccount.chartAccountId);
 
   // Transfer: money moves from this account to another bank/cash account.
@@ -240,6 +244,9 @@ const postEntry = async (
   } else {
     await assertInTenant(ChartOfAccountModel, contraAccountId, scope, "Contra account");
     if (String(contraAccountId) === bankChartAccountId) invalid("The contra account can't be this same account.");
+    // No deposits/withdrawals straight into a sub-ledger account (AR, AP,
+    // stock, loans, assets, PF) — those move only through their module.
+    await assertPostableAccounts([contraAccountId], scope);
   }
 
   const isInflow = input.type === "deposit";

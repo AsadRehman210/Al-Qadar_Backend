@@ -6,6 +6,10 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { chartOfAccountDto } from "../../utility/dtos/finance/chart-of-account-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/chart-of-account-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { invalid, accountBalance } from "../../utility/helper/input-guard";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
+
+const SYSTEM_CODES = new Set(DEFAULT_CHART_OF_ACCOUNTS.map((a) => a.code));
 
 // Called once, right after an Admin or Merchant account is created, so Loan/
 // Expense/Provident Fund postings always have a valid target account.
@@ -62,6 +66,21 @@ const create = async (
   }).select("_id").lean();
   if (existing) {
     return { errorCode: "duplicate_entry", result: null };
+  }
+  // A parent must be this tenant's own top-level account of the same type
+  // (Expense under Expense…), so reports never roll an account up into the
+  // wrong section and no account can end up as its own ancestor.
+  if (data.parentId) {
+    const parent = await ChartOfAccountModel.findOne({
+      _id: data.parentId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+    })
+      .select("type parentId")
+      .lean();
+    if (!parent) invalid("Parent account not found.");
+    if (parent!.type !== data.type) invalid("The parent account must be of the same type.");
+    if (parent!.parentId) invalid("Choose a top-level account as the parent.");
   }
 
   const account = await ChartOfAccountModel.create({
@@ -127,6 +146,24 @@ const update = async (
   const updatePayload: Record<string, unknown> = {};
   if (data.name) updatePayload.name = data.name;
   if (data.status) updatePayload.status = data.status;
+
+  if (data.status && data.status !== "Active") {
+    const account = await ChartOfAccountModel.findOne({ _id: id, ...filter }).lean();
+    if (!account) return { errorCode: "not_found", result: null };
+    // System accounts are posted to automatically (sales, payroll, loans…);
+    // an account still holding a balance or backing a bank account would
+    // leave money nobody can see or move.
+    if (SYSTEM_CODES.has(String(account.code))) {
+      invalid(`${account.code} ${account.name} is a system account and can't be deactivated.`);
+    }
+    const scope = { adminId: account.adminId ? String(account.adminId) : null, merchantId: account.merchantId ? String(account.merchantId) : null };
+    if (Math.abs(await accountBalance(account._id, scope)) > 0.005) {
+      invalid(`${account.code} ${account.name} still has a balance. Move it to another account before deactivating.`);
+    }
+    if (await BankAccountModel.exists({ chartAccountId: account._id, status: "Active" })) {
+      invalid(`${account.code} ${account.name} belongs to an active bank/cash account. Deactivate that account instead.`);
+    }
+  }
 
   const updated = await ChartOfAccountModel.findOneAndUpdate(
     { _id: id, ...filter },

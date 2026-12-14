@@ -11,6 +11,8 @@ export interface incomeEntryDto {
   revenueAccountCode?: string | null;
   revenueAccountName?: string | null;
   journalEntryId?: string | null;
+  status?: string | null;
+  voidedAt?: Date | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

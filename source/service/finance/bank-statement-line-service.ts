@@ -2,6 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { BankStatementLineModel } from "../../model/finance/bank-statement-line-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
+import { invalid, notInFuture } from "../../utility/helper/input-guard";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { bankStatementLineDto } from "../../utility/dtos/finance/bank-statement-line-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/bank-statement-line-mapper";
@@ -37,6 +38,10 @@ const create = async (
   if (!bankAccount) {
     return { errorCode: "not_found", result: null };
   }
+  if (!data.date || isNaN(new Date(data.date).getTime())) invalid("Statement date is required.");
+  notInFuture(data.date, "Statement date");
+  const amount = Number(data.amount);
+  if (!Number.isFinite(amount) || Math.abs(amount) < 0.005) invalid("Amount must be a non-zero number.");
 
   const line = await BankStatementLineModel.create({
     bankAccountId: bankAccount._id,
@@ -89,6 +94,23 @@ const match = async (
   if (!ledgerLine) {
     return { errorCode: "not_found", result: null };
   }
+  const statementLine = await BankStatementLineModel.findOne({ _id: id, ...filter }).lean();
+  if (!statementLine) {
+    return { errorCode: "not_found", result: null };
+  }
+  // A statement line can only be ticked off against a ledger line of the
+  // same bank account, for the same amount (deposit = debit, payment =
+  // credit), that no other statement line has already claimed.
+  const bank = await BankAccountModel.findById(statementLine.bankAccountId).select("chartAccountId").lean();
+  if (!bank || String(bank.chartAccountId) !== String(ledgerLine.accountId)) {
+    invalid("That ledger line belongs to a different account than this bank statement.");
+  }
+  const ledgerAmount = Math.round(((ledgerLine.debit || 0) - (ledgerLine.credit || 0)) * 100);
+  if (ledgerAmount !== Math.round((Number(statementLine.amount) || 0) * 100)) {
+    invalid("The ledger line's amount doesn't match this statement line.");
+  }
+  const taken = await BankStatementLineModel.exists({ matchedLedgerLineId: ledgerLineId, _id: { $ne: id } });
+  if (taken) invalid("That ledger line is already matched to another statement line.");
 
   const updated = await BankStatementLineModel.findOneAndUpdate(
     { _id: id, ...filter },

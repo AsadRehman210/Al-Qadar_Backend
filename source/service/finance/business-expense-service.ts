@@ -8,7 +8,9 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { businessExpenseDto } from "../../utility/dtos/finance/business-expense-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/business-expense-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
-import { createJournalEntry } from "./journal-service";
+import { createJournalEntry, postReversal } from "./journal-service";
+import { assertPostableAccounts } from "../../utility/helper/control-accounts";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface BusinessExpenseListOptions {
   search?: string;
@@ -42,6 +44,7 @@ const create = async (
   positive(data.amount, "Amount");
   notInFuture(data.date, "Date");
   await assertAccountType(data.expenseAccountId, scope, ["Expense"], "Expense account");
+  await assertPostableAccounts([data.expenseAccountId], scope);
   const bankAccount = await BankAccountModel.findOne({
     _id: data.bankAccountId,
     adminId: scope.adminId,
@@ -49,6 +52,9 @@ const create = async (
   }).lean();
   if (!bankAccount) {
     return { errorCode: "not_found", result: null };
+  }
+  if (bankAccount.status && bankAccount.status !== "Active") {
+    invalid(`${bankAccount.name || "This bank/cash account"} is inactive. Choose an active account.`);
   }
   // No overdraft: neither a cash nor a bank account may go below zero.
   await assertBankFunds(bankAccount, Number(data.amount), scope);
@@ -122,10 +128,42 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<busines
 
 // Every write path is one all-or-nothing transaction (document + journal +
 // related records commit together or not at all); a non-"success" result rolls back.
+/**
+ * Voids a posted entry: posts the exact opposite journal (dated today) and
+ * marks the record Voided. The original and its journal stay on record.
+ */
+const voidEntry = async (id: string, filter: Record<string, unknown>, actor: string): Promise<BusinessExpenseResult> => {
+  const entry = await BusinessExpenseModel.findOne({ _id: id, ...filter });
+  if (!entry) return { errorCode: "not_found", result: null };
+  if (entry.status === "Voided") invalid("This entry is already voided.");
+  if (!entry.journalEntryId) invalid("This entry has no journal to reverse.");
+  const scope: TenantScope = {
+    adminId: entry.adminId ? String(entry.adminId) : null,
+    merchantId: entry.merchantId ? String(entry.merchantId) : null,
+  };
+  const reversal = await postReversal(
+    entry.journalEntryId,
+    scope,
+    actor,
+    new Date(),
+    `Void — ${entry.description || (entry as any).category || "Business expense"}`
+  );
+  entry.status = "Voided";
+  entry.voidedAt = new Date();
+  entry.voidedBy = actor as any;
+  entry.voidJournalEntryId = reversal._id as any;
+  await entry.save();
+  await entry.populate("bankAccountId", "name");
+  await entry.populate("expenseAccountId", "code name");
+  return { errorCode: "success", result: mapDbToDto(entry) };
+};
+
 const createTx = transactional(create);
+const voidEntryTx = transactional(voidEntry);
 
 export {
   createTx as create,
+  voidEntryTx as voidEntry,
   getAll,
   get,
 };
