@@ -9,6 +9,8 @@ import { SalaryModel } from "../../model/salary/salary-model";
 import { loanDto } from "../../utility/dtos/loan/loan-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/loan/loan-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
+import { invalid } from "../../utility/helper/input-guard";
 import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { buildExactFilters, buildEmployeeOwnedSearch } from "../../utility/helper/list-query";
@@ -330,6 +332,36 @@ const completeIfAllPaid = async (loanId: unknown): Promise<ILoanModel | null> =>
   return done || LoanModel.findById(loanId);
 };
 
+const OPEN_PAYROLL_STATUSES = ["Draft", "Pending Approval", "Approved", "Processing"];
+
+/**
+ * An unpaid payroll run that will withhold this loan's installment from
+ * salary. Collecting the same installment by hand (or pre-closing the loan)
+ * meanwhile charged the employee twice — once in cash, once from salary —
+ * with the extra parked in 2160 and no way to give it back. Returns the
+ * run's number, or null when no open run holds it.
+ */
+const openPayrollHolding = async (loan: ILoanModel, installmentNo?: number): Promise<string | null> => {
+  const run = await PayrollRunModel.findOne({
+    adminId: loan.adminId,
+    merchantId: loan.merchantId,
+    isDeleted: { $ne: true },
+    status: { $in: OPEN_PAYROLL_STATUSES },
+    $or: [
+      {
+        "employees.loanInstallments": {
+          $elemMatch: { loanId: loan._id, ...(installmentNo ? { installmentNo } : {}) },
+        },
+      },
+      // Lines computed before installments were tracked per line.
+      { employees: { $elemMatch: { employeeId: loan.employeeId, loanDeduction: { $gt: 0 }, "loanInstallments.0": { $exists: false } } } },
+    ],
+  })
+    .select("runNumber month")
+    .lean();
+  return run ? `${run.runNumber || ""} (${run.month || ""})` : null;
+};
+
 const recordRepayment = async (
   id: string,
   installmentNo: number,
@@ -343,6 +375,10 @@ const recordRepayment = async (
   const installment = (loan.emiSchedule || []).find((row) => row.installmentNo === installmentNo);
   if (!installment) return { errorCode: "installment_not_found", result: null };
   if (installment.paid) return { errorCode: "installment_already_paid", result: null };
+  const heldBy = await openPayrollHolding(loan, installmentNo);
+  if (heldBy) {
+    invalid(`Installment ${installmentNo} will be deducted from salary in payroll run ${heldBy}. Recompute that employee's line (or cancel the run) before collecting it by hand.`);
+  }
 
   const paid = await payInstallment(loan._id, installmentNo, new Date());
   if (!paid) {
@@ -380,20 +416,31 @@ const preClose = async (
   id: string,
   filter: Record<string, unknown>,
   actorId: string,
-  requestedAmount?: number
+  requestedAmount?: number,
+  canWaive = true
 ): Promise<LoanResult> => {
   const loan = await findLoan(id, filter);
   if (!loan) return { errorCode: "not_found", result: null };
   if (loan.status !== "Ongoing") return { errorCode: "invalid_status", result: null };
+  const heldBy = await openPayrollHolding(loan);
+  if (heldBy) {
+    invalid(`An installment of this loan is in payroll run ${heldBy}. Recompute that employee's line (or cancel the run) before pre-closing the loan.`);
+  }
 
   const schedule = loan.emiSchedule || [];
   const unpaid = schedule.filter((row) => !row.paid);
   const remainingBalance = Math.round(unpaid.reduce((sum, row) => sum + (row.emiAmount || 0), 0) * 100) / 100;
   const remainingPrincipal = Math.round(unpaid.reduce((sum, row) => sum + splitInstallment(row).principal, 0) * 100) / 100;
-  const settleAmount =
-    typeof requestedAmount === "number" && requestedAmount > 0 && requestedAmount <= remainingBalance
-      ? requestedAmount
-      : remainingBalance;
+  // A bad amount is refused, not silently swapped for the full balance; a
+  // settlement below the balance waives money and needs approval rights.
+  if (requestedAmount !== undefined) {
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) invalid("Pre-closure amount must be greater than 0.");
+    if (requestedAmount > remainingBalance + 0.005) invalid(`Pre-closure amount can't be more than the remaining balance (${remainingBalance}).`);
+    if (requestedAmount < remainingBalance - 0.005 && !canWaive) {
+      invalid("Settling for less than the remaining balance writes off part of the loan — your role needs the \"loan.approve\" permission.");
+    }
+  }
+  const settleAmount = requestedAmount !== undefined ? r2(Math.min(requestedAmount, remainingBalance)) : remainingBalance;
 
   const today = new Date();
   const closedSchedule = schedule.map((row) => {

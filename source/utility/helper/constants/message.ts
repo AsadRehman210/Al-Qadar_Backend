@@ -135,7 +135,7 @@ export const Messages = {
     MSG_PF_COVERED_BY_PAYROLL:"A payroll run for this month already includes this employee — PF is posted by that run.",
     MSG_PF_ZERO_CONTRIBUTION:"This employee's salary has no PF amount for this month, so there is nothing to post.",
     MSG_PF_ACCOUNT_NOT_EXIST:"Provident Fund account not found for this employee.",
-    MSG_PF_INSUFFICIENT_BALANCE:"The requested withdrawal amount exceeds the available Provident Fund balance.",
+    MSG_PF_INSUFFICIENT_BALANCE:"The requested withdrawal amount exceeds the withdrawable Provident Fund balance (the employer share counts only once vesting is complete).",
     MSG_INVALID_PF_WITHDRAWAL_STATUS:"This action is not valid for the withdrawal's current status.",
     MSG_POLICY_IS_HISTORICAL:"This policy has been superseded and can no longer be edited.",
     MSG_LEAVE_TYPE_NOT_EXIST:"Leave type does not exist or is inactive.",

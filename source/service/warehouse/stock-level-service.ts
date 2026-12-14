@@ -1,3 +1,4 @@
+import { invalid } from "../../utility/helper/input-guard";
 import mongoose from "mongoose";
 import { StockLevelModel } from "../../model/warehouse/stock-level-model";
 import { StockAdjustmentModel, StockAdjustmentType } from "../../model/warehouse/stock-adjustment-model";
@@ -76,7 +77,17 @@ const adjustStock = async (
   const before = level?.qty || 0;
   let after: number;
   if (type === "add") after = before + amount;
-  else if (type === "subtract") after = Math.max(0, before - amount);
+  else if (type === "subtract") {
+    // Taking out more than the warehouse holds used to be clamped to 0 in
+    // silence — the movement then recorded a qty that never existed and
+    // the books (COGS, batches) disagreed with the shelf. Refuse instead;
+    // every caller checks availability first, so this only fires on a
+    // race or a bad manual adjustment.
+    if (amount - before > 1e-6) {
+      invalid(`Cannot remove ${amount}: only ${before} in stock in this warehouse.`);
+    }
+    after = Math.max(0, before - amount);
+  }
   else after = amount; // "set"
 
   if (level) {

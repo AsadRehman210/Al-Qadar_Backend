@@ -7,6 +7,10 @@ import { SupplierModel } from "../../model/purchase/supplier-model";
 import { TenantScope, RequestUser } from "../../utility/helper/tenant-scope";
 import { AccountRole } from "../../utility/helper/constants/enum";
 import * as purchaseInvoiceService from "../purchase/purchase-invoice-service";
+import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
+import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
+import { createJournalEntry } from "../finance/journal-service";
+import { ensureAccountsPayable } from "../../utility/helper/finance-accounts";
 
 export interface OpeningStockRowInput {
   sku?: unknown;
@@ -235,6 +239,39 @@ const getStatus = async (
   };
 };
 
+/**
+ * Opening stock was bought and paid for before the books started, so it is
+ * not owed to anyone. Receiving the import invoice posts Dr Inventory /
+ * Cr Accounts Payable; this moves that credit to opening equity (3000
+ * Retained Earnings, the same offset the setup opening balances use) and
+ * marks the invoice settled — otherwise every imported item showed up as a
+ * supplier payable, on top of any supplier opening balance.
+ */
+const settleOpeningInvoice = async (invoiceId: string, scope: TenantScope, actor: string, date: string): Promise<void> => {
+  const invoice = await PurchaseInvoiceModel.findById(invoiceId);
+  const total = Math.round((invoice?.total || 0) * 100) / 100;
+  if (!invoice || !(total > 0)) return;
+  const retained = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "3000" }).lean();
+  if (!retained) throw new Error("Chart of Accounts is missing code 3000 (Retained Earnings) for this tenant.");
+  const accountsPayable = await ensureAccountsPayable(scope, actor);
+  await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: new Date(date),
+    memo: `Opening stock ${invoice.invoiceNumber || ""} — opening balance, not payable`,
+    lines: [
+      { accountId: String(accountsPayable._id), debit: total, credit: 0 },
+      { accountId: String(retained._id), debit: 0, credit: total },
+    ],
+  });
+  invoice.paymentHistory = [
+    ...(invoice.paymentHistory || []),
+    { date: new Date(date), amount: total, method: "Opening balance", reference: "Opening stock — no payment due" },
+  ] as any;
+  invoice.paymentStatus = "Cleared";
+  await invoice.save();
+};
+
 const importRows = async (
   user: RequestUser,
   body: { rows?: OpeningStockRowInput[]; date?: string; adminId?: string; merchantId?: string },
@@ -380,6 +417,28 @@ const importRows = async (
     });
   }
 
+  // After an unlock the import can run again (e.g. for a new warehouse), but
+  // an item already brought in as opening stock in a warehouse must not be
+  // imported there twice — that doubled its stock and value.
+  const earlier = await PurchaseInvoiceModel.find({ ...tenantQuery(scope), notes: OPENING_NOTES })
+    .select("warehouseId products.variantId")
+    .lean();
+  const alreadyImported = new Set<string>();
+  for (const inv of earlier) {
+    for (const p of inv.products || []) alreadyImported.add(`${String(inv.warehouseId)}|${String(p.variantId)}`);
+  }
+  const repeated = prepared.filter((l) => alreadyImported.has(`${l.warehouseId}|${l.variantId}`));
+  if (repeated.length) {
+    return {
+      errorCode: "invalid",
+      result: empty,
+      errors: repeated.map((l) => ({
+        row: l.excelRow,
+        message: `SKU "${l.sku}" already has opening stock in warehouse "${l.warehouseCode}". Remove this row.`,
+      })),
+    };
+  }
+
   const groups = new Map<string, PreparedLine[]>();
   for (const line of prepared) {
     const key = `${line.supplierId}|${line.warehouseId}|${line.productType}`;
@@ -433,6 +492,7 @@ const importRows = async (
         errors: [{ row: first.excelRow, message: "Could not receive the opening purchase invoice." }],
       };
     }
+    await settleOpeningInvoice(invoiceId, scope, actor, invoiceDate);
     invoiceCount += 1;
   }
 

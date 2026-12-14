@@ -1,7 +1,7 @@
 import { attachApproverNames } from "../../utility/helper/approver-names";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { validateLines, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
+import { validateLines, notInFuture, assertAllInTenant, invalid } from "../../utility/helper/input-guard";
 import { StockTransferModel } from "../../model/warehouse/stock-transfer-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
@@ -187,7 +187,8 @@ const findShortages = async (
 const create = async (
   data: CreateStockTransferInput,
   scope: TenantScope,
-  createdBy: string
+  createdBy: string,
+  createdBySubUser: string | null = null
 ): Promise<StockTransferResult> => {
   validateLines(data.items as any);
   notInFuture(data.date, "Transfer date");
@@ -220,6 +221,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
+    createdBySubUser,
   });
   await populateAll(transfer);
   return { errorCode: "success", result: mapDbToDto(transfer) };
@@ -322,7 +324,8 @@ const deleteByID = async (
 const approve = async (
   id: string,
   filter: Record<string, unknown>,
-  approvedBy: string
+  approvedBy: string,
+  approvingSubUser: string | null = null
 ): Promise<StockTransferResult> => {
   const transfer = await StockTransferModel.findOne({ _id: id, ...filter });
   if (!transfer) {
@@ -330,6 +333,11 @@ const approve = async (
   }
   if (transfer.status !== "Pending") {
     return { errorCode: "invalid_status", result: null };
+  }
+  // Maker-checker: the staff member who raised a transfer cannot also be
+  // the one who moves the stock.
+  if (approvingSubUser && transfer.createdBySubUser && String(transfer.createdBySubUser) === String(approvingSubUser)) {
+    invalid("You cannot approve a stock transfer you created. Another authorised user must approve it.");
   }
 
   const scope: TenantScope = {

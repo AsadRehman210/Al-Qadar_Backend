@@ -155,8 +155,10 @@ const preClose = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const requestedAmount = typeof req.body?.preClosureAmount === "number" ? req.body.preClosureAmount : undefined;
-    const result = await loanService.preClose(req.params.id, filter, user.id, requestedAmount);
+    const raw = req.body?.preClosureAmount;
+    const requestedAmount = raw === undefined || raw === null || raw === "" ? undefined : Number(raw);
+    const canWaive = !user.isSubUser || (user.permissions || []).includes("loan.approve");
+    const result = await loanService.preClose(req.params.id, filter, user.id, requestedAmount, canWaive);
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

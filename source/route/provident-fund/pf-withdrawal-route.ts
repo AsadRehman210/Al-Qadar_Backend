@@ -11,6 +11,8 @@ import {
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
+import { requireNotOwnRequest } from "../../../middleware/approval-guard";
+import { PFWithdrawalModel } from "../../model/provident-fund/pf-withdrawal-model";
 
 const pfWithdrawalRoute = Router();
 
@@ -22,8 +24,8 @@ pfWithdrawalRoute
   .get("/", verifyToken, canRead, getWithdrawals)
   .get("/employee/:employeeId", verifyToken, canRead, getWithdrawalsByEmployee)
   .get("/:id", verifyToken, canRead, getWithdrawal)
-  .patch("/:id/approve", verifyToken, canWrite, approveWithdrawal)
-  .patch("/:id/reject", verifyToken, canWrite, rejectWithdrawal)
-  .patch("/:id/mark-paid", verifyToken, canWrite, markWithdrawalPaid);
+  .patch("/:id/approve", verifyToken, canWrite, requireNotOwnRequest(PFWithdrawalModel), approveWithdrawal)
+  .patch("/:id/reject", verifyToken, canWrite, requireNotOwnRequest(PFWithdrawalModel), rejectWithdrawal)
+  .patch("/:id/mark-paid", verifyToken, canWrite, requireNotOwnRequest(PFWithdrawalModel), markWithdrawalPaid);
 
 export default pfWithdrawalRoute;

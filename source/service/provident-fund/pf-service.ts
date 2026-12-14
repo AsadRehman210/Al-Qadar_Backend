@@ -171,9 +171,12 @@ const postContribution = async (
   const pfPercentage = salary.pf_percentage || policy.employeeRate || 0;
   const hasBasicOverride = data.basic !== undefined && data.basic !== null;
   const basic = hasBasicOverride ? Number(data.basic) || 0 : salary.basic;
-  const employeeContribution = hasBasicOverride
-    ? round2((basic * pfPercentage) / 100)
-    : round2(salary.deductions.provident_fund || 0);
+  // Same rule as payroll's computeLine: a PF % on the Salary is applied to
+  // basic; only a Salary with no % uses its fixed PF amount.
+  const employeeContribution =
+    hasBasicOverride || (salary.pf_percentage || 0) > 0
+      ? round2((basic * pfPercentage) / 100)
+      : round2(salary.deductions.provident_fund || 0);
   const employerContribution = round2(employeeContribution * (policy.employerContributionMultiplier ?? 1));
   const totalContribution = round2(employeeContribution + employerContribution);
   if (!(totalContribution > 0)) {
@@ -500,11 +503,15 @@ const applyWithdrawal = async (
     }
   }
 
-  const balance = account.currentBalance || 0;
-  if (data.amount <= 0 || data.amount > balance) {
+  // While still employed, only the VESTED part can be withdrawn — the same
+  // figure the exit settlement would pay today. Before, the whole balance
+  // (unvested employer share included) could be taken out ahead of a
+  // resignation, leaving nothing to forfeit.
+  const withdrawable = (await previewExitPayout(data.employeeId, new Date(), scope)).vestedPayout;
+  if (data.amount <= 0 || data.amount > withdrawable + 0.005) {
     return { errorCode: "insufficient_balance", result: null };
   }
-  if (data.type === "Full" && data.amount !== balance) {
+  if (data.type === "Full" && Math.abs(data.amount - withdrawable) > 0.005) {
     return { errorCode: "insufficient_balance", result: null };
   }
 
@@ -575,6 +582,12 @@ const markWithdrawalPaid = async (
   if (!claim.ok) return { errorCode: claim.reason, result: null };
   const withdrawal = claim.doc;
   const amount = withdrawal.amount || 0;
+  // Re-checked at payout: other withdrawals may have used the vested part since.
+  const withdrawableNow = (await previewExitPayout(String(withdrawal.employeeId), new Date(), tenantOfDoc(withdrawal))).vestedPayout;
+  if (amount > withdrawableNow + 0.005) {
+    await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });
+    return { errorCode: "insufficient_balance", result: null };
+  }
   const accountQuery = {
     employeeId: withdrawal.employeeId,
     adminId: withdrawal.adminId,
@@ -623,7 +636,10 @@ const getAccountByEmployee = async (
   filter: Record<string, unknown>
 ): Promise<pfAccountDto | null> => {
   const account = await PFAccountModel.findOne({ employeeId, ...filter }).lean();
-  return account ? mapAccountToDto(account) : null;
+  if (!account) return null;
+  const dto = mapAccountToDto(account);
+  dto.withdrawableBalance = (await previewExitPayout(employeeId, new Date(), tenantOfDoc(account))).vestedPayout;
+  return dto;
 };
 
 // Bulk list for the tenant — lets the frontend load every employee's PF

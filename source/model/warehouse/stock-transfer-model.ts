@@ -23,6 +23,9 @@ export interface IStockTransferModel extends Document {
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
+  // The sub-user (User) who created it, when one did — createdBy is the
+  // tenant Account. Used to stop that same person approving it.
+  createdBySubUser?: mongoose.Types.ObjectId | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
 }
@@ -49,6 +52,7 @@ const stockTransferSchema: Schema<IStockTransferModel> = new Schema(
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+    createdBySubUser: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   {
     timestamps: true,
