@@ -195,7 +195,10 @@ const update = async (
   if (data.phone !== undefined) payload.phone = data.phone || null;
   if (data.cnic !== undefined) payload.cnic = data.cnic || null;
   if (data.status !== undefined) payload.status = data.status;
-  if (data.password) payload.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+  if (data.password) {
+    payload.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+    payload.sessionsValidAfter = new Date(); // old sessions end with the old password
+  }
 
   if (data.roleId !== undefined) {
     if (!(await roleIsUsable(data.roleId, filter))) {

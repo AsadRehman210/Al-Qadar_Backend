@@ -5,6 +5,8 @@ export interface pfAccountDto {
   employeeCode?: string | null;
   pfAccountNo?: string | null;
   currentBalance?: number | null;
+  // What can be withdrawn today: the balance less any unvested employer share.
+  withdrawableBalance?: number | null;
   totalEmployeeContrib?: number | null;
   totalEmployerContrib?: number | null;
   totalWithdrawn?: number | null;

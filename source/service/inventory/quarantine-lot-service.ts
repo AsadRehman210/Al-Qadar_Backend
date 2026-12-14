@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { nextCode } from "../../utility/helper/sequence";
 import { QuarantineLotModel } from "../../model/inventory/quarantine-lot-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
@@ -94,7 +95,7 @@ const addLots = async (
       costPrice: line.costPrice || 0,
       unit: line.unit || null,
       expiryDate: line.expiryDate || null,
-      currency: meta.currency || "SAR",
+      currency: meta.currency || (await getTenantCurrency(scope)),
       adminId: scope.adminId,
       merchantId: scope.merchantId,
     });

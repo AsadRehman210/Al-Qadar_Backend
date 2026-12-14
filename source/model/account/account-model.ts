@@ -20,6 +20,10 @@ export interface IAccountModel extends Document {
   phone?: string | null;
   role?: AccountRole | null;
   status?: AccountStatus | null;
+  // True when a Super Admin explicitly deactivated this account. A payment
+  // only re-activates an account whose access lapsed through expiry, never
+  // one switched off on purpose — that needs an explicit activate.
+  manuallyDeactivated?: boolean | null;
   code?: string | null;
   companyName?: string | null;
   businessCategory?: string | null;
@@ -50,6 +54,9 @@ export interface IAccountModel extends Document {
   failed_attempts?: number | null;
   lock_until?: Date | null;
   last_login?: Date | null;
+  // Tokens issued (authTime) before this moment are refused — set on
+  // logout and on any password change, so old sessions end at once.
+  sessionsValidAfter?: Date | null;
   // Meaningful only for role: merchant — when their current payment/subscription
   // period ends. See utility/helper/payment-expiry.ts for the enforcement.
   portalExpiryDate?: Date | null;
@@ -103,6 +110,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       type: String,
       enum: Object.values(AccountStatus),
       default: AccountStatus.active,
+    },
+    manuallyDeactivated: {
+      type: Boolean,
+      default: false,
     },
     code: {
       type: String,
@@ -171,6 +182,10 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       default: null,
     },
     last_login: {
+      type: Date,
+      default: null,
+    },
+    sessionsValidAfter: {
       type: Date,
       default: null,
     },

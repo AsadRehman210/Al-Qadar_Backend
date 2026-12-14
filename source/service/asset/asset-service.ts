@@ -1,7 +1,8 @@
+import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { positive, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { positive, nonNegative, invalid, notInFuture } from "../../utility/helper/input-guard";
 import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -13,6 +14,8 @@ import { buildSearchCondition, buildExactFilters } from "../../utility/helper/li
 import { toDateOnly } from "../../utility/helper/date-only";
 import {
   suggestPeriodDepreciation,
+  computeMonthDepreciation,
+  inclusiveDays,
   yearMonthKey,
   toUtcDateOnly,
 } from "../../utility/helper/asset-depreciation";
@@ -253,7 +256,7 @@ const create = async (
     warrantyUntil: data.warrantyUntil ? toDateOnly(data.warrantyUntil) : null,
     currentValue,
     capitalizedAmount,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     status: data.status || "In storage",
     notes: data.notes || null,
     depreciationMethod:
@@ -781,7 +784,60 @@ interface DisposeAssetInput {
   method?: string;
   salePrice?: number;
   reason?: string;
+  // Where the sale proceeds land: a Bank & Cash record, or "Cash" / "Bank"
+  // for the default Cash on Hand / Bank - Main. Cash on Hand when omitted.
+  bankAccountId?: string;
+  receiptMethod?: string;
 }
+
+/**
+ * Depreciation the asset has earned since its last post, up to and
+ * including the disposal day (the month-end job only runs after a month
+ * closes). Posted before the disposal so its gain/loss is on the real
+ * carrying amount.
+ */
+const catchUpDepreciation = async (asset: any, disposalDate: Date, scope: TenantScope, actor: string): Promise<void> => {
+  const day = toUtcDateOnly(disposalDate);
+  const ym = yearMonthKey(day);
+  const snap = { ...(typeof asset.toObject === "function" ? asset.toObject() : asset) };
+  if (snap.lastDepreciationMonth === ym) snap.lastDepreciationMonth = null;
+  const full = computeMonthDepreciation(snap, ym);
+  if (full.skip || !full.amount || !full.periodStart || !full.periodEnd || !full.days) return;
+  if (day < full.periodStart) return;
+  const through = day < full.periodEnd ? day : full.periodEnd;
+  const days = inclusiveDays(full.periodStart, through);
+  const bookBefore = round2(asset.currentValue || 0);
+  const salvage = round2(asset.salvageValue || 0);
+  const amount = round2(Math.min(full.amount * (days / full.days), bookBefore - salvage));
+  if (!(amount >= 0.01)) return;
+
+  const depExpense = await ensureDepreciationExpense(scope, actor);
+  const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: through,
+    memo: `Depreciation to disposal ${asset.assetTag} — ${asset.name}`,
+    lines: [
+      { accountId: String(depExpense._id), debit: amount, credit: 0 },
+      { accountId: String(accumulatedDep._id), debit: 0, credit: amount },
+    ],
+  });
+  const bookAfter = round2(bookBefore - amount);
+  asset.postedDepreciationAmount = round2((asset.postedDepreciationAmount || 0) + amount);
+  asset.currentValue = bookAfter;
+  asset.lastDepreciationThrough = through as any;
+  asset.valuationHistory.unshift({
+    type: "depreciation",
+    amount,
+    date: through,
+    bookValueBefore: bookBefore,
+    bookValueAfter: bookAfter,
+    notes: "Depreciation up to the disposal date.",
+    journalEntryId: journal._id as any,
+    createdBy: actor as any,
+  });
+};
 
 const dispose = async (
   id: string,
@@ -801,7 +857,15 @@ const dispose = async (
     adminId: asset.adminId ? String(asset.adminId) : null,
     merchantId: asset.merchantId ? String(asset.merchantId) : null,
   };
+  if (data.date) notInFuture(data.date, "Disposal date");
   const disposalDate = data.date ? toDateOnly(data.date) : new Date();
+  if (asset.purchaseDate && toUtcDateOnly(disposalDate) < toUtcDateOnly(asset.purchaseDate)) {
+    invalid("Disposal date can't be before the purchase date.");
+  }
+  if (asset.lastDepreciationThrough && toUtcDateOnly(disposalDate) < toUtcDateOnly(asset.lastDepreciationThrough)) {
+    invalid("Disposal date can't be before the last depreciation already posted for this asset.");
+  }
+  await catchUpDepreciation(asset, disposalDate, scope, actor);
   const grossFa = round2(asset.capitalizedAmount || asset.purchaseCost || asset.currentValue || 0);
   const salePrice = round2(data.salePrice || 0);
   const bookValue = round2(asset.currentValue || 0);
@@ -817,8 +881,20 @@ const dispose = async (
       lines.push({ accountId: String(accumulatedDep._id), debit: accDep, credit: 0 });
     }
     if (salePrice > 0) {
-      const cash = await ensureCashOnHand(scope, actor);
-      lines.push({ accountId: String(cash._id), debit: salePrice, credit: 0 });
+      let proceedsAccountId: string;
+      if (data.bankAccountId) {
+        const bankAccount = await BankAccountModel.findOne({ _id: data.bankAccountId, ...inTenant(scope), status: "Active" }).lean();
+        if (!bankAccount?.chartAccountId) invalid("Choose an active bank or cash account for the sale proceeds.");
+        proceedsAccountId = String(bankAccount!.chartAccountId);
+      } else if (data.receiptMethod === "Bank") {
+        const bank = await ChartOfAccountModel.findOne({ ...inTenant(scope), code: "1010" }).lean();
+        if (!bank) throw new Error("Chart of Accounts is missing code 1010 for this tenant.");
+        proceedsAccountId = String(bank._id);
+      } else {
+        const cash = await ensureCashOnHand(scope, actor);
+        proceedsAccountId = String(cash._id);
+      }
+      lines.push({ accountId: proceedsAccountId, debit: salePrice, credit: 0 });
     }
     if (gain < 0) {
       const lossAccount = await ensureLossOnDisposal(scope, actor);
@@ -828,6 +904,22 @@ const dispose = async (
       lines.push({ accountId: String(gainAccount._id), debit: 0, credit: gain });
     }
     lines.push({ accountId: String(fixedAssets._id), debit: 0, credit: grossFa });
+
+    // The revaluation surplus this asset built up is realised on disposal:
+    // it moves from the Revaluation Reserve to Retained Earnings (IAS 16.41)
+    // instead of sitting in equity for an asset that no longer exists.
+    const surplus = round2(
+      (asset.valuationHistory || []).filter((v: any) => v.type === "appreciation").reduce((sum: number, v: any) => sum + (v.amount || 0), 0)
+    );
+    if (surplus > 0) {
+      const retained = await getRetainedEarnings(scope);
+      if (!retained) throw new Error("Chart of Accounts is missing code 3000 (Retained Earnings) for this tenant.");
+      const revaluation = await ensureRevaluationReserve(scope, actor);
+      lines.push(
+        { accountId: String(revaluation._id), debit: surplus, credit: 0 },
+        { accountId: String(retained._id), debit: 0, credit: surplus }
+      );
+    }
 
     const journal = await createJournalEntry({
       tenant: scope,
@@ -1044,6 +1136,7 @@ const postDepreciation = async (
     adminId: asset.adminId ? String(asset.adminId) : null,
     merchantId: asset.merchantId ? String(asset.merchantId) : null,
   };
+  if (data.date) notInFuture(data.date, "Depreciation date");
   const depExpense = await ensureDepreciationExpense(scope, actor);
   const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
   const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
@@ -1060,7 +1153,11 @@ const postDepreciation = async (
 
   asset.postedDepreciationAmount = round2((asset.postedDepreciationAmount || 0) + amount);
   asset.currentValue = bookAfter;
-  asset.lastDepreciationMonth = yearMonthKey(toUtcDateOnly(entryDate));
+  // lastDepreciationMonth is deliberately NOT set here: it is the auto job's
+  // "month done" marker, and setting it made the month-end run skip the
+  // whole month — the days after a mid-month manual post were never
+  // depreciated. lastDepreciationThrough (below) already stops the job from
+  // counting the days this post covered.
   // Manual post covers through the entry date so auto job does not double-count those days.
   const through = toUtcDateOnly(entryDate);
   if (
@@ -1110,6 +1207,7 @@ const postAppreciation = async (
   };
   const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
   const revaluation = await ensureRevaluationReserve(scope, actor);
+  if (data.date) notInFuture(data.date, "Appreciation date");
   const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
   const journal = await createJournalEntry({
     tenant: scope,

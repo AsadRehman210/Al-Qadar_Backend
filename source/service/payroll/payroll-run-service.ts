@@ -209,7 +209,10 @@ const computeLine = async (
       if (!isWorkingDay(employee, day, holidays)) continue;
       const rec = byDay.get(dateKey(day));
       if (!rec) {
-        absentDays += 1;
+        // Under an "Always Present" policy attendance isn't marked, so a
+        // day without a record is a worked day — only an explicit Absent
+        // or unpaid leave record deducts.
+        if (!rules.alwaysPresent) absentDays += 1;
         continue;
       }
       if (rec.status === "Absent") absentDays += 1;
@@ -284,9 +287,18 @@ const computeLine = async (
       .sort((p, q) => (p.installmentNo || 0) - (q.installmentNo || 0))[0];
     if (due) loanInstallments.push({ loanId: loan._id as mongoose.Types.ObjectId, installmentNo: due.installmentNo as number, amount: r2(due.emiAmount || 0) });
   }
+  // A loan installment that doesn't fit in this month's pay is deferred to
+  // a later run (it stays unpaid on the schedule) instead of making net pay
+  // negative — a negative line used to block the WHOLE payroll run, so one
+  // over-borrowed employee stopped everybody's salary.
+  const otherTotal = r2(pfEmployee + incomeTax + insurance + advance + attendanceDeduction + lateDeduction + otherDeductions);
+  loanInstallments.sort((p, q) => p.amount - q.amount);
+  while (loanInstallments.length && r2(grossEarnings - otherTotal - loanInstallments.reduce((s, i) => s + i.amount, 0)) < 0) {
+    loanInstallments.pop();
+  }
   const loanDeduction = r2(loanInstallments.reduce((s, i) => s + i.amount, 0));
 
-  const totalDeductions = r2(pfEmployee + incomeTax + insurance + loanDeduction + advance + attendanceDeduction + lateDeduction + otherDeductions);
+  const totalDeductions = r2(otherTotal + loanDeduction);
   const netPay = r2(grossEarnings - totalDeductions);
   const employerCost = r2(grossEarnings + pfEmployer);
 

@@ -3,11 +3,15 @@ import * as roleService from "../../service/role/role-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { ESCALATION_MESSAGE, canManageRole, exceedsOwnPermissions } from "../../utility/helper/delegation-guard";
 import { resolveTenantScope, buildOwnerScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
+    if (exceedsOwnPermissions(user, req.body?.permissions)) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const scope = resolveTenantScope(user, req.body);
     const result = await roleService.create(req.body, { adminId: scope.adminId, merchantId: scope.merchantId }, user.id);
 
@@ -82,6 +86,9 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
+    if (!(await canManageRole(user, req.params.id)) || exceedsOwnPermissions(user, req.body?.permissions)) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const result = await roleService.update(req.params.id, req.body, buildOwnerScopeFilter(user));
 
     if (result.errorCode === "not_found") {
@@ -102,6 +109,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
+    if (!(await canManageRole(user, req.params.id))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
     const result = await roleService.deleteByID(req.params.id, buildOwnerScopeFilter(user));
 
     if (result.errorCode === "not_found") {

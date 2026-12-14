@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, assertAllInTenant, validateLines, percent } from "../../utility/helper/input-guard";
@@ -450,7 +451,7 @@ const createSaleInvoice = async (
     paymentStatus: "Pending",
     paymentHistory: [],
     notes: data.notes || null,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     convertedFromQuotationId: data.convertedFromQuotationId || null,
     convertedFromQuoteNumber: data.convertedFromQuoteNumber || null,
     adminId: scope.adminId,
@@ -596,7 +597,7 @@ const getReceivables = async (
     Object.assign(customerQuery, buildSearchCondition(options.search, ["name", "phone"]));
   }
   const customers = await CustomerModel.find(customerQuery)
-    .select("name openingBalance openingPaymentHistory createdAt")
+    .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
   const openingRows: saleInvoiceDto[] = [];
@@ -612,7 +613,10 @@ const getReceivables = async (
       date: formatDateOnly(c.createdAt),
       balanceDue: remaining,
       refundDue: 0,
-      currency: "SAR",
+      currency: await getTenantCurrency({
+        adminId: c.adminId ? String(c.adminId) : null,
+        merchantId: c.merchantId ? String(c.merchantId) : null,
+      }),
       source: "opening",
       total: remaining,
       paymentStatus: "Pending",
@@ -681,6 +685,105 @@ const getRawByCustomer = async (customerId: string, filter: Record<string, unkno
   return SaleInvoiceModel.find({ customerId, ...filter });
 };
 
+const sumAmounts = (rows: { amount?: number | null }[] | null | undefined): number =>
+  (rows || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+
+// Cash the customer has handed over and not been given back.
+const netCashReceived = (invoice: { paymentHistory?: any; refundHistory?: any }): number =>
+  round2(sumAmounts(invoice.paymentHistory) - sumAmounts(invoice.refundHistory));
+
+/**
+ * Exact reverse of the billing entry posted at create (AR / Revenue / VAT),
+ * plus COGS when stock had already left. Used by Cancel and by Delete of an
+ * invoice that was never cancelled, so neither leaves revenue or a
+ * receivable behind in the ledger.
+ */
+const postBillingReversal = async (
+  invoice: { invoiceNumber?: string | null; subtotal?: number | null; taxAmount?: number | null; total?: number | null; products?: any },
+  scope: TenantScope,
+  actor: string,
+  hadStockApplied: boolean,
+  label: string
+): Promise<void> => {
+  const accountsReceivable = await ensureAccountsReceivable(scope, actor);
+  const revenueAccount = await getRevenueAccount(scope);
+  const vatLines = [];
+  if (invoice.taxAmount) {
+    const vatPayable = await ensureVatPayable(scope, actor);
+    vatLines.push({ accountId: String(vatPayable._id), debit: invoice.taxAmount, credit: 0 });
+  }
+  // Reverse COGS only when stock had already left (legacy invoices that
+  // posted COGS at create, or any path that set stockApplied). New
+  // invoices cancelled from Pending/InTransit never posted COGS.
+  const cogsLines = [];
+  if (hadStockApplied) {
+    const cogs = goodsCost((invoice.products || []) as { qty?: number | null; costPrice?: number | null }[]);
+    if (cogs > 0) {
+      const inventoryAccount = await ensureInventory(scope, actor);
+      const cogsAccount = await ensureCostOfGoodsSold(scope, actor);
+      cogsLines.push(
+        { accountId: String(inventoryAccount._id), debit: cogs, credit: 0 },
+        { accountId: String(cogsAccount._id), debit: 0, credit: cogs }
+      );
+    }
+  }
+  await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: new Date(),
+    memo: `Sale Invoice ${invoice.invoiceNumber} — ${label}`,
+    lines: [
+      { accountId: String(revenueAccount._id), debit: invoice.subtotal || 0, credit: 0 },
+      ...vatLines,
+      { accountId: String(accountsReceivable._id), debit: 0, credit: invoice.total || 0 },
+      ...cogsLines,
+    ],
+  });
+};
+
+/**
+ * Editing the lines of an open invoice changes what was billed, so the
+ * AR / Revenue / VAT entry posted at create must move by the difference —
+ * otherwise the ledger keeps the old figures and a later Cancel reverses
+ * the new ones, leaving the books off.
+ */
+const postBillingAdjustment = async (
+  invoiceNumber: string | null | undefined,
+  before: { subtotal: number; taxAmount: number; total: number },
+  after: { subtotal: number; taxAmount: number; total: number },
+  scope: TenantScope,
+  actor: string
+): Promise<void> => {
+  const dSubtotal = round2(after.subtotal - before.subtotal);
+  const dTax = round2(after.taxAmount - before.taxAmount);
+  const dTotal = round2(dSubtotal + dTax);
+  if (!dSubtotal && !dTax) return;
+
+  const lines: { accountId: string; debit: number; credit: number }[] = [];
+  const side = (accountId: string, amount: number, debitWhenPositive: boolean) => {
+    if (!amount) return;
+    const abs = Math.abs(amount);
+    const debit = amount > 0 === debitWhenPositive;
+    lines.push({ accountId, debit: debit ? abs : 0, credit: debit ? 0 : abs });
+  };
+  const accountsReceivable = await ensureAccountsReceivable(scope, actor);
+  side(String(accountsReceivable._id), dTotal, true);
+  const revenueAccount = await getRevenueAccount(scope);
+  side(String(revenueAccount._id), dSubtotal, false);
+  if (dTax) {
+    const vatPayable = await ensureVatPayable(scope, actor);
+    side(String(vatPayable._id), dTax, false);
+  }
+  if (lines.length < 2) return;
+  await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date: new Date(),
+    memo: `Sale Invoice ${invoiceNumber} — amended`,
+    lines,
+  });
+};
+
 const update = async (
   id: string,
   data: Partial<CreateSaleInvoiceInput>,
@@ -741,11 +844,24 @@ const update = async (
     const effectiveTaxPercent = data.taxPercent ?? invoice.taxPercent ?? 0;
     const products = await buildProducts(data.products, effectiveTaxPercent);
     const { subtotal, taxAmount, total } = computeTotals(products);
+    // The invoice can't be cut below what the customer has already paid.
+    const received = netCashReceived(invoice);
+    if (round2(total) < received - 0.005) {
+      invalid(`The new total (${round2(total)}) is less than the ${received} already received on this invoice. Refund the difference first.`);
+    }
+    await postBillingAdjustment(
+      invoice.invoiceNumber,
+      { subtotal: invoice.subtotal || 0, taxAmount: invoice.taxAmount || 0, total: invoice.total || 0 },
+      { subtotal, taxAmount, total },
+      scope,
+      actor
+    );
     invoice.products = products as any;
     invoice.taxPercent = effectiveTaxPercent;
     invoice.subtotal = subtotal;
     invoice.taxAmount = taxAmount;
     invoice.total = total;
+    if (received > 0) invoice.paymentStatus = received >= round2(total) - 0.005 ? "Paid" : "Partial";
   }
 
   await invoice.save();
@@ -834,40 +950,10 @@ const updateDeliveryStatus = async (
       invoice.stockApplied = false;
     }
 
-    const accountsReceivable = await ensureAccountsReceivable(scope, actor);
-    const revenueAccount = await getRevenueAccount(scope);
-    const vatLines = [];
-    if (invoice.taxAmount) {
-      const vatPayable = await ensureVatPayable(scope, actor);
-      vatLines.push({ accountId: String(vatPayable._id), debit: invoice.taxAmount, credit: 0 });
-    }
-    // Reverse COGS only when stock had already left (legacy invoices that
-    // posted COGS at create, or any path that set stockApplied). New
-    // invoices cancelled from Pending/InTransit never posted COGS.
-    const cogsLines = [];
-    if (hadStockApplied) {
-      const cogs = goodsCost((invoice.products || []) as { qty?: number | null; costPrice?: number | null }[]);
-      if (cogs > 0) {
-        const inventoryAccount = await ensureInventory(scope, actor);
-        const cogsAccount = await ensureCostOfGoodsSold(scope, actor);
-        cogsLines.push(
-          { accountId: String(inventoryAccount._id), debit: cogs, credit: 0 },
-          { accountId: String(cogsAccount._id), debit: 0, credit: cogs }
-        );
-      }
-    }
-    await createJournalEntry({
-      tenant: scope,
-      createdBy: actor,
-      date: new Date(),
-      memo: `Sale Invoice ${invoice.invoiceNumber} — cancelled`,
-      lines: [
-        { accountId: String(revenueAccount._id), debit: invoice.subtotal || 0, credit: 0 },
-        ...vatLines,
-        { accountId: String(accountsReceivable._id), debit: 0, credit: invoice.total || 0 },
-        ...cogsLines,
-      ],
-    });
+    // Any cash already received stays as a credit on the customer's
+    // receivable; it is paid back through addRefund (allowed in full once
+    // the invoice is cancelled).
+    await postBillingReversal(invoice, scope, actor, hadStockApplied, "cancelled");
   }
 
   invoice.deliveryStatus = status as any;
@@ -887,6 +973,9 @@ const addPayment = async (
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
+  }
+  if (invoice.deliveryStatus === "Cancelled") {
+    invalid("This invoice is cancelled — no payment can be recorded against it.");
   }
 
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
@@ -946,7 +1035,8 @@ const addRefund = async (
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const refundedToDate = (invoice.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const creditedAmount = (await getCreditedAmounts([id])).get(id) || 0;
-  const netTotal = (invoice.total || 0) - creditedAmount;
+  // A cancelled invoice bills nothing, so everything paid is refundable.
+  const netTotal = invoice.deliveryStatus === "Cancelled" ? 0 : (invoice.total || 0) - creditedAmount;
   const refundDue = paidToDate - netTotal - refundedToDate;
   if (data.amount > refundDue) {
     return { errorCode: "exceeds_refund", result: null };
@@ -995,11 +1085,21 @@ const deleteByID = async (id: string, filter: Record<string, unknown>, actor: st
   ) {
     return { errorCode: "invalid_status", result: null };
   }
+  // Payments/refunds are posted to the ledger against this invoice — deleting
+  // it would leave that cash with no document behind it.
+  if ((invoice.paymentHistory || []).length || (invoice.refundHistory || []).length) {
+    invalid("This invoice has payments or refunds recorded. Cancel it (and refund the customer) instead of deleting it.");
+  }
+  const scope: TenantScope = {
+    adminId: invoice.adminId ? String(invoice.adminId) : null,
+    merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
+  };
+  // A cancelled invoice already had its billing reversed at cancel; any other
+  // one still has the AR / Revenue / VAT entry from create in the ledger.
+  if (invoice.deliveryStatus !== "Cancelled") {
+    await postBillingReversal(invoice, scope, actor, Boolean(invoice.stockApplied), "deleted");
+  }
   if (invoice.stockApplied) {
-    const scope: TenantScope = {
-      adminId: invoice.adminId ? String(invoice.adminId) : null,
-      merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
-    };
     await applyStockForProducts(
       scope,
       String(invoice.warehouseId),

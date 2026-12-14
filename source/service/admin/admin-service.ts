@@ -244,7 +244,10 @@ const update = async (id: string, data: UpdateAdminInput): Promise<AdminResult> 
     if (admin.logoUrl && admin.logoUrl !== data.logoUrl) removeStoredLogo(admin.logoUrl);
     admin.logoUrl = data.logoUrl;
   }
-  if (data.password) admin.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+  if (data.password) {
+    admin.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+    admin.sessionsValidAfter = new Date(); // old sessions end with the old password
+  }
 
   await admin.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
@@ -256,6 +259,7 @@ const setStatus = async (id: string, status: Enums.AccountStatus): Promise<Admin
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
   }
   admin.status = status;
+  admin.manuallyDeactivated = status !== Enums.AccountStatus.active;
   await admin.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
@@ -339,7 +343,9 @@ const recordPayment = async (
 
   admin.portalExpiryDate = periodEnd;
   admin.lastPaymentDate = periodStart;
-  if (admin.status !== Enums.AccountStatus.active) {
+  // Re-activate only an account that lapsed through expiry — never one a
+  // Super Admin deactivated on purpose (that needs an explicit activate).
+  if (admin.status !== Enums.AccountStatus.active && !admin.manuallyDeactivated) {
     admin.status = Enums.AccountStatus.active;
   }
   await admin.save();

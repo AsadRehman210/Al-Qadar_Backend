@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
 import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
@@ -68,7 +69,7 @@ const create = async (
     category: data.category,
     description: data.description || null,
     amount: data.amount,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     bankAccountId: bankAccount._id,
     expenseAccountId: data.expenseAccountId,
     journalEntryId: journal._id,

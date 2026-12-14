@@ -73,10 +73,10 @@ const resolveTenantScope = (user: RequestUser, body: ScopeBody): TenantScope => 
  *                  different admin never satisfies both at once, so it
  *                  simply returns zero rows rather than leaking another
  *                  tenant's data.
- *  - super_admin -> sees everything by default; the cascading "this admin +
- *                  all its merchants" oversight view (matching the frontend's
- *                  Admin<->Merchant filter UI) is opt-in via `?adminId=`
- *                  alone, and `?merchantId=` narrows to one specific merchant.
+ *  - super_admin -> must pick a tenant: `?adminId=` gives that admin + all
+ *                  its merchants, `?merchantId=` one specific merchant.
+ *                  With neither it sees only its own direct records, not a
+ *                  platform-wide mix of every tenant (and currency).
  */
 const buildScopeFilter = (
   user: RequestUser,
@@ -97,7 +97,9 @@ const buildScopeFilter = (
   if (query.adminId) {
     return { adminId: query.adminId };
   }
-  return {};
+  // No tenant chosen: only the Super Admin's own (direct) records — never
+  // every tenant's books summed together across different currencies.
+  return { adminId: null, merchantId: null };
 };
 
 /**

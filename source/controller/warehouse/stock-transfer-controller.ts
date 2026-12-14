@@ -15,7 +15,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await stockTransferService.create(req.body, scope, user.id);
+    const result = await stockTransferService.create(req.body, scope, user.id, user.isSubUser && user.sub ? String(user.sub) : null);
     if (result.errorCode === "same_warehouse") {
       return res.json(error(Messages.MSG_TRANSFER_SAME_WAREHOUSE, Enums.ErrorCode.failed));
     }
@@ -146,7 +146,7 @@ const approve = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await stockTransferService.approve(req.params.id, filter, user.id);
+    const result = await stockTransferService.approve(req.params.id, filter, user.id, user.isSubUser && user.sub ? String(user.sub) : null);
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_STOCK_TRANSFER_NOT_EXIST, Enums.ErrorCode.not_exist));

@@ -12,6 +12,8 @@ import { buildSearchCondition, buildExactFilters } from "../../utility/helper/li
 import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { workingDaysBetween } from "../attendance/work-calendar";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface LeaveListOptions {
   search?: string;
@@ -237,6 +239,65 @@ const syncLeaveAttendance = async (leave: ILeaveModel, scope: TenantScope): Prom
   }
 };
 
+const monthsBetween = (from: Date, to: Date): string[] => {
+  const out: string[] = [];
+  let y = from.getUTCFullYear();
+  let m = from.getUTCMonth();
+  while (y < to.getUTCFullYear() || (y === to.getUTCFullYear() && m <= to.getUTCMonth())) {
+    out.push(`${y}-${String(m + 1).padStart(2, "0")}`);
+    m += 1;
+    if (m === 12) { m = 0; y += 1; }
+  }
+  return out;
+};
+
+/**
+ * Leave rewrites attendance, which payroll reads. Once a month's payroll for
+ * this employee is approved or paid, adding, approving or cancelling a leave
+ * in that month would change the attendance after the salary was settled —
+ * an unpaid leave then never got deducted. Refused; the run has to be
+ * reversed (or cancelled) first.
+ */
+const assertPayrollOpen = async (employeeId: unknown, fromDate: Date, toDate: Date, scope: TenantScope): Promise<void> => {
+  const run = await PayrollRunModel.findOne({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    isDeleted: { $ne: true },
+    month: { $in: monthsBetween(fromDate, toDate) },
+    status: { $in: ["Approved", "Processing", "Paid"] },
+    "employees.employeeId": employeeId,
+  })
+    .select("runNumber month status")
+    .lean();
+  if (run) {
+    invalid(`Payroll for ${run.month} is already ${String(run.status).toLowerCase()} for this employee (run ${run.runNumber}). Reverse or cancel that run before changing leave in that month.`);
+  }
+};
+
+/**
+ * Approving a leave writes "Leave" over each of its days. A day the employee
+ * actually worked (a Present / Half-day record not made by a leave) would
+ * lose its check-in for good, so such a leave is refused instead.
+ */
+const assertNoWorkedDays = async (employeeId: unknown, fromDate: Date, toDate: Date, scope: TenantScope): Promise<void> => {
+  const worked = await AttendanceModel.find({
+    employeeId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    date: { $gte: fromDate, $lte: toDate },
+    isDeleted: { $ne: true },
+    leaveId: null,
+    status: { $in: ["Present", "Half-day"] },
+  })
+    .select("date")
+    .sort({ date: 1 })
+    .lean();
+  if (worked.length) {
+    const days = worked.map((r) => toCalendarDate(r.date as Date).toISOString().slice(0, 10)).join(", ");
+    invalid(`Attendance is already marked as worked on ${days}. Correct the attendance first, or leave those days out of the leave.`);
+  }
+};
+
 const clearLeaveAttendance = async (leaveId: unknown): Promise<void> => {
   await AttendanceModel.deleteMany({ leaveId });
 };
@@ -288,6 +349,8 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
   if (await hasOverlap(data.employeeId, fromDate, toDate, scope)) {
     return { errorCode: "overlapping_leave", result: null };
   }
+  await assertPayrollOpen(data.employeeId, fromDate, toDate, scope);
+  await assertNoWorkedDays(data.employeeId, fromDate, toDate, scope);
 
   const balance = await computeBalanceForType(employee, leaveType, scope, fromDate.getUTCFullYear());
   if (days > balance.remaining) {
@@ -383,6 +446,10 @@ const hrApprove = async (
   const leave = await findLeave(id, filter);
   if (!leave) return { errorCode: "not_found", result: null };
   if (leave.status !== "Pending HR") return { errorCode: "invalid_status", result: null };
+  if (leave.fromDate && leave.toDate) {
+    await assertPayrollOpen(leave.employeeId, leave.fromDate, leave.toDate, tenantOfLeave(leave));
+    await assertNoWorkedDays(leave.employeeId, leave.fromDate, leave.toDate, tenantOfLeave(leave));
+  }
 
   leave.hrApproval = {
     status: "Approved",
@@ -429,6 +496,9 @@ const cancel = async (id: string, filter: Record<string, unknown>): Promise<Leav
     return { errorCode: "leave_already_started", result: null };
   }
   const wasApproved = leave.status === "Approved";
+  if (wasApproved && leave.fromDate && leave.toDate) {
+    await assertPayrollOpen(leave.employeeId, leave.fromDate, leave.toDate, tenantOfLeave(leave));
+  }
   leave.status = "Cancelled";
   await leave.save();
   if (wasApproved) await clearLeaveAttendance(leave._id);

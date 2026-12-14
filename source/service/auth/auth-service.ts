@@ -7,15 +7,20 @@ import { mapDbToDto } from "../../utility/mapper/account/account-mapper";
 import { HelperFunctions } from "../../utility/helper/helper-function";
 import * as Enums from "../../utility/helper/constants/enum";
 import { Messages } from "../../utility/helper/constants/message";
-import { syncExpiredStatus } from "../../utility/helper/payment-expiry";
+import { syncExpiredStatus, parentAdminInactive } from "../../utility/helper/payment-expiry";
+import { newAuthTime } from "../../utility/helper/session";
 import { getTenantThemeColor } from "../account/account-service";
 import { agenda } from "../../config/agenda";
 import { BCRYPT_SALT_ROUNDS } from "../../utility/helper/constants/security";
 import { RequestUser } from "../../utility/helper/tenant-scope";
 import { countryCodeByName } from "../reference/geo-service";
 
-const MAX_FAILED_ATTEMPTS = 3;
-const LOCK_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours, matching MSG_TEMP_ACCOUNT_BLOCKED wording
+// Anyone who knows an email can trip the lock on purpose, so it must slow
+// down guessing without shutting the real user out for long: 5 tries, then
+// 15 minutes (the per-IP login limiter still caps sweeping). Keep in step
+// with MSG_TEMP_ACCOUNT_BLOCKED's wording.
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const OTP_TTL_MS = 60 * 1000; // 1 minute, per the requested forgot-password flow
 
 interface LoginResult {
@@ -121,7 +126,7 @@ const login = async (
   // it's visible to whoever manages them without a separate check.
   await syncExpiredStatus(account);
 
-  if (account.status !== Enums.AccountStatus.active) {
+  if (account.status !== Enums.AccountStatus.active || (await parentAdminInactive(account))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -138,6 +143,7 @@ const login = async (
     id: account._id,
     role: account.role,
     adminId: account.adminId || null,
+    authTime: newAuthTime(),
   });
 
   const accountDtoResult = applyOwnerIdentity(await toSessionAccount(account), account);
@@ -203,7 +209,7 @@ const loginAsSubUser = async (
   }
 
   await syncExpiredStatus(parent);
-  if (parent.status !== Enums.AccountStatus.active) {
+  if (parent.status !== Enums.AccountStatus.active || (await parentAdminInactive(parent))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -226,6 +232,7 @@ const loginAsSubUser = async (
     sub: String(user._id),
     isSubUser: true,
     employeeId: user.employeeId ? String(user.employeeId) : null,
+    authTime: newAuthTime(),
   });
 
   // Identity is the sub-user's; tenant/branding stays the parent Account.
@@ -245,7 +252,7 @@ const getSession = async (user: RequestUser): Promise<LoginResult> => {
   }
 
   await syncExpiredStatus(account);
-  if (account.status !== Enums.AccountStatus.active) {
+  if (account.status !== Enums.AccountStatus.active || (await parentAdminInactive(account))) {
     return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
   }
 
@@ -269,12 +276,22 @@ interface SimpleResult {
   message: string;
 }
 
+// Password reset works for both kinds of login: an owner Account, or a
+// sub-user (User). Emails are unique across both collections (see
+// user-service emailTaken), and Account wins, same as login.
+const findResetPrincipal = async (email: string): Promise<any | null> => {
+  const normalized = email.toLowerCase().trim();
+  const account = await AccountModel.findOne({ email: normalized });
+  if (account) return account;
+  return userModel.findOne({ email: normalized, action_type: { $ne: Enums.ActivityFlag.delete } });
+};
+
 // Always responds success (even for an unknown email) so the endpoint can't
 // be used to enumerate registered emails — the OTP is simply never sent for
 // one that doesn't exist. A locked account is rejected here too, not just
 // at the final reset step, so a locked user gets no OTP at all.
 const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() }).lean();
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };
   }
@@ -321,7 +338,7 @@ const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => 
 // stays resetPasswordWithOtp's job, so this can be called freely (rate
 // limiting on the route is what keeps it from being a guessing oracle).
 const verifyPasswordResetOtp = async (email: string, otp: string): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() }).select("_id email").lean();
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }
@@ -345,7 +362,7 @@ const resetPasswordWithOtp = async (
   otp: string,
   newPassword: string
 ): Promise<SimpleResult> => {
-  const account = await AccountModel.findOne({ email: email.toLowerCase() });
+  const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }
@@ -372,9 +389,25 @@ const resetPasswordWithOtp = async (
 
   account.password = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
   account.failed_attempts = 0;
+  // A reset password must end every session opened with the old one.
+  account.sessionsValidAfter = new Date();
   await account.save();
 
   return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_PASSWORD_RESET_SUCCESS };
 };
 
-export { login, getSession, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };
+/**
+ * Server-side logout: every session of this principal (owner Account, or
+ * the sub-user) that started before now is refused from here on. The JWT
+ * itself can't be recalled, so this is what makes logout actually end it.
+ */
+const endSessions = async (user: RequestUser): Promise<void> => {
+  const now = new Date();
+  if (user.isSubUser && user.sub) {
+    await userModel.updateOne({ _id: user.sub }, { $set: { sessionsValidAfter: now } });
+    return;
+  }
+  await AccountModel.updateOne({ _id: user.id }, { $set: { sessionsValidAfter: now } });
+};
+
+export { endSessions, login, getSession, requestPasswordResetOtp, verifyPasswordResetOtp, resetPasswordWithOtp };

@@ -10,6 +10,7 @@ import {
   unlockOpeningStockMerchant,
   recordPayment,
   getPaymentHistory,
+  canViewPayments,
   getAll,
   get,
   getSummary,
@@ -220,6 +221,10 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
 
 const getPayments = async (req: Request, res: Response): Promise<Response> => {
   try {
+    const requester = { id: req.user?.id as string, role: req.user?.role as Enums.AccountRole };
+    if (!(await canViewPayments(req.params.id, requester))) {
+      return res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
+    }
     const result = await getPaymentHistory(req.params.id);
     if (!result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

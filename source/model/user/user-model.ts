@@ -27,6 +27,9 @@ export interface IUserModel extends Document {
   last_email_sent_at?: Date | null;
   failed_attempts?: number | null;
   lock_until?: Date | null;
+  // Tokens issued (authTime) before this moment are refused — set on
+  // logout and on any password change, so old sessions end at once.
+  sessionsValidAfter?: Date | null;
   createdAt?: Date | null;
   updatedAt?: Date | null;
   action_type?: number | null;
@@ -118,6 +121,10 @@ const userSchema: Schema<IUserModel> = new Schema({
       default: 0,
     },
     lock_until: {
+      type: Date,
+      default: null,
+    },
+    sessionsValidAfter: {
       type: Date,
       default: null,
     },

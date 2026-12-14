@@ -264,6 +264,23 @@ const getSummary = async (requester: Creator, query: { adminId?: string }): Prom
   return { totalMerchants, activeMerchants };
 };
 
+/**
+ * Every business record a Merchant owns carries its parent Admin's id next
+ * to its own (adminId + merchantId). Re-parenting the Merchant must move
+ * those too — otherwise the new Admin sees none of the Merchant's data and
+ * the old Admin keeps seeing all of it. The platform's own billing ledger
+ * (MerchantPayment) and the Account itself are left as they are.
+ */
+const SKIP_ON_REPARENT = new Set([MerchantPaymentModel.modelName, AccountModel.modelName]);
+const moveMerchantData = async (merchantId: mongoose.Types.ObjectId, newAdminId: mongoose.Types.ObjectId | null): Promise<void> => {
+  for (const name of mongoose.modelNames()) {
+    if (SKIP_ON_REPARENT.has(name)) continue;
+    const m = mongoose.model(name);
+    if (!m.schema.path("adminId") || !m.schema.path("merchantId")) continue;
+    await m.updateMany({ merchantId }, { $set: { adminId: newAdminId } });
+  }
+};
+
 const linkToAdmin = async (merchantId: string, adminId: string): Promise<MerchantResult> => {
   const merchant = await findMerchant(merchantId);
   if (!merchant) {
@@ -275,7 +292,11 @@ const linkToAdmin = async (merchantId: string, adminId: string): Promise<Merchan
     return { errorCode: Enums.ErrorCode.invalid_id, result: null };
   }
 
-  merchant.adminId = new mongoose.Types.ObjectId(adminId);
+  const newAdminId = new mongoose.Types.ObjectId(adminId);
+  if (String(merchant.adminId || "") !== String(newAdminId)) {
+    await moveMerchantData(merchant._id as mongoose.Types.ObjectId, newAdminId);
+  }
+  merchant.adminId = newAdminId;
   await merchant.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
@@ -286,6 +307,9 @@ const unlinkFromAdmin = async (merchantId: string): Promise<MerchantResult> => {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
   }
 
+  if (merchant.adminId) {
+    await moveMerchantData(merchant._id as mongoose.Types.ObjectId, null);
+  }
   merchant.adminId = null;
   await merchant.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
@@ -301,6 +325,7 @@ const setStatus = async (merchantId: string, status: Enums.AccountStatus): Promi
   // direction (can deactivate an otherwise-current merchant, or activate one
   // whose payment has technically lapsed).
   merchant.status = status;
+  merchant.manuallyDeactivated = status !== Enums.AccountStatus.active;
   await merchant.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
@@ -416,7 +441,10 @@ const updateMerchant = async (
     if (merchant.logoUrl && merchant.logoUrl !== data.logoUrl) removeStoredLogo(merchant.logoUrl);
     merchant.logoUrl = data.logoUrl;
   }
-  if (data.password) merchant.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+  if (data.password) {
+    merchant.password = await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS);
+    merchant.sessionsValidAfter = new Date(); // old sessions end with the old password
+  }
 
   await merchant.save();
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
@@ -478,12 +506,27 @@ const recordPayment = async (
 
   merchant.portalExpiryDate = periodEnd;
   merchant.lastPaymentDate = periodStart;
-  if (merchant.status !== Enums.AccountStatus.active) {
+  // Re-activate only an account that lapsed through expiry — never one a
+  // Super Admin deactivated on purpose (that needs an explicit activate).
+  if (merchant.status !== Enums.AccountStatus.active && !merchant.manuallyDeactivated) {
     merchant.status = Enums.AccountStatus.active;
   }
   await merchant.save();
 
   return { errorCode: Enums.ErrorCode.success, result: mapPaymentToDto(payment) };
+};
+
+// Who may read a Merchant's payment ledger: the Super Admin (any merchant),
+// the Merchant's own parent Admin, or the Merchant itself — nobody else.
+const canViewPayments = async (merchantId: string, requester: Creator): Promise<boolean> => {
+  if (requester.role === Enums.AccountRole.super_admin) return true;
+  if (!mongoose.Types.ObjectId.isValid(merchantId)) return false;
+  if (requester.role === Enums.AccountRole.merchant) return String(requester.id) === String(merchantId);
+  if (requester.role === Enums.AccountRole.admin) {
+    const merchant = await AccountModel.findOne({ _id: merchantId, role: Enums.AccountRole.merchant }).select("adminId").lean();
+    return Boolean(merchant?.adminId) && String(merchant!.adminId) === String(requester.id);
+  }
+  return false;
 };
 
 const getPaymentHistory = async (merchantId: string): Promise<merchantPaymentDto[]> => {
@@ -496,18 +539,22 @@ const getPaymentHistory = async (merchantId: string): Promise<merchantPaymentDto
 const okOnly = { abortIf: (r: { errorCode: Enums.ErrorCode }) => r?.errorCode !== Enums.ErrorCode.success };
 const createMerchantTx = (...args: Parameters<typeof createMerchant>) => runInTransaction(() => createMerchant(...args), okOnly);
 const recordPaymentTx = (...args: Parameters<typeof recordPayment>) => runInTransaction(() => recordPayment(...args), okOnly);
+// The Account and every record moved with it commit together.
+const linkToAdminTx = (...args: Parameters<typeof linkToAdmin>) => runInTransaction(() => linkToAdmin(...args), okOnly);
+const unlinkFromAdminTx = (...args: Parameters<typeof unlinkFromAdmin>) => runInTransaction(() => unlinkFromAdmin(...args), okOnly);
 
 export {
   createMerchantTx as createMerchant,
   updateMerchant,
-  linkToAdmin,
-  unlinkFromAdmin,
+  linkToAdminTx as linkToAdmin,
+  unlinkFromAdminTx as unlinkFromAdmin,
   activateMerchant,
   deactivateMerchant,
   unlockMerchant,
   unlockOpeningStockMerchant,
   recordPaymentTx as recordPayment,
   getPaymentHistory,
+  canViewPayments,
   getAll,
   get,
   getSummary,
