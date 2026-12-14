@@ -57,6 +57,42 @@ const consumeBatch = async (batchId: string, qty: number): Promise<void> => {
   await batch.save();
 };
 
+/**
+ * A sale/return line that names no batch still takes goods off the shelf —
+ * without this, batch remainingQty stayed above the real stock and expiry
+ * reports / batch-wise transfers read stock that was already gone. Takes
+ * earliest expiry first (undated batches last, then oldest received), and
+ * only from what open sale invoices haven't reserved on a batch.
+ */
+const consumeFefoBatches = async (
+  scope: TenantScope,
+  variantId: string,
+  warehouseId: string,
+  qty: number
+): Promise<number> => {
+  const batches = await StockBatchModel.find({
+    variantId,
+    warehouseId,
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    remainingQty: { $gt: 0 },
+  }).lean();
+  const time = (d: unknown) => (d ? new Date(d as Date).getTime() : Number.POSITIVE_INFINITY);
+  batches.sort(
+    (a, b) => time(a.expiryDate) - time(b.expiryDate) || time(a.receivedDate) - time(b.receivedDate)
+  );
+  const free = await getAvailableByBatch(scope, batches);
+  let remaining = Number(qty) || 0;
+  for (const batch of batches) {
+    if (remaining <= 0) break;
+    const take = Math.min(free.get(String(batch._id)) || 0, remaining);
+    if (take <= 0) continue;
+    await consumeBatch(String(batch._id), take);
+    remaining = round3(remaining - take);
+  }
+  return round3((Number(qty) || 0) - remaining);
+};
+
 // The reverse of consumeBatch — a Sale Invoice line that had reserved
 // against this batch is being cancelled or edited away, so its qty goes
 // back. Capped at the batch's original qty so a double-release can never
@@ -153,4 +189,4 @@ const getAll = async (
 
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
-export { addStockBatch, consumeBatch, releaseBatch, updateBatchExpiryBySource, getAll };
+export { addStockBatch, consumeBatch, consumeFefoBatches, releaseBatch, updateBatchExpiryBySource, getAll };

@@ -1,5 +1,6 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positive, validEmail, nonNegative } from "../../utility/helper/input-guard";
+import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
@@ -63,11 +64,22 @@ const findDuplicatePhone = async (phone: string, scope: TenantScope, excludeId?:
   }).lean();
 };
 
+// Fields the client may never write: tenant/ownership keys and the opening
+// payment record (it is only ever appended by addOpeningPayment, together
+// with its journal entry — overwriting it let a paid balance be collected
+// again, and setting adminId moved the customer to another tenant).
+const clientFields = <T extends object>(data: T): T => {
+  const out = stripProtected(data as Record<string, unknown>);
+  delete out.openingPaymentHistory;
+  return out as T;
+};
+
 const create = async (
   data: CreateCustomerInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<CustomerResult> => {
+  data = clientFields(data);
   validEmail(data.email);
   nonNegative((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   const existing = await findDuplicatePhone(data.phone, scope);
@@ -499,6 +511,7 @@ const update = async (
   filter: Record<string, unknown>,
   updatedBy?: string
 ): Promise<CustomerResult> => {
+  data = clientFields(data);
   validEmail(data.email);
   const customer = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!customer) {
@@ -626,6 +639,16 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const deleted = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!deleted) {
     return { errorCode: "not_found", result: null };
+  }
+  // Its invoices, notes and opening balance are on the ledger — deleting the
+  // customer would orphan them and leave the balance with no owner.
+  const inUse =
+    (await SaleInvoiceModel.exists({ customerId: id })) ||
+    (await CreditNoteModel.exists({ customerId: id })) ||
+    Number(deleted.openingBalance) > 0 ||
+    (deleted.openingPaymentHistory || []).length > 0;
+  if (inUse) {
+    invalid("This customer has invoices, notes or an opening balance and can't be deleted.");
   }
   await CustomerModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(deleted) };

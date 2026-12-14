@@ -3,6 +3,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, assertAllInTenant, validateLines, notInFuture, percent, positive } from "../../utility/helper/input-guard";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
@@ -32,7 +33,18 @@ const populateAll = async (doc: any) => {
   return doc;
 };
 
-const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined) => {
+const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
+  // A named bank account pays from its own ledger account instead of 1010.
+  if (bankAccountId) {
+    const bank = await BankAccountModel.findOne({
+      _id: bankAccountId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+    }).lean();
+    const chart = bank?.chartAccountId ? await ChartOfAccountModel.findById(bank.chartAccountId).lean() : null;
+    if (!chart) invalid("The selected bank account was not found or has no ledger account.");
+    return chart!;
+  }
   const code = method === "Cash" ? "1000" : "1010";
   const account = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code }).lean();
   if (!account) {
@@ -66,7 +78,8 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 const applyReturnFigures = (dto: purchaseInvoiceDto, debitedAmount: number): purchaseInvoiceDto => {
   const paidAmount = (dto.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const refundedAmount = (dto.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  const netTotal = (dto.total || 0) - debitedAmount;
+  // A cancelled order bills nothing, so anything paid on it is refundable.
+  const netTotal = dto.status === "Cancelled" ? 0 : (dto.total || 0) - debitedAmount;
   dto.debitedAmount = round2(debitedAmount);
   dto.balanceDue = round2(Math.max(0, netTotal - paidAmount));
   dto.refundDue = round2(Math.max(0, paidAmount - netTotal - refundedAmount));
@@ -211,6 +224,13 @@ const create = async (
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
   await validatePurchaseInput(data, scope, true);
+  // A new invoice may start at any pre-receipt stage. "Received" is the event
+  // that brings in stock and posts the payable, so it is applied through
+  // updateStatus below instead of being stored as a bare label.
+  const requestedStatus = data.status || "Draft";
+  if (!["Draft", "Ordered", "Transit", "Received"].includes(requestedStatus)) {
+    invalid("A new purchase invoice must start as Draft, Ordered, Transit or Received.");
+  }
   const invoiceNumber = await generateInvoiceNo(scope);
   const taxRecoverable = data.taxRecoverable !== false;
   const { subtotal, taxAmount, total } = computeTotals(data.products, data.taxPercent || 0);
@@ -229,7 +249,7 @@ const create = async (
     taxAmount,
     taxRecoverable,
     total,
-    status: data.status || "Draft",
+    status: requestedStatus === "Received" ? "Ordered" : requestedStatus,
     stockApplied: false,
     paymentStatus: "Pending",
     paymentHistory: [],
@@ -239,6 +259,9 @@ const create = async (
     merchantId: scope.merchantId,
     createdBy,
   });
+  if (requestedStatus === "Received") {
+    return updateStatus(String(invoice._id), "Received", { adminId: scope.adminId, merchantId: scope.merchantId }, createdBy);
+  }
   await populateAll(invoice);
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };
@@ -366,6 +389,10 @@ const getPayables = async (
 ): Promise<{ totalCount: number; totalBalanceDue: number; totalRefundDue: number; result: purchaseInvoiceDto[] }> => {
   const query = {
     ...filter,
+    // A payable exists once goods are received. Unreceived orders owe nothing
+    // yet; a cancelled one only shows while the supplier owes a refund.
+    // ($and, so a search's own $or doesn't overwrite it)
+    $and: [{ $or: [{ stockApplied: true }, { status: "Cancelled" }] }],
     ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
@@ -397,7 +424,7 @@ const getPayables = async (
   // If search was only for invoiceNumber on PIs, still include opening when
   // supplier name matches OR when there is no search / supplierId filter.
   const suppliers = await SupplierModel.find(supplierQuery)
-    .select("name openingBalance openingPaymentHistory createdAt")
+    .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
   const openingRows: purchaseInvoiceDto[] = [];
@@ -413,7 +440,10 @@ const getPayables = async (
       date: formatDateOnly(s.createdAt),
       balanceDue: remaining,
       refundDue: 0,
-      currency: "SAR",
+      currency: await getTenantCurrency({
+        adminId: s.adminId ? String(s.adminId) : null,
+        merchantId: s.merchantId ? String(s.merchantId) : null,
+      }),
       source: "opening",
       total: remaining,
       paymentStatus: "Pending",
@@ -496,6 +526,9 @@ const update = async (
     merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
   };
   await validatePurchaseInput(data, scope, false);
+  if (invoice.status === "Cancelled" && data.products !== undefined) {
+    invalid("This purchase invoice is cancelled — its items can't change.");
+  }
   // Once received, the goods are in stock and AP is posted against these
   // exact items — changing them here would leave stock/AP out of step with
   // the document (QA H1). Returns go through a debit note instead.
@@ -580,6 +613,10 @@ const updateStatus = async (
   // moving back to any earlier stage would leave them stranded (stock added,
   // no way to reverse it here), so the status itself is locked at that point.
   if (invoice.status === "Received" && status !== "Received") {
+    return { errorCode: "invalid_status", result: null };
+  }
+  // Cancelled is final; money paid on it comes back through addRefund.
+  if (invoice.status === "Cancelled" && status !== "Cancelled") {
     return { errorCode: "invalid_status", result: null };
   }
 
@@ -678,16 +715,20 @@ const updateStatus = async (
 
 const addPayment = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
   positive((data as { amount?: unknown }).amount, "Amount");
+  notInFuture(data.date, "Date");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
   }
 
+  if (invoice.status === "Cancelled") {
+    invalid("This purchase invoice is cancelled — no payment can be recorded against it.");
+  }
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const debitedAmount = (await getDebitedAmounts([id])).get(id) || 0;
   const balanceDue = (invoice.total || 0) - debitedAmount - paidToDate;
@@ -701,7 +742,7 @@ const addPayment = async (
   };
 
   const accountsPayable = await ensureAccountsPayable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method);
+  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
   await createJournalEntry({
     tenant: scope,
     createdBy,
@@ -731,11 +772,12 @@ const addPayment = async (
 // applied and any refund already received), recomputed fresh every call.
 const addRefund = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
   positive((data as { amount?: unknown }).amount, "Amount");
+  notInFuture(data.date, "Date");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -744,7 +786,7 @@ const addRefund = async (
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const refundedToDate = (invoice.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const debitedAmount = (await getDebitedAmounts([id])).get(id) || 0;
-  const netTotal = (invoice.total || 0) - debitedAmount;
+  const netTotal = invoice.status === "Cancelled" ? 0 : (invoice.total || 0) - debitedAmount;
   const refundDue = paidToDate - netTotal - refundedToDate;
   if (data.amount > refundDue) {
     return { errorCode: "exceeds_refund", result: null };
@@ -756,7 +798,7 @@ const addRefund = async (
   };
 
   const accountsPayable = await ensureAccountsPayable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method);
+  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
   await createJournalEntry({
     tenant: scope,
     createdBy,

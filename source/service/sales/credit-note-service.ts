@@ -161,11 +161,50 @@ const buildLines = (products: CreditNoteLineInput[], cnTaxPercent: number) =>
 // credit note level (Sale Invoice itself carries no discount field, so there
 // is no existing per-line convention to mirror here) — it does not get
 // allocated back across each line's own tax computation.
+// A discount lowers the taxable amount too, so the tax shrinks in the same
+// proportion (it used to stay on the pre-discount figure). The discount can't
+// be negative or larger than the lines themselves.
 const computeTotals = (lines: { qty: number; price: number; taxAmount?: number | null }[], discount = 0) => {
   const gross = lines.reduce((sum, l) => sum + l.qty * l.price, 0);
-  const subtotal = gross - discount;
-  const taxAmount = Math.round(lines.reduce((sum, l) => sum + (l.taxAmount || 0), 0) * 100) / 100;
+  const disc = Number(discount) || 0;
+  if (disc < 0 || disc > gross + 0.005) invalid("Discount must be between 0 and the total of the returned lines.");
+  const subtotal = Math.round((gross - disc) * 100) / 100;
+  const lineTax = lines.reduce((sum, l) => sum + (l.taxAmount || 0), 0);
+  const taxAmount = Math.round((gross > 0 ? lineTax * (subtotal / gross) : 0) * 100) / 100;
   return { subtotal, taxAmount, total: subtotal + taxAmount };
+};
+
+/**
+ * Price, cost, tax and expiry of a returned line come from the invoice line
+ * it returns — never from the request. Otherwise a note could credit more
+ * than the customer was charged (and refund it), or restock at a made-up cost.
+ */
+const priceFromInvoice = (
+  input: CreditNoteLineInput[],
+  invoice: { taxPercent?: number | null; products?: any[] | null }
+): CreditNoteLineInput[] =>
+  input.map((line) => {
+    const src = (invoice.products || []).find(
+      (p: any) => lineKey(p.variantId, p.batchId) === lineKey(line.variantId, line.batchId)
+    );
+    if (!src) invalid("A returned line is not on the original invoice.");
+    return {
+      ...line,
+      price: Number(src.price) || 0,
+      costPrice: Number(src.costPrice) || 0,
+      unit: src.unit || line.unit,
+      productName: src.productName || line.productName,
+      expiryDate: src.expiryDate || null,
+      taxPercent:
+        src.taxPercent !== undefined && src.taxPercent !== null ? Number(src.taxPercent) : Number(invoice.taxPercent) || 0,
+    };
+  });
+
+/** Only a delivered, not-cancelled sale can be returned against. */
+const assertReturnable = (invoice: { deliveryStatus?: string | null; stockApplied?: boolean | null } | null) => {
+  if (!invoice || invoice.deliveryStatus !== "Delivered" || !invoice.stockApplied) {
+    invalid("A credit note can only be raised against a delivered sale invoice. Cancel an undelivered invoice instead.");
+  }
 };
 
 const create = async (
@@ -189,6 +228,8 @@ const create = async (
   if (String(originalInvoice.customerId) !== String(data.customerId)) {
     return { errorCode: "customer_mismatch", result: null };
   }
+  assertReturnable(originalInvoice);
+  data = { ...data, taxPercent: Number(originalInvoice.taxPercent) || 0, products: priceFromInvoice(data.products, originalInvoice) };
 
   // A return can never credit more of a line than was actually sold on it,
   // net of whatever's already been credited by other (non-Voided) credit
@@ -371,8 +412,9 @@ const updateStatus = async (
     // left. Damaged/Expired/Other go to not-for-sale (quarantine) instead
     // of Available. Wrong entry is billing-only — no physical hold.
     const original = cn.originalInvoiceId
-      ? await SaleInvoiceModel.findById(cn.originalInvoiceId).select("stockApplied").lean()
+      ? await SaleInvoiceModel.findById(cn.originalInvoiceId).select("stockApplied deliveryStatus").lean()
       : null;
+    assertReturnable(original);
     const shipped = Boolean(original?.stockApplied);
     const shouldRestock = RESTOCK_REASONS.has(cn.reason || "") && shipped;
     const shouldQuarantine = QUARANTINE_REASONS.has(cn.reason || "") && shipped;

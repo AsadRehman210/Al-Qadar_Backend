@@ -1,5 +1,6 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positive, validEmail, nonNegative } from "../../utility/helper/input-guard";
+import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { stripProtected } from "../../utility/helper/pick";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
@@ -74,11 +75,22 @@ const findDuplicatePhone = async (phone: string, scope: TenantScope, excludeId?:
   }).lean();
 };
 
+// Fields the client may never write: tenant/ownership keys and the opening
+// payment record (it is only ever appended by addOpeningPayment, together
+// with its journal entry — overwriting it let a paid balance be collected
+// again, and setting adminId moved the supplier to another tenant).
+const clientFields = <T extends object>(data: T): T => {
+  const out = stripProtected(data as Record<string, unknown>);
+  delete out.openingPaymentHistory;
+  return out as T;
+};
+
 const create = async (
   data: CreateSupplierInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<SupplierResult> => {
+  data = clientFields(data);
   validEmail(data.email);
   nonNegative((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   const existing = await findDuplicatePhone(data.phone, scope);
@@ -146,7 +158,7 @@ const getAll = async (
 
   const supplierIds = data.map((s) => s._id);
   const invoices = await PurchaseInvoiceModel.find({ supplierId: { $in: supplierIds } })
-    .select("supplierId total paymentHistory refundHistory")
+    .select("supplierId total paymentHistory refundHistory stockApplied")
     .lean();
   const invoicesBySupplier = new Map<string, typeof invoices>();
   for (const inv of invoices) {
@@ -171,7 +183,7 @@ const getAll = async (
 const get = async (id: string, filter: Record<string, unknown>): Promise<supplierDto | null> => {
   const data = await SupplierModel.findOne({ _id: id, ...filter }).lean();
   if (!data) return null;
-  const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory").lean();
+  const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory stockApplied").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
   return mapDbToDto(
     data,
@@ -334,7 +346,7 @@ const getLedger = async (
   }
 
   const invoices = await PurchaseInvoiceModel.find({ supplierId })
-    .select("invoiceNumber date total paymentHistory refundHistory")
+    .select("invoiceNumber date receivedDate total paymentHistory refundHistory stockApplied")
     .lean();
   const debitNotes = await DebitNoteModel.find({
     supplierId,
@@ -343,7 +355,8 @@ const getLedger = async (
     .select("dnNumber date total originalInvoiceId")
     .lean();
 
-  const invoiceEntries = invoices.map((inv) => ({
+  // An invoice becomes a debt when its goods are received, not before.
+  const invoiceEntries = invoices.filter((inv) => inv.stockApplied !== false).map((inv) => ({
     id: `inv-${inv._id}`,
     date: inv.date || null,
     type: "Invoice" as const,
@@ -418,7 +431,7 @@ const getLedger = async (
 const getBalance = async (supplierId: string, filter: Record<string, unknown>): Promise<number | null> => {
   const supplier = await SupplierModel.findOne({ _id: supplierId, ...filter }).lean();
   if (!supplier) return null;
-  const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory").lean();
+  const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory stockApplied").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
   return balanceFor(supplier.openingBalance || 0, invoices, debitedByInvoice, supplier.openingPaymentHistory);
 };
@@ -437,7 +450,7 @@ const getDebitCreditSummary = async (
 ): Promise<DebitCreditSummary | null> => {
   const supplier = await SupplierModel.findOne({ _id: supplierId, ...filter }).lean();
   if (!supplier) return null;
-  const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory").lean();
+  const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory stockApplied").lean();
   const openingBalance = supplier.openingBalance || 0;
   const openingBalancePaid = sumOpeningPayments(supplier.openingPaymentHistory);
   const invoicePaid = invoices.reduce(
@@ -464,6 +477,7 @@ const update = async (
   filter: Record<string, unknown>,
   updatedBy?: string
 ): Promise<SupplierResult> => {
+  data = clientFields(data);
   validEmail(data.email);
   const supplier = await SupplierModel.findOne({ _id: id, ...filter }).lean();
   if (!supplier) {
@@ -577,7 +591,7 @@ const addOpeningPayment = async (
   supplier.updatedAt = new Date();
   await supplier.save();
 
-  const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory").lean();
+  const invoices = await PurchaseInvoiceModel.find({ supplierId: id }).select("total paymentHistory refundHistory stockApplied").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
   const locked = invoices.length > 0;
   return {
@@ -594,6 +608,16 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const deleted = await SupplierModel.findOne({ _id: id, ...filter }).lean();
   if (!deleted) {
     return { errorCode: "not_found", result: null };
+  }
+  // Its invoices, notes and opening balance are on the ledger — deleting the
+  // supplier would orphan them and leave the balance with no owner.
+  const inUse =
+    (await PurchaseInvoiceModel.exists({ supplierId: id })) ||
+    (await DebitNoteModel.exists({ supplierId: id })) ||
+    Number(deleted.openingBalance) > 0 ||
+    (deleted.openingPaymentHistory || []).length > 0;
+  if (inUse) {
+    invalid("This supplier has invoices, notes or an opening balance and can't be deleted.");
   }
   await SupplierModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(deleted) };
