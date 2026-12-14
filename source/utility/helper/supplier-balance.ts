@@ -10,6 +10,9 @@ export interface BalanceInvoice {
   total?: number | null;
   paymentHistory?: { amount?: number | null }[];
   refundHistory?: { amount?: number | null }[];
+  // Only goods actually received are owed: a Draft/Ordered/Transit or
+  // Cancelled invoice bills nothing (cash paid on it is an advance).
+  stockApplied?: boolean | null;
 }
 
 export const sumOpeningPayments = (
@@ -27,6 +30,7 @@ export const computeSupplierBalance = (
     const paid = (inv.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
     const refunded = (inv.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
     const debited = inv._id ? debitedByInvoice.get(String(inv._id)) || 0 : 0;
-    return bal + (inv.total || 0) - paid - debited + refunded;
+    const billed = inv.stockApplied === false ? 0 : inv.total || 0;
+    return bal + billed - paid - debited + refunded;
   }, openingBalance - openingPaymentsPaid);
 };

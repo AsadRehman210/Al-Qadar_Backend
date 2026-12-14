@@ -1,7 +1,7 @@
 import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, assertInTenant, assertAllInTenant, validateLines, percent } from "../../utility/helper/input-guard";
+import { invalid, assertInTenant, assertAllInTenant, validateLines, percent, notInFuture } from "../../utility/helper/input-guard";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
 import { positive } from "../../utility/helper/input-guard";
@@ -17,7 +17,8 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/sale-
 import { buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { sumOpeningPayments } from "../../utility/helper/customer-balance";
 import { adjustStock } from "../warehouse/stock-level-service";
-import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
+import { consumeBatch, releaseBatch, consumeFefoBatches } from "../inventory/stock-batch-service";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { getAvailableByBatch, getAvailableMapForWarehouse, lockStockRows } from "./stock-reservation";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
@@ -46,7 +47,19 @@ const getRevenueAccount = async (scope: TenantScope) => {
   return account;
 };
 
-const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined) => {
+const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
+  // A named bank account posts to its own ledger account — previously every
+  // non-cash receipt landed in 1010 whichever bank the money really went to.
+  if (bankAccountId) {
+    const bank = await BankAccountModel.findOne({
+      _id: bankAccountId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+    }).lean();
+    const chart = bank?.chartAccountId ? await ChartOfAccountModel.findById(bank.chartAccountId).lean() : null;
+    if (!chart) invalid("The selected bank account was not found or has no ledger account.");
+    return chart!;
+  }
   const code = method === "Cash" ? "1000" : "1010";
   const account = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code }).lean();
   if (!account) {
@@ -227,6 +240,8 @@ const applyStockForProducts = async (
     if (batchId) {
       if (direction === "subtract") await consumeBatch(batchId, qty);
       else await releaseBatch(batchId, qty);
+    } else if (direction === "subtract") {
+      await consumeFefoBatches(scope, variantId, targetWarehouseId, qty);
     }
   }
 };
@@ -545,16 +560,48 @@ const getCollectedTaxReport = async (
     ...(Object.keys(dateFilter).length ? { createdAt: dateFilter } : {}),
   };
 
-  const startIndex = (page - 1) * limit;
-  let cursor = SaleInvoiceModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
+  // Output VAT handed back on an Applied credit note is no longer owed —
+  // netted off per invoice, the same way the purchase side nets debit notes.
+  let cursor = SaleInvoiceModel.find(query).sort({ createdAt: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
   const data = await cursor.lean();
-  const count = await SaleInvoiceModel.countDocuments(query);
+  const returned = new Map<string, { tax: number; subtotal: number }>();
+  if (data.length) {
+    const notes = await CreditNoteModel.find({
+      originalInvoiceId: { $in: data.map((i) => i._id) },
+      status: "Applied",
+    })
+      .select("originalInvoiceId taxAmount subtotal")
+      .lean();
+    for (const n of notes) {
+      const key = String(n.originalInvoiceId);
+      const cur = returned.get(key) || { tax: 0, subtotal: 0 };
+      cur.tax = round2(cur.tax + (n.taxAmount || 0));
+      cur.subtotal = round2(cur.subtotal + (n.subtotal || 0));
+      returned.set(key, cur);
+    }
+  }
+  const rows = data
+    .map((inv) => {
+      const ret = returned.get(String(inv._id)) || { tax: 0, subtotal: 0 };
+      return {
+        inv,
+        netTax: round2(Math.max(0, (inv.taxAmount || 0) - ret.tax)),
+        netSubtotal: round2(Math.max(0, (inv.subtotal || 0) - ret.subtotal)),
+      };
+    })
+    .filter((r) => r.netTax > 0);
 
-  const allMatching = await SaleInvoiceModel.find(query).select("taxAmount").lean();
-  const totalTaxAmount = round2(allMatching.reduce((sum, i) => sum + (i.taxAmount || 0), 0));
+  const startIndex = (page - 1) * limit;
+  const result = rows.slice(startIndex, startIndex + limit).map(({ inv, netTax, netSubtotal }) => {
+    const dto = mapDbToDto(inv);
+    dto.taxAmount = netTax;
+    dto.subtotal = netSubtotal;
+    return dto;
+  });
+  const totalTaxAmount = round2(rows.reduce((sum, r) => sum + r.netTax, 0));
 
-  return { totalCount: count, totalTaxAmount, result: mapDbListToDtoList(data) };
+  return { totalCount: rows.length, totalTaxAmount, result };
 };
 
 // The real Accounts Receivable view — every Sale Invoice actually still
@@ -811,6 +858,15 @@ const update = async (
   };
   await validateSaleInput(data, scope, false);
 
+  // Moving the invoice to another customer moves the debt with it — only
+  // allowed while nothing has been delivered, paid or credited against it.
+  if (data.customerId !== undefined && String(data.customerId) !== String(invoice.customerId)) {
+    const credited = await CreditNoteModel.exists({ originalInvoiceId: invoice._id, status: { $ne: "Voided" } });
+    if (invoice.stockApplied || (invoice.paymentHistory || []).length || (invoice.refundHistory || []).length || credited) {
+      invalid("The customer can't be changed once the invoice is delivered, paid or has a credit note.");
+    }
+  }
+
   // New lines, or the same lines moved to another warehouse, must fit in what
   // that warehouse has free (an open invoice holds its stock there).
   const movesWarehouse =
@@ -965,11 +1021,12 @@ const updateDeliveryStatus = async (
 // Records a payment, recomputes paymentStatus, posts the AR-clearing entry.
 const addPayment = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SaleInvoiceResult> => {
   positive((data as { amount?: unknown }).amount, "Amount");
+  notInFuture(data.date, "Date");
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -991,7 +1048,7 @@ const addPayment = async (
   };
 
   const accountsReceivable = await ensureAccountsReceivable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method);
+  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
   await createJournalEntry({
     tenant: scope,
     createdBy,
@@ -1022,11 +1079,12 @@ const addPayment = async (
 // two refunds in a row can never together exceed what's actually due.
 const addRefund = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SaleInvoiceResult> => {
   positive((data as { amount?: unknown }).amount, "Amount");
+  notInFuture(data.date, "Date");
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -1048,7 +1106,7 @@ const addRefund = async (
   };
 
   const accountsReceivable = await ensureAccountsReceivable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method);
+  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
   await createJournalEntry({
     tenant: scope,
     createdBy,

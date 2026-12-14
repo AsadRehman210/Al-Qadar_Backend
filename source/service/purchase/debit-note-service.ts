@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, assertInTenant, validateLines } from "../../utility/helper/input-guard";
@@ -10,7 +11,7 @@ import { debitNoteDto } from "../../utility/dtos/purchase/debit-note-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/purchase/debit-note-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
-import { consumeBatch } from "../inventory/stock-batch-service";
+import { consumeBatch, consumeFefoBatches } from "../inventory/stock-batch-service";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsPayable, ensureVatReceivable, ensureInventory } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
@@ -142,11 +143,55 @@ const buildLines = (products: DebitNoteLineInput[], dnTaxPercent: number) =>
 // debit note level — Purchase Invoice itself carries no discount field, so
 // there's no existing per-line convention to mirror; it does not get
 // allocated back across each line's own tax computation.
+// A discount lowers the taxable amount too, so the tax shrinks in the same
+// proportion. It can't be negative or larger than the lines themselves.
 const computeTotals = (lines: { qty: number; price: number; taxAmount?: number | null }[], discount = 0) => {
   const gross = lines.reduce((sum, l) => sum + l.qty * l.price, 0);
-  const subtotal = gross - discount;
-  const taxAmount = Math.round(lines.reduce((sum, l) => sum + (l.taxAmount || 0), 0) * 100) / 100;
+  const disc = Number(discount) || 0;
+  if (disc < 0 || disc > gross + 0.005) invalid("Discount must be between 0 and the total of the returned lines.");
+  const subtotal = Math.round((gross - disc) * 100) / 100;
+  const lineTax = lines.reduce((sum, l) => sum + (l.taxAmount || 0), 0);
+  const taxAmount = Math.round((gross > 0 ? lineTax * (subtotal / gross) : 0) * 100) / 100;
   return { subtotal, taxAmount, total: subtotal + taxAmount };
+};
+
+/** Only goods actually received can be returned to the supplier. */
+const assertReturnable = (invoice: { stockApplied?: boolean | null; status?: string | null } | null) => {
+  if (!invoice || !invoice.stockApplied || invoice.status !== "Received") {
+    invalid("A debit note can only be raised against a received purchase invoice.");
+  }
+};
+
+/**
+ * Price, tax and batch of a returned line come from the purchase invoice —
+ * never from the request — so a note can't claim back more than was billed.
+ */
+const priceFromInvoice = async (
+  input: DebitNoteLineInput[],
+  invoice: { _id?: unknown; invoiceNumber?: string | null; warehouseId?: unknown; taxPercent?: number | null; products?: any[] | null }
+): Promise<DebitNoteLineInput[]> => {
+  const batches = await StockBatchModel.find({
+    warehouseId: invoice.warehouseId,
+    sourceType: "Purchase Invoice",
+    sourceRef: invoice.invoiceNumber,
+  })
+    .select("_id variantId")
+    .lean();
+  return input.map((line) => {
+    const src = (invoice.products || []).find((p: any) => lineKey(p.variantId) === lineKey(line.variantId));
+    if (!src) invalid("A returned line is not on the original purchase invoice.");
+    const batch = batches.find((b) => String(b.variantId) === String(line.variantId));
+    return {
+      ...line,
+      price: Number(src.price) || 0,
+      unit: src.unit || line.unit,
+      productName: src.productName || line.productName,
+      expiryDate: src.expiryDate || null,
+      batchId: batch ? String(batch._id) : null,
+      taxPercent:
+        src.taxPercent !== undefined && src.taxPercent !== null ? Number(src.taxPercent) : Number(invoice.taxPercent) || 0,
+    };
+  });
 };
 
 const create = async (
@@ -170,6 +215,12 @@ const create = async (
   if (String(originalInvoice.supplierId) !== String(data.supplierId)) {
     return { errorCode: "supplier_mismatch", result: null };
   }
+  assertReturnable(originalInvoice);
+  data = {
+    ...data,
+    taxPercent: Number(originalInvoice.taxPercent) || 0,
+    products: await priceFromInvoice(data.products, originalInvoice),
+  };
 
   // A debit note can never debit more of a line than was actually invoiced
   // on it, net of whatever's already been debited by other (non-Voided)
@@ -210,7 +261,7 @@ const create = async (
     taxPercent: data.taxPercent || 0,
     taxAmount,
     total,
-    currency: data.currency || "SAR",
+    currency: data.currency || (await getTenantCurrency(scope)),
     status: "Draft",
     notes: data.notes || null,
     stockApplied: false,
@@ -399,6 +450,11 @@ const updateStatus = async (
   };
 
   if (status === "Applied" && !dn.stockApplied) {
+    assertReturnable(
+      dn.originalInvoiceId
+        ? await PurchaseInvoiceModel.findById(dn.originalInvoiceId).select("stockApplied status").lean()
+        : null
+    );
     if (!NO_STOCK_MOVEMENT_REASONS.has(dn.reason || "")) {
       for (const line of dn.products || []) {
         await adjustStock(
@@ -416,6 +472,8 @@ const updateStatus = async (
         // warehouse total already dropped.
         if (line.batchId) {
           await consumeBatch(String(line.batchId), line.qty);
+        } else {
+          await consumeFefoBatches(scope, String(line.variantId), String(dn.warehouseId), line.qty);
         }
       }
     }

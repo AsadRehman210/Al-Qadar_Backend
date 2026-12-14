@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type PurchaseStatus = "Draft" | "Ordered" | "Transit" | "Received";
+export type PurchaseStatus = "Draft" | "Ordered" | "Transit" | "Received" | "Cancelled";
 export type PurchasePaymentStatus = "Pending" | "Partial" | "Cleared";
 
 export interface IPurchaseLine {
@@ -118,7 +118,7 @@ const purchaseInvoiceSchema: Schema<IPurchaseInvoiceModel> = new Schema(
     taxAmount: { type: Number, default: 0 },
     taxRecoverable: { type: Boolean, default: true },
     total: { type: Number, default: 0 },
-    status: { type: String, enum: ["Draft", "Ordered", "Transit", "Received"], default: "Draft" },
+    status: { type: String, enum: ["Draft", "Ordered", "Transit", "Received", "Cancelled"], default: "Draft" },
     // Guards the receive-stock effect so it only ever fires once.
     stockApplied: { type: Boolean, default: false },
     paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared"], default: "Pending" },
