@@ -12,6 +12,7 @@ const TYPE_PERMISSIONS: Record<NotificationType, string[]> = {
   payroll_reminder: [PERMISSIONS.payrollRun.view],
   asset_expiry: [PERMISSIONS.asset.view],
   budget_overrun: [PERMISSIONS.budget.view],
+  asset_depreciation: [PERMISSIONS.asset.view],
 };
 
 const oid = (v: unknown) => new mongoose.Types.ObjectId(String(v));

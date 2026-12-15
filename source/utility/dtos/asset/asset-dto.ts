@@ -17,6 +17,8 @@ export interface maintenanceRecordDto {
   vendor?: string | null;
   status?: string | null;
   nextMaintenanceDate?: Date | null;
+  bankAccountId?: string | null;
+  journalEntryId?: string | null;
 }
 
 export interface insuranceDto {
@@ -33,6 +35,8 @@ export interface disposalDto {
   date?: Date | null;
   method?: string | null;
   salePrice: number;
+  taxPercent?: number | null;
+  taxAmount?: number | null;
   reason?: string | null;
   approvedBy?: string | null;
   journalEntryId?: string | null;
@@ -76,6 +80,9 @@ export interface assetPaymentDto {
   bankAccountId?: string | null;
   bankAccountName?: string | null;
   journalEntryId?: string | null;
+  reversedAt?: Date | null;
+  reverseReason?: string | null;
+  reverseJournalEntryId?: string | null;
 }
 
 export interface assetDto {
@@ -101,6 +108,8 @@ export interface assetDto {
   assignedDate?: Date | null;
   assignmentHistory: assignmentHistoryDto[];
   maintenanceHistory: maintenanceRecordDto[];
+  voidedAt?: Date | null;
+  voidReason?: string | null;
   insurance?: insuranceDto | null;
   disposal?: disposalDto | null;
   locationHistory: locationHistoryDto[];

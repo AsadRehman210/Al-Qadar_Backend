@@ -159,7 +159,7 @@ const updateClearanceItem = async (
       assignedToId: exit.employeeId,
       adminId: exit.adminId,
       merchantId: exit.merchantId,
-      status: { $ne: "Disposed" },
+      status: { $nin: ["Disposed", "Voided"] },
       isDeleted: { $ne: true },
     });
     if (assigned) return { errorCode: "assets_assigned", result: null };

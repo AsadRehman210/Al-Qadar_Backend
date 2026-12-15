@@ -3,6 +3,7 @@ import * as assetService from "../../service/asset/asset-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { requireReason } from "../../service/finance/journal-service";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const ERROR_MESSAGE: Record<string, string> = {
@@ -21,7 +22,7 @@ const ERROR_MESSAGE: Record<string, string> = {
   purchase_value_required: Messages.MSG_ASSET_PURCHASE_VALUE_REQUIRED,
   exceeds_balance: Messages.MSG_PAYMENT_EXCEEDS_BALANCE,
   payment_not_applicable: "Payments can only be recorded for purchased or opening-balance assets.",
-  bank_account_required: "Select a bank/cash account (linked to the Chart of Accounts) to record this payment.",
+  bank_account_required: "Select an active bank/cash account (linked to the Chart of Accounts).",
   invalid_paid_amount: "Paid amount is not valid: for a Partial payment it must be more than zero and less than the total; for Cleared it must cover the full total.",
 };
 
@@ -51,7 +52,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search?: string; status?: string; categoryId?: string;       assignedToId?: string; location?: string; historyEmployeeId?: string; unassignedOnly?: string;
     };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
-    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
+    // limit=all → every asset (the asset reports need the whole register).
+    const limit = query.limit === "all" ? 0 : !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
 
     const filter = buildScopeFilter(user, query);
     const result = await assetService.getAll(filter, page, limit, {
@@ -140,7 +142,7 @@ const addMaintenance = async (req: Request, res: Response): Promise<Response> =>
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await assetService.addMaintenance(req.params.id, req.body, filter);
+    const result = await assetService.addMaintenance(req.params.id, req.body, filter, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -314,6 +316,36 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const reversePayment = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const reason = requireReason(req.body?.reason);
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.reversePayment(req.params.id, req.params.paymentId, filter, resolveActorId(user), reason);
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const voidAsset = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const reason = requireReason(req.body?.reason);
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.voidAsset(req.params.id, filter, resolveActorId(user), reason);
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const getDistinctLocations = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -358,4 +390,6 @@ export {
   postDepreciation,
   postAppreciation,
   addPayment,
+  reversePayment,
+  voidAsset,
 };

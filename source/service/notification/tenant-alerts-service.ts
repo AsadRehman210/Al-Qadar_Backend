@@ -155,7 +155,7 @@ const assetExpiry = async (scope: TenantScope, now: Date): Promise<AlertDraft | 
   const since = new Date(now.getTime() - 7 * DAY);
   const rows = await AssetModel.find({
     ...tenantMatch(scope),
-    status: { $ne: "Disposed" },
+    status: { $nin: ["Disposed", "Voided"] },
     $or: [{ warrantyUntil: { $gte: since, $lte: until } }, { "insurance.expiryDate": { $gte: since, $lte: until } }],
   })
     .select("assetTag name warrantyUntil insurance")

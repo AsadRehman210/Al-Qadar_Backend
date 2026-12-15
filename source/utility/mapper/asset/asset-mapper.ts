@@ -48,6 +48,8 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
     vendor: m.vendor || null,
     status: m.status || null,
     nextMaintenanceDate: m.nextMaintenanceDate || null,
+    bankAccountId: m.bankAccountId ? String(m.bankAccountId) : null,
+    journalEntryId: m.journalEntryId ? String(m.journalEntryId) : null,
   }));
 
   const insurance: insuranceDto | null = dbModel.insurance
@@ -67,6 +69,8 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
         date: dbModel.disposal.date || null,
         method: dbModel.disposal.method || null,
         salePrice: dbModel.disposal.salePrice || 0,
+        taxPercent: dbModel.disposal.taxPercent ?? null,
+        taxAmount: dbModel.disposal.taxAmount ?? null,
         reason: dbModel.disposal.reason || null,
         approvedBy: dbModel.disposal.approvedBy ? String(dbModel.disposal.approvedBy) : null,
         journalEntryId: dbModel.disposal.journalEntryId ? String(dbModel.disposal.journalEntryId) : null,
@@ -125,6 +129,8 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
     assignedDate: dbModel.assignedDate || null,
     assignmentHistory,
     maintenanceHistory,
+    voidedAt: dbModel.voidedAt || null,
+    voidReason: dbModel.voidReason || null,
     insurance,
     disposal,
     locationHistory,
@@ -148,10 +154,11 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
 };
 
 const mapPaymentFields = (dbModel: IAssetModel) => {
+  // Same rule as the service: only an asset that put an amount in Accounts
+  // Payable has a balance to pay.
   const tracksPayment =
     dbModel.acquisitionType === "purchased" ||
-    dbModel.acquisitionType === "opening" ||
-    Boolean(dbModel.paymentStatus) ||
+    (dbModel.acquisitionType === "opening" && Boolean(dbModel.paymentStatus)) ||
     (dbModel.paymentHistory || []).length > 0;
   const payableBase = Math.round(
     ((dbModel.purchaseCost || dbModel.capitalizedAmount || dbModel.currentValue) || 0) * 100
@@ -167,8 +174,12 @@ const mapPaymentFields = (dbModel: IAssetModel) => {
       : null,
     bankAccountName: (p.bankAccountId as any)?.name || null,
     journalEntryId: p.journalEntryId ? String(p.journalEntryId) : null,
+    reversedAt: p.reversedAt || null,
+    reverseReason: p.reverseReason || null,
+    reverseJournalEntryId: p.reverseJournalEntryId ? String(p.reverseJournalEntryId) : null,
   }));
-  const paidAmount = Math.round(paymentHistory.reduce((s, p) => s + (p.amount || 0), 0) * 100) / 100;
+  // A reversed payment stays listed but no longer counts as paid.
+  const paidAmount = Math.round(paymentHistory.filter((p) => !p.reversedAt).reduce((s, p) => s + (p.amount || 0), 0) * 100) / 100;
   let paymentStatus = dbModel.paymentStatus || null;
   if (tracksPayment && !paymentStatus) {
     paymentStatus = paidAmount <= 0 ? "Pending" : paidAmount >= payableBase ? "Cleared" : "Partial";

@@ -113,9 +113,11 @@ const getProfitAndLoss = async (
 
   const totalRevenue = revenue.reduce((sum, r) => sum + r.amount, 0);
   const totalExpenses = expenses.reduce((sum, r) => sum + r.amount, 0);
-  // Cost of sales = the 53xx accounts (Cost of Goods Sold 5300, Inventory
-  // Loss 5310 …), so the page can show gross profit before overheads.
-  const costOfSales = expenses.filter((r) => String(r.code || "").startsWith("53")).reduce((sum, r) => sum + r.amount, 0);
+  // Cost of sales = Cost of Goods Sold (5300) and Inventory Loss (5310) only,
+  // so the page can show gross profit before overheads. (The other 53xx
+  // codes — marketing, loss on asset disposal … — are overheads.)
+  const COST_OF_SALES_CODES = new Set(["5300", "5310"]);
+  const costOfSales = expenses.filter((r) => COST_OF_SALES_CODES.has(String(r.code || ""))).reduce((sum, r) => sum + r.amount, 0);
 
   return {
     revenue,

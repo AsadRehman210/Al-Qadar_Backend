@@ -2,7 +2,9 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { positive } from "../../utility/helper/input-guard";
+import { positive, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { SupplierModel } from "../../model/purchase/supplier-model";
+import { AssetModel } from "../../model/asset/asset-model";
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -12,7 +14,7 @@ import { assetPurchaseDto } from "../../utility/dtos/asset/asset-purchase-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-purchase-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, postReversal } from "../finance/journal-service";
 import {
   ensureAccountsPayable,
   ensureVatReceivable,
@@ -177,7 +179,29 @@ const resolvePaymentIntent = (
   };
 };
 
+// Checks shared by create and update: a supplier of this company, no
+// future dates, sane tax and line amounts.
+const checkInputs = async (data: Partial<CreateInput>, scope: TenantScope) => {
+  if (data.supplierId !== undefined) await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
+  if (data.date) notInFuture(data.date, "Purchase date");
+  if (data.paymentDate) notInFuture(data.paymentDate, "Payment date");
+  if (data.taxPercent !== undefined && data.taxPercent !== null) {
+    nonNegative(data.taxPercent, "VAT %");
+    if (Number(data.taxPercent) > 100) invalid("VAT % can't be more than 100.");
+  }
+  for (const line of data.lines || []) {
+    positive(line.qty, "Quantity");
+    nonNegative(line.price, "Price");
+    if (line.taxPercent !== undefined && line.taxPercent !== null) {
+      nonNegative(line.taxPercent, "Line VAT %");
+      if (Number(line.taxPercent) > 100) invalid("VAT % can't be more than 100.");
+    }
+  }
+};
+
 const create = async (data: CreateInput, scope: TenantScope, createdBy: string): Promise<Result> => {
+  if (!data.supplierId) invalid("Supplier is required.");
+  await checkInputs(data, scope);
   if (!(await validateCategories(data.lines || [], scope))) {
     return { errorCode: "category_required", result: null };
   }
@@ -218,7 +242,8 @@ const create = async (data: CreateInput, scope: TenantScope, createdBy: string):
     initialPaymentDate: intent.initialPaymentDate,
     initialPaymentReference: intent.initialPaymentReference,
     notes: data.notes || null,
-    currency: data.currency || (await getTenantCurrency(scope)),
+    // Always the company currency (the books keep one currency).
+    currency: await getTenantCurrency(scope),
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -259,6 +284,13 @@ const update = async (id: string, data: Partial<CreateInput>, filter: Record<str
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (doc.posted) return { errorCode: "already_posted", result: null };
+  if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
+
+  const tenant: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+  await checkInputs(data, tenant);
 
   if (data.supplierId !== undefined) doc.supplierId = data.supplierId as any;
   if (data.date !== undefined) doc.date = toDateOnly(data.date);
@@ -270,20 +302,33 @@ const update = async (id: string, data: Partial<CreateInput>, filter: Record<str
     merchantId: doc.merchantId ? String(doc.merchantId) : null,
   };
 
-  if (data.lines !== undefined) {
-    if (!(await validateCategories(data.lines, scope))) {
-      return { errorCode: "category_required", result: null };
-    }
+  if (data.lines !== undefined && !(await validateCategories(data.lines, scope))) {
+    return { errorCode: "category_required", result: null };
+  }
+  // Totals and each line's unit cost depend on the lines, the VAT % and
+  // whether VAT is recoverable — recompute whenever any of them changes
+  // (changing only the VAT % used to leave the old totals in place).
+  if (data.lines !== undefined || data.taxPercent !== undefined || data.taxRecoverable !== undefined) {
+    const lines: LineInput[] =
+      data.lines ??
+      (doc.lines || []).map((line: any) => ({
+        name: line.name,
+        categoryId: String(line.categoryId),
+        qty: line.qty,
+        price: line.price,
+        taxPercent: line.taxPercent,
+        serialNumber: line.serialNumber || undefined,
+        location: line.location || undefined,
+        usefulLifeYears: line.usefulLifeYears || undefined,
+      }));
     const taxPercent = data.taxPercent ?? doc.taxPercent ?? 0;
     const taxRecoverable = doc.taxRecoverable !== false;
-    const { subtotal, taxAmount, total } = computeTotals(data.lines, taxPercent);
-    doc.lines = withLineAmounts(data.lines, taxPercent, taxRecoverable) as any;
+    const { subtotal, taxAmount, total } = computeTotals(lines, taxPercent);
+    doc.lines = withLineAmounts(lines, taxPercent, taxRecoverable) as any;
     doc.taxPercent = taxPercent;
     doc.subtotal = subtotal;
     doc.taxAmount = taxAmount;
     doc.total = total;
-  } else if (data.taxPercent !== undefined) {
-    doc.taxPercent = data.taxPercent;
   }
 
   if (
@@ -333,7 +378,9 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (doc.posted) return { errorCode: "already_posted", result: null };
+  if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
   if (!doc.lines?.length) return { errorCode: "category_required", result: null };
+  if (doc.date) notInFuture(doc.date, "Purchase date");
 
   const scope: TenantScope = {
     adminId: doc.adminId ? String(doc.adminId) : null,
@@ -405,7 +452,8 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
     journal = await createJournalEntry({
       tenant: scope,
       createdBy: actor,
-      date: new Date(),
+      // Booked on the purchase date (it used to land on the day it was posted).
+      date: doc.date || new Date(),
       memo: `Asset Purchase ${doc.purchaseNumber}`,
       lines: [
         { accountId: String(fixedAssets._id), debit: assetDebit, credit: 0 },
@@ -478,8 +526,10 @@ async function addPayment(
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (!doc.posted) return { errorCode: "not_posted", result: null };
+  if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
+  notInFuture(data.date, "Payment date");
 
-  const paidToDate = (doc.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+  const paidToDate = (doc.paymentHistory || []).filter((p: any) => !p.reversedAt).reduce((sum, p) => sum + (p.amount || 0), 0);
   const balanceDue = (doc.total || 0) - paidToDate;
   if (data.amount > balanceDue) return { errorCode: "exceeds_balance", result: null };
 
@@ -509,10 +559,10 @@ async function addPayment(
   }
 
   const accountsPayable = await ensureAccountsPayable(scope, createdBy);
-  await createJournalEntry({
+  const payJournal = await createJournalEntry({
     tenant: scope,
     createdBy,
-    date: new Date(data.date),
+    date: toDateOnly(data.date),
     memo: `Payment sent — Asset Purchase ${doc.purchaseNumber}`,
     lines: [
       { accountId: String(accountsPayable._id), debit: data.amount, credit: 0 },
@@ -528,6 +578,7 @@ async function addPayment(
       method: data.method || null,
       reference: data.reference || null,
       bankAccountId: bankAccountId as any,
+      journalEntryId: payJournal._id as any,
     },
   ] as any;
   const newPaid = paidToDate + data.amount;
@@ -536,6 +587,88 @@ async function addPayment(
   await populateAll(doc);
   return { errorCode: "success", result: mapDbToDto(doc) };
 }
+
+/** Reverses one payment of a posted asset purchase (with a reason). */
+const reversePayment = async (
+  id: string,
+  paymentId: string,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason: string
+): Promise<Result> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return { errorCode: "not_found", result: null };
+  if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
+  const payment: any = (doc.paymentHistory || []).find((p: any) => String(p._id) === String(paymentId));
+  if (!payment) invalid("Payment not found.");
+  if (payment.reversedAt) invalid("This payment is already reversed.");
+  if (!payment.journalEntryId) {
+    invalid("This payment was recorded before reversals were supported and has no linked journal — reverse it from the journal entries instead.");
+  }
+  const scope: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+  const reversal = await postReversal(payment.journalEntryId, scope, actor, new Date(), `Payment reversed — Asset Purchase ${doc.purchaseNumber}`, reason);
+  payment.reversedAt = new Date();
+  payment.reverseReason = reason;
+  payment.reverseJournalEntryId = reversal._id;
+  const paid = round2((doc.paymentHistory || []).filter((p: any) => !p.reversedAt).reduce((s, p) => s + (p.amount || 0), 0));
+  doc.paymentStatus = paid <= 0 ? "Pending" : paid >= (doc.total || 0) ? "Cleared" : "Partial";
+  doc.markModified("paymentHistory");
+  await doc.save();
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
+
+/**
+ * Voids a posted asset purchase recorded by mistake: the purchase journal is
+ * reversed, the assets it created are removed, and the purchase is kept on
+ * record as Voided. Only while its payments are all reversed and none of its
+ * assets has been depreciated, revalued, maintained at a cost, assigned or
+ * disposed of.
+ */
+const voidPurchase = async (
+  id: string,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason: string
+): Promise<Result> => {
+  const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
+  if (!doc) return { errorCode: "not_found", result: null };
+  if (!doc.posted || doc.status !== "Posted") return { errorCode: "not_posted", result: null };
+  if ((doc.paymentHistory || []).some((p: any) => !p.reversedAt)) {
+    invalid("Reverse this purchase's payments first.");
+  }
+  const scope: TenantScope = {
+    adminId: doc.adminId ? String(doc.adminId) : null,
+    merchantId: doc.merchantId ? String(doc.merchantId) : null,
+  };
+  const assets = await AssetModel.find({ assetPurchaseId: doc._id, ...inTenant(scope) }).lean();
+  for (const a of assets) {
+    if (
+      a.status === "Disposed" ||
+      a.assignedToId ||
+      a.lastDepreciationThrough ||
+      (a.valuationHistory || []).length ||
+      (a.maintenanceHistory || []).some((m: any) => m.journalEntryId) ||
+      (a.assignmentHistory || []).length
+    ) {
+      invalid(`Asset ${a.assetTag || a.name} from this purchase is already in use (assigned, depreciated, maintained or disposed) — dispose of it instead.`);
+    }
+  }
+  if (doc.journalEntryId) {
+    const reversal = await postReversal(doc.journalEntryId, scope, actor, new Date(), `Asset Purchase voided ${doc.purchaseNumber}`, reason);
+    (doc as any).voidJournalEntryId = reversal._id;
+  }
+  await removeAssetsOfPurchase(String(doc._id), scope);
+  doc.status = "Voided";
+  (doc as any).voidedAt = new Date();
+  (doc as any).voidReason = reason;
+  await doc.save();
+  await populateAll(doc);
+  return { errorCode: "success", result: mapDbToDto(doc) };
+};
 
 const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<ErrorCode> => {
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
@@ -566,6 +699,7 @@ const listOpenPayables = async (
   const query = {
     ...filter,
     posted: true,
+    status: { $ne: "Voided" },
     ...buildSearchCondition(options.search, ["purchaseNumber"]),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
@@ -599,6 +733,8 @@ const createTx = transactional(create);
 const updateTx = transactional(update);
 const postTx = transactional(post);
 const addPaymentTx = transactional(addPayment);
+const reversePaymentTx = transactional(reversePayment);
+const voidPurchaseTx = transactional(voidPurchase);
 const deleteByIDTx = (...args: Parameters<typeof deleteByID>) =>
   runInTransaction(() => deleteByID(...args), { abortIf: (code) => code !== "success" });
 
@@ -609,6 +745,8 @@ export {
   updateTx as update,
   postTx as post,
   addPaymentTx as addPayment,
+  reversePaymentTx as reversePayment,
+  voidPurchaseTx as voidPurchase,
   deleteByIDTx as deleteByID,
   listOpenPayables,
 };

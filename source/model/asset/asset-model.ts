@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type AssetStatus = "In use" | "In storage" | "Maintenance" | "Disposed";
+export type AssetStatus = "In use" | "In storage" | "Maintenance" | "Disposed" | "Voided";
 export type DepreciationMethod = "straight_line" | "declining";
 export type AssetAcquisitionType = "purchased" | "opening" | "from_purchase";
 export type AssetValuationType = "depreciation" | "appreciation";
@@ -34,6 +34,9 @@ export interface IMaintenanceRecord {
   vendor?: string | null;
   status?: string | null;
   nextMaintenanceDate?: Date | null;
+  // Cost booked as Repairs & Maintenance expense, paid from this account.
+  bankAccountId?: mongoose.Types.ObjectId | null;
+  journalEntryId?: mongoose.Types.ObjectId | null;
 }
 
 export interface IInsurance {
@@ -50,6 +53,8 @@ export interface IDisposal {
   date?: Date | null;
   method?: string | null;
   salePrice?: number | null;
+  taxPercent?: number | null;
+  taxAmount?: number | null;
   reason?: string | null;
   approvedBy?: mongoose.Types.ObjectId | null;
   journalEntryId?: mongoose.Types.ObjectId | null;
@@ -71,8 +76,13 @@ export interface IAssetDocument {
 }
 
 export interface IAssetPayment {
+  _id?: mongoose.Types.ObjectId;
   date?: Date | null;
   amount?: number | null;
+  // Reversed payments stay on record (amount no longer counts as paid).
+  reversedAt?: Date | null;
+  reverseReason?: string | null;
+  reverseJournalEntryId?: mongoose.Types.ObjectId | null;
   method?: string | null;
   reference?: string | null;
   bankAccountId?: mongoose.Types.ObjectId | null;
@@ -115,6 +125,10 @@ export interface IAssetModel extends Document {
   lastDepreciationThrough?: Date | null;
   paymentStatus?: AssetPaymentStatus | null;
   paymentHistory: IAssetPayment[];
+  // Set when an asset recorded by mistake is voided (journal reversed).
+  voidedAt?: Date | null;
+  voidReason?: string | null;
+  voidJournalEntryId?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -142,6 +156,8 @@ const maintenanceRecordSchema = new Schema<IMaintenanceRecord>(
     vendor: { type: String, default: null },
     status: { type: String, default: "Completed" },
     nextMaintenanceDate: { type: Date, default: null },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
   },
   { _id: true }
 );
@@ -164,6 +180,8 @@ const disposalSchema = new Schema<IDisposal>(
     date: { type: Date, default: null },
     method: { type: String, default: null },
     salePrice: { type: Number, default: 0 },
+    taxPercent: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
     reason: { type: String, default: null },
     approvedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
@@ -214,6 +232,9 @@ const assetPaymentSchema = new Schema<IAssetPayment>(
     reference: { type: String, default: null },
     bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    reversedAt: { type: Date, default: null },
+    reverseReason: { type: String, default: null },
+    reverseJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
   },
   { _id: true }
 );
@@ -230,7 +251,7 @@ const assetSchema: Schema<IAssetModel> = new Schema(
     warrantyUntil: { type: Date, default: null },
     currentValue: { type: Number, default: 0 },
     currency: { type: String, default: "SAR" },
-    status: { type: String, enum: ["In use", "In storage", "Maintenance", "Disposed"], default: "In storage" },
+    status: { type: String, enum: ["In use", "In storage", "Maintenance", "Disposed", "Voided"], default: "In storage" },
     notes: { type: String, default: null },
     depreciationMethod: { type: String, enum: ["straight_line", "declining"], default: "straight_line" },
     usefulLifeYears: { type: Number, default: 5 },
@@ -261,6 +282,9 @@ const assetSchema: Schema<IAssetModel> = new Schema(
       default: null,
     },
     paymentHistory: { type: [assetPaymentSchema], default: [] },
+    voidedAt: { type: Date, default: null },
+    voidReason: { type: String, default: null },
+    voidJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

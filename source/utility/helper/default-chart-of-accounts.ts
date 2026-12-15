@@ -41,6 +41,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: DefaultAccountSeed[] = [
   { code: "5230", name: "Training & Certification Expense", type: "Expense", subType: "operating_expense" },
   { code: "5240", name: "Bank Charges Expense", type: "Expense", subType: "operating_expense" },
   { code: "5250", name: "Utilities Expense", type: "Expense", subType: "operating_expense" },
+  { code: "5260", name: "Repairs & Maintenance Expense", type: "Expense", subType: "operating_expense" },
   { code: "5290", name: "Other Operating Expense", type: "Expense", subType: "operating_expense" },
   { code: "5310", name: "Inventory Loss & Write-off Expense", type: "Expense", subType: "operating_expense" },
   { code: "5320", name: "Internal Use Expense", type: "Expense", subType: "operating_expense" },

@@ -3,6 +3,7 @@ import * as assetPurchaseService from "../../service/asset/asset-purchase-servic
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { requireReason } from "../../service/finance/journal-service";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const ERROR_MESSAGE: Record<string, string> = {
@@ -121,6 +122,36 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const reversePayment = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const reason = requireReason(req.body?.reason);
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.reversePayment(req.params.id, req.params.paymentId, filter, resolveActorId(user), reason);
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const voidPurchase = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const reason = requireReason(req.body?.reason);
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetPurchaseService.voidPurchase(req.params.id, filter, resolveActorId(user), reason);
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -135,4 +166,4 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, get, update, post, addPayment, deleteByID };
+export { create, getAll, get, update, post, addPayment, reversePayment, voidPurchase, deleteByID };

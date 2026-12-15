@@ -235,6 +235,7 @@ const ensureAccumulatedDepreciation = async (scope: TenantScope, createdBy: stri
   });
 };
 const ensureLossOnDisposal = ensureExpenseAccount("5350", "Loss on Disposal of Asset");
+const ensureRepairsMaintenance = ensureExpenseAccount("5260", "Repairs & Maintenance Expense");
 const ensureCashOnHand = async (scope: TenantScope, createdBy: string): Promise<IChartOfAccountModel> => {
   const existing = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "1000" });
   if (existing) return existing;
@@ -344,6 +345,7 @@ export {
   ensureDepreciationExpense,
   ensureRevaluationReserve,
   ensureLossOnDisposal,
+  ensureRepairsMaintenance,
   ensureGainOnDisposal,
   ensureCashOnHand,
 };
