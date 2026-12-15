@@ -1,3 +1,6 @@
+import { toCalendarDate } from "../../utility/helper/date-only";
+import { ReconciliationSessionModel } from "../../model/finance/reconciliation-session-model";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { getTenantCurrency } from "../account/account-service";
 import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -65,6 +68,39 @@ const generateJournalNo = async (tenant: TenantScope): Promise<string> => {
 // the entry is balanced (this is the "hard-coded offsetting account" bug the
 // frontend's own Journal Entries fake data has, avoided here for real) and
 // fans the header out into individual LedgerLine rows.
+const guardReconciledPeriods = async (
+  lines: { accountId: string }[],
+  tenant: { adminId?: unknown; merchantId?: unknown },
+  date: Date
+): Promise<void> => {
+  const accountIds = [...new Set(lines.map((l) => String(l.accountId)).filter(Boolean))];
+  if (!accountIds.length) return;
+  const banks = await BankAccountModel.find({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    chartAccountId: { $in: accountIds },
+  })
+    .select("_id name")
+    .lean();
+  if (!banks.length) return;
+  const day = toCalendarDate(date);
+  const locked = await ReconciliationSessionModel.findOne({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    bankAccountId: { $in: banks.map((b) => b._id) },
+    status: "Reconciled",
+    periodEnd: { $gte: day },
+  })
+    .select("bankAccountId periodEnd")
+    .lean();
+  if (locked) {
+    const bank = banks.find((b) => String(b._id) === String(locked.bankAccountId));
+    invalid(
+      `${bank?.name || "This bank account"} is reconciled up to ${toCalendarDate(locked.periodEnd as Date).toISOString().slice(0, 10)} — post this entry on a later date.`
+    );
+  }
+};
+
 const createJournalEntry = async (input: CreateJournalEntryInput) =>
   // Header + ledger lines are one unit: never a journal without its lines.
   runInTransaction(async () => {
@@ -79,6 +115,10 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
 
   // No overdraft: money may only leave a bank/cash account that has it.
   await guardCashOutflows(input.lines, input.tenant);
+  // Period lock: nothing may be posted to a bank account on a date inside a
+  // period already reconciled for it (that would silently break the
+  // reconciled balance).
+  await guardReconciledPeriods(input.lines, input.tenant, input.date);
 
   const journalNo = await generateJournalNo(input.tenant);
   // Ledger lines are in the tenant's own currency, not a fixed SAR.

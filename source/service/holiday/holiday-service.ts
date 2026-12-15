@@ -42,7 +42,9 @@ const create = async (
     name: data.name,
     date,
     type: data.type || "Public",
-    recurring: data.recurring ?? true,
+    // Not recurring unless asked: a lunar holiday (Eid…) falls on a different
+    // date every year, so repeating it on the same date was wrong.
+    recurring: data.recurring ?? false,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -107,7 +109,8 @@ const update = async (
   filter: Record<string, unknown>
 ): Promise<HolidayResult> => {
   const updatePayload: Record<string, unknown> = stripProtected(data);
-  if (data.date) updatePayload.date = new Date(data.date);
+  // Same calendar-date storage as create (new Date() could shift it a day).
+  if (data.date) updatePayload.date = toCalendarDate(data.date);
 
   const updated = await HolidayModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },

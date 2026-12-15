@@ -21,6 +21,8 @@ export interface specialPaymentDto {
   approvedBy?: string | null;
   approvedOn?: Date | null;
   paidOn?: Date | null;
+  reversedOn?: Date | null;
+  reversalReason?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

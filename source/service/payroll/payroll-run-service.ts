@@ -176,6 +176,83 @@ const employeesRelyingOnRun = async (run: IPayrollRunModel): Promise<boolean> =>
   );
 };
 
+type PolicyDoc = Awaited<ReturnType<typeof getPolicyForMonth>>;
+
+/**
+ * The attendance policy in effect on each day (a policy implemented in the
+ * middle of a month used to apply to the whole month). Days before the
+ * first policy use the earliest one.
+ */
+const loadPolicyPicker = async (to: Date, scope: TenantScope): Promise<(day: Date) => PolicyDoc> => {
+  const all = await AttendancePolicyModel.find({ ...inTenant(scope), implementedDate: { $lte: to } })
+    .sort({ implementedDate: 1 })
+    .lean();
+  const fallback = all.length ? null : await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean();
+  return (day: Date) => {
+    let picked: PolicyDoc = all.length ? all[0] : fallback;
+    const t = toCalendarDate(day).getTime();
+    for (const p of all) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
+    return picked;
+  };
+};
+
+export interface AbsenceCount {
+  absentDays: number;
+  unpaidLeaveDays: number;
+  halfDays: number;
+  /** Sum of (deducted day units / that day's salary calculation days) — multiply by monthly pay for the deduction. */
+  deductionFactor: number;
+}
+
+/**
+ * Deductible absence on the employee's working days in [from, until]:
+ *   no record ............ absent (unless that day's policy is "Always Present")
+ *   Absent ............... 1 day
+ *   Leave (unpaid type) .. 1 day;  paid leave .. 0
+ *   Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ * Shared by payroll and the final settlement.
+ */
+const countAbsence = async (
+  employee: Parameters<typeof isWorkingDay>[0],
+  employeeId: unknown,
+  from: Date,
+  until: Date,
+  scope: TenantScope,
+  policyOn: (day: Date) => PolicyDoc
+): Promise<AbsenceCount> => {
+  const out: AbsenceCount = { absentDays: 0, unpaidLeaveDays: 0, halfDays: 0, deductionFactor: 0 };
+  if (from > until) return out;
+  const records = await AttendanceModel.find({ employeeId, ...inTenant(scope), date: { $gte: from, $lte: until } }).lean();
+  const byDay = new Map(records.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
+  const holidays = await loadHolidayKeys(scope, from, until);
+  for (const day of eachDay(from, until)) {
+    if (!isWorkingDay(employee, day, holidays)) continue;
+    const policy = policyOn(day);
+    const perDay = 1 / (policy?.salaryCalculationDays || 30);
+    const rec = byDay.get(dateKey(day));
+    if (!rec) {
+      if (!policy?.rules?.alwaysPresent) {
+        out.absentDays += 1;
+        out.deductionFactor += perDay;
+      }
+      continue;
+    }
+    if (rec.status === "Absent") {
+      out.absentDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) {
+      out.unpaidLeaveDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Half-day") {
+      if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
+      if (rec.leaveId) out.unpaidLeaveDays += 0.5;
+      else out.halfDays += 1;
+      out.deductionFactor += perDay * 0.5;
+    }
+  }
+  return out;
+};
+
 const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const r2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
@@ -244,8 +321,7 @@ const computeLine = async (
   const designation = employee?.designationId
     ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
     : null;
-  const policy = await getPolicyForMonth(month, scope);
-  const rules = policy?.rules || {};
+  const policyOn = await loadPolicyPicker(lastDay, scope);
 
   const prorate = (v: number) => r2((Number(v) || 0) * employedFactor);
   const basic = prorate(salary.basic);
@@ -263,55 +339,33 @@ const computeLine = async (
     ...inTenant(scope),
     date: { $gte: windowStart, $lte: windowEnd },
   }).lean();
-  const byDay = new Map(monthAttendance.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
 
-  // Absence over the working days already past (future days can't be absent).
+  // Absence over the working days already past (future days can't be
+  // absent), each day under the policy in effect that day.
   const today = todayCalendarDate();
   const countUntil = windowEnd < today ? windowEnd : today;
-  let absentDays = 0;
-  let unpaidLeaveDays = 0;
-  let halfDays = 0;
-  if (windowStart <= countUntil) {
-    const holidays = await loadHolidayKeys(scope, windowStart, countUntil);
-    for (const day of eachDay(windowStart, countUntil)) {
-      if (!isWorkingDay(employee, day, holidays)) continue;
-      const rec = byDay.get(dateKey(day));
-      if (!rec) {
-        // Under an "Always Present" policy attendance isn't marked, so a
-        // day without a record is a worked day — only an explicit Absent
-        // or unpaid leave record deducts.
-        if (!rules.alwaysPresent) absentDays += 1;
-        continue;
-      }
-      if (rec.status === "Absent") absentDays += 1;
-      else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) unpaidLeaveDays += 1;
-      else if (rec.status === "Half-day") {
-        if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
-        if (rec.leaveId) unpaidLeaveDays += 0.5;
-        else halfDays += 1;
-      }
-    }
-  }
+  const absence = await countAbsence(employee, employeeId, windowStart, countUntil, scope, policyOn);
+  const { absentDays, unpaidLeaveDays, halfDays } = absence;
+  const attendanceDeduction = r2(absence.deductionFactor * salary.basic);
 
-  const salaryCalculationDays = policy?.salaryCalculationDays || 30;
-  const dailyRate = salaryCalculationDays ? salary.basic / salaryCalculationDays : 0;
-  const attendanceDeduction = r2((absentDays + unpaidLeaveDays + halfDays * 0.5) * dailyRate);
-
-  // Late / early beyond grace. A manager-approved day is excused when the
-  // policy turns approval into a full day.
+  // Late / early beyond grace, at the rate of the policy in effect that day.
+  // A manager-approved day is excused when that policy turns approval into
+  // a full day.
   let lateMinutes = 0;
-  if (!rules.alwaysPresent) {
-    for (const rec of monthAttendance) {
-      // Only Present days: a Half-day is already deducted as half a day, so
-      // its short hours must not be charged again as early leave.
-      if (rec.leaveId || rec.status !== "Present") continue;
-      const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
-      const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
-      if (!lateExcused) lateMinutes += rec.lateMinutes || 0;
-      if (!earlyExcused) lateMinutes += rec.earlyLeaveMinutes || 0;
-    }
+  let lateDeduction = 0;
+  for (const rec of monthAttendance) {
+    // Only Present days: a Half-day is already deducted as half a day, so
+    // its short hours must not be charged again as early leave.
+    if (rec.leaveId || rec.status !== "Present") continue;
+    const rules = policyOn(toCalendarDate(rec.date as Date))?.rules || {};
+    if (rules.alwaysPresent) continue;
+    const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
+    const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
+    const minutes = (lateExcused ? 0 : rec.lateMinutes || 0) + (earlyExcused ? 0 : rec.earlyLeaveMinutes || 0);
+    lateMinutes += minutes;
+    lateDeduction += minutes * (rules.deductionPerMinute || 0);
   }
-  const lateDeduction = r2(lateMinutes * (rules.deductionPerMinute || 0));
+  lateDeduction = r2(lateDeduction);
 
   const overtimeRate = designation?.overtimeRate || 0;
   const overtimeOverride = numOrUndef(override.overtimeHours);
@@ -973,5 +1027,7 @@ export {
   getByEmployee,
   getAllEmployeesHistory,
   getPolicyForMonth,
+  loadPolicyPicker,
+  countAbsence,
   buildPayrollJournalLines,
 };

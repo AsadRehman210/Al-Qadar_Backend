@@ -31,6 +31,8 @@ const mapDbToDto = (dbModel: ISpecialPaymentModel): specialPaymentDto => ({
   approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,
   approvedOn: dbModel.approvedOn || null,
   paidOn: dbModel.paidOn || null,
+  reversedOn: dbModel.reversedOn || null,
+  reversalReason: dbModel.reversalReason || null,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

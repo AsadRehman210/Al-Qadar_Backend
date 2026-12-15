@@ -237,6 +237,11 @@ const updateStatus = async (
   if (quotation.status === "Converted") {
     return { errorCode: "already_converted", result: null };
   }
+  // "Converted" is only set by actually creating the sale invoice (it used
+  // to be settable by hand, leaving a "converted" quote with no invoice).
+  if (!["Draft", "Sent", "Accepted", "Rejected", "Expired"].includes(String(status))) {
+    return { errorCode: "invalid_status", result: null };
+  }
   quotation.status = status as any;
   await quotation.save();
   await populateAll(quotation);

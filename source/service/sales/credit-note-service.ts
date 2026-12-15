@@ -1,3 +1,4 @@
+import { blockedByMakerChecker } from "../account/account-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -92,6 +93,7 @@ interface CreditNoteResult {
     | "success"
     | "not_found"
     | "invalid_status"
+    | "maker_checker"
     | "invoice_not_found"
     | "customer_mismatch"
     | "exceeds_line_qty";
@@ -399,6 +401,15 @@ const updateStatus = async (
   if (!allowed.includes(status)) {
     return { errorCode: "invalid_status", result: null };
   }
+  // With maker-checker on, whoever created the note can't also approve or
+  // apply it.
+  if (
+    (status === "Approved" || status === "Applied") &&
+    status !== cn.status &&
+    (await blockedByMakerChecker(cn, cn.createdBy, actor))
+  ) {
+    return { errorCode: "maker_checker", result: null };
+  }
 
   const scope: TenantScope = {
     adminId: cn.adminId ? String(cn.adminId) : null,
@@ -492,7 +503,9 @@ const updateStatus = async (
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
-      date: toDateOnly(new Date()),
+      // Posted on the note's own date (never a future one), not the day it
+      // happened to be applied.
+      date: cn.date && new Date(cn.date) <= new Date() ? toDateOnly(cn.date) : toDateOnly(new Date()),
       memo: `Credit Note ${cn.cnNumber} — ${cn.reason || "return"}`,
       lines: [
         { accountId: String(revenueAccount._id), debit: cn.subtotal || 0, credit: 0 },

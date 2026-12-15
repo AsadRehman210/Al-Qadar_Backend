@@ -9,6 +9,8 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
   switch (errorCode) {
     case "invalid_employee":
       return { message: Messages.MSG_EMPLOYEE_NOT_EXIST, code: Enums.ErrorCode.invalid_id };
+    case "maker_checker":
+      return { message: Messages.MSG_MAKER_CHECKER, code: Enums.ErrorCode.failed };
     case "invalid_status":
       return { message: Messages.MSG_INVALID_REQUEST_STATUS, code: Enums.ErrorCode.failed };
     case "not_found":
@@ -27,7 +29,7 @@ const apply = async (req: Request, res: Response): Promise<Response> => {
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await requestService.apply(req.body, scope, user.id);
+    const result = await requestService.apply(req.body, scope, resolveActorId(user));
 
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode);

@@ -209,6 +209,45 @@ const markPaid = async (id: string, filter: Record<string, unknown>, actorId: st
   return { errorCode: "success", result: mapDbToDto(payment) };
 };
 
+/**
+ * Undo a Paid special payment: posts the mirror of its journal
+ * (Dr 1010 Bank / Cr 5000 Salaries) — previously a mistake could only be
+ * fixed with a hand-written journal.
+ */
+const reverse = async (id: string, filter: Record<string, unknown>, actorId: string, reason: string): Promise<SpResult> => {
+  const now = new Date();
+  const claim = await claimTransition<ISpecialPaymentModel>(
+    SpecialPaymentModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Paid"],
+    { status: "Reversed", reversedOn: now, reversedBy: new mongoose.Types.ObjectId(actorId), reversalReason: reason }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const payment = claim.doc;
+  if (payment.totalAmount && payment.totalAmount > 0) {
+    try {
+      await postAutoJournal({
+        tenant: { adminId: payment.adminId ? String(payment.adminId) : null, merchantId: payment.merchantId ? String(payment.merchantId) : null },
+        createdBy: actorId,
+        date: now,
+        debitAccountCode: "1010",
+        creditAccountCode: "5000",
+        amount: payment.totalAmount || 0,
+        ref: `Reversal of ${payment.title || ""}`,
+        source: "Special Payment Reversal",
+      });
+    } catch (err) {
+      if (!inTransaction()) {
+        await releaseTransition(SpecialPaymentModel, payment._id, { status: "Paid", reversedOn: null, reversedBy: null, reversalReason: null });
+      }
+      throw err;
+    }
+  }
+  payment.employees = (payment.employees || []).map((e) => ({ ...e, paymentStatus: "Reversed" as const }));
+  await payment.save();
+  return { errorCode: "success", result: mapDbToDto(payment) };
+};
+
 const cancel = async (id: string, filter: Record<string, unknown>): Promise<SpResult> => {
   const claim = await claimTransition<ISpecialPaymentModel>(
     SpecialPaymentModel,
@@ -295,6 +334,7 @@ const approveTx = transactional(approve);
 const rejectTx = transactional(reject);
 const markPaidTx = transactional(markPaid);
 const cancelTx = transactional(cancel);
+const reverseTx = transactional(reverse);
 
 export {
   createTx as create,
@@ -303,6 +343,7 @@ export {
   rejectTx as reject,
   markPaidTx as markPaid,
   cancelTx as cancel,
+  reverseTx as reverse,
   getAll,
   getSummary,
   get,

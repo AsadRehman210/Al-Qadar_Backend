@@ -61,4 +61,14 @@ const upsert = async (
   return mapDbToDto(updated);
 };
 
-export { get, upsert };
+/**
+ * True only when the tenant has saved a VAT setup that says "not
+ * registered". No setup at all stays permissive, as before, so tenants who
+ * never opened the VAT screen keep working.
+ */
+const isExplicitlyNotVatRegistered = async (scope: { adminId?: unknown; merchantId?: unknown }): Promise<boolean> => {
+  const data = await VatConfigModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId }).lean();
+  return Boolean(data) && !mapDbToDto(data).vatRegistered;
+};
+
+export { get, upsert, isExplicitlyNotVatRegistered };

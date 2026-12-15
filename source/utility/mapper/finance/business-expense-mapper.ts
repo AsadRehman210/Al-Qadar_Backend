@@ -16,6 +16,7 @@ const mapDbToDto = (dbModel: IBusinessExpenseModel): businessExpenseDto => {
     category: dbModel.category || null,
     description: dbModel.description || null,
     amount: dbModel.amount || 0,
+    taxAmount: dbModel.taxAmount || 0,
     currency: dbModel.currency || null,
     bankAccountId: bankAccount ? String(bankAccount._id) : dbModel.bankAccountId ? String(dbModel.bankAccountId) : null,
     bankAccountName: bankAccount?.name || null,

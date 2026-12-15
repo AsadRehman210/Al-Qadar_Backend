@@ -353,7 +353,11 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
   await assertNoWorkedDays(data.employeeId, fromDate, toDate, scope);
 
   const balance = await computeBalanceForType(employee, leaveType, scope, fromDate.getUTCFullYear());
-  if (days > balance.remaining) {
+  // An unpaid leave type with no yearly allowance set has no cap (unpaid
+  // leave used to be impossible to apply when daysPerYear was 0). Setting
+  // daysPerYear on an unpaid type still caps it.
+  const uncapped = leaveType.paid === false && !((leaveType.daysPerYear || 0) > 0);
+  if (!uncapped && days > balance.remaining) {
     return { errorCode: "insufficient_balance", result: null };
   }
 

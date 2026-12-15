@@ -8,7 +8,7 @@ import { userModel as UserModel } from "../../model/user/user-model";
 import { LoanModel } from "../../model/loan/loan-model";
 import { LeaveTypeModel } from "../../model/leave/leave-type-model";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
-import { getPolicyForMonth } from "../payroll/payroll-run-service";
+import { getPolicyForMonth, loadPolicyPicker, countAbsence } from "../payroll/payroll-run-service";
 import { payInstallmentsOnExit, revertPayrollInstallments, splitInstallment, PaidInstallmentRef } from "../loan/loan-service";
 import type { PfExitPreview } from "../provident-fund/pf-service";
 import { postMultiLineJournal } from "../finance/journal-service";
@@ -273,8 +273,26 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
       "employees.employeeId": exit.employeeId,
     })
   );
-  const pendingSalaryDays = payrollAlreadyRun ? 0 : lastWorkingDay.getUTCDate();
-  const pendingSalaryAmount = r2(dailyRate * pendingSalaryDays);
+  // Pending salary counts from the joining date when the person joined in
+  // the exit month (it used to always count from the 1st), and deducts that
+  // window's absences / unpaid leave the same way payroll does.
+  let pendingSalaryDays = 0;
+  let pendingSalaryAmount = 0;
+  if (!payrollAlreadyRun) {
+    const employee = await EmployeeModel.findOne({ _id: exit.employeeId, ...inTenant(scope) }).lean();
+    const monthStart = new Date(Date.UTC(lastWorkingDay.getUTCFullYear(), lastWorkingDay.getUTCMonth(), 1));
+    const joined = employee?.joining_date ? toCalendarDate(employee.joining_date) : null;
+    const from = joined && joined > monthStart ? joined : monthStart;
+    if (from <= lastWorkingDay) {
+      pendingSalaryDays = Math.round((lastWorkingDay.getTime() - from.getTime()) / 86400000) + 1;
+      const policyOn = await loadPolicyPicker(lastWorkingDay, scope);
+      const absence = employee
+        ? // Future days (a preview during notice) can't be absent yet.
+          await countAbsence(employee, exit.employeeId, from, lastWorkingDay < todayCalendarDate() ? lastWorkingDay : todayCalendarDate(), scope, policyOn)
+        : { deductionFactor: 0 };
+      pendingSalaryAmount = r2(Math.max(0, dailyRate * pendingSalaryDays - absence.deductionFactor * salary.gross));
+    }
+  }
 
   const paidTypeIds = new Set(
     (await LeaveTypeModel.find({ ...inTenant(scope), paid: { $ne: false }, encashable: { $ne: false } }).select("_id").lean()).map((t) => String(t._id))

@@ -153,6 +153,23 @@ const CASH_FLOW_CATEGORIES: { label: string; test: (source: string) => boolean }
   { label: "Refunds Paid (to Customers)", test: (s) => s.startsWith("Refund paid") },
 ];
 
+// When the memo doesn't say, the cash line is classified by the main
+// non-cash account on the other side of its journal (payroll, expenses,
+// loans… used to all land in "Other").
+const categoryForCounterpart = (code: string, type: string): string => {
+  if (code === "1100") return "Customer Collections";
+  if (code === "2000") return "Supplier Payments";
+  if (["5000", "5100", "2150", "2160"].includes(code)) return "Payroll & Salaries";
+  if (code === "1200") return "Employee Loans";
+  if (code === "2100") return "Provident Fund";
+  if (code === "1500" || code === "1510") return "Fixed Assets";
+  if (code === "1150" || code === "2050") return "VAT";
+  if (type === "Equity") return "Owner Equity & Opening Balances";
+  if (type === "Revenue") return "Other Income";
+  if (type === "Expense") return "Business Expenses";
+  return "Other";
+};
+
 export interface CashFlowCategoryRow {
   label: string;
   in: number;
@@ -234,6 +251,32 @@ const getCashFlowImpl = async (
     : [];
   const touchesOutside = new Set(nonCash.map(String));
 
+  // Main counterpart account (largest amount) of each such journal.
+  const counterpartByJournal = new Map<string, string>();
+  if (touchesOutside.size) {
+    const otherLines = await LedgerLineModel.find({
+      journalEntryId: { $in: [...touchesOutside].map((id) => new mongoose.Types.ObjectId(id)) },
+      accountId: { $nin: cashOids },
+    })
+      .select("journalEntryId accountId debit credit")
+      .lean();
+    const best = new Map<string, { accountId: string; amount: number }>();
+    for (const l of otherLines) {
+      const key = String(l.journalEntryId);
+      const amount = (l.debit || 0) + (l.credit || 0);
+      const cur = best.get(key);
+      if (!cur || amount > cur.amount) best.set(key, { accountId: String(l.accountId), amount });
+    }
+    const accounts = await ChartOfAccountModel.find({ _id: { $in: [...new Set([...best.values()].map((b) => b.accountId))] } })
+      .select("code type")
+      .lean();
+    const accById = new Map(accounts.map((a) => [String(a._id), a]));
+    for (const [journalId, b] of best) {
+      const acc = accById.get(b.accountId);
+      counterpartByJournal.set(journalId, categoryForCounterpart(String(acc?.code || ""), String(acc?.type || "")));
+    }
+  }
+
   const byCategory = new Map<string, { in: number; out: number }>();
   let totalIn = 0;
   let totalOut = 0;
@@ -245,7 +288,7 @@ const getCashFlowImpl = async (
     if (line.journalEntryId && !touchesOutside.has(String(line.journalEntryId))) continue;
     const source = line.source || null;
     const match = CASH_FLOW_CATEGORIES.find((c) => source && c.test(source));
-    const label = match ? match.label : "Other";
+    const label = match ? match.label : counterpartByJournal.get(String(line.journalEntryId || "")) || "Other";
     const entry = byCategory.get(label) || { in: 0, out: 0 };
     entry.in += debit;
     entry.out += credit;

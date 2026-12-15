@@ -1,3 +1,4 @@
+import { todayCalendarDate } from "../../utility/helper/date-only";
 import { nextCode } from "../../utility/helper/sequence";
 import { runInTransaction, transactional } from "../../utility/helper/transaction";
 import {
@@ -282,6 +283,8 @@ const create = async (
   createdBy: string
 ): Promise<EmployeeResult> => {
   data = pickAllowed(data, EMPLOYEE_EDITABLE_FIELDS) as CreateEmployeeInput;
+  // A new employee can't start in an exit status — exits go through Offboarding.
+  if (data.status && EXIT_STATUSES.includes(String(data.status))) return { errorCode: "use_offboarding", result: null };
   const invalidRef = await validateReferences(data, scope);
   if (invalidRef) {
     return { errorCode: invalidRef, result: null };
@@ -436,7 +439,8 @@ const update = async (
           effectiveFrom: existing.joining_date || existing.get("createdAt") || new Date(0),
         });
       }
-      history.push({ schedule: data.weekly_schedule, effectiveFrom: new Date() });
+      // From the start of today (a calendar date), not this exact moment.
+      history.push({ schedule: data.weekly_schedule, effectiveFrom: todayCalendarDate() });
       updateData.weeklyScheduleHistory = history;
     }
   }

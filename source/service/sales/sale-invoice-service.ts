@@ -1,3 +1,4 @@
+import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -380,6 +381,12 @@ const findStockShortages = async (
 const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: TenantScope, isCreate: boolean) => {
   if (isCreate || data.products !== undefined) validateLines(data.products as any);
   percent(data.taxPercent, "Tax %");
+  // A business set up as NOT VAT-registered can't charge VAT on its sales.
+  const chargesTax =
+    Number(data.taxPercent || 0) > 0 || (data.products || []).some((l) => Number(l.taxPercent || 0) > 0);
+  if (chargesTax && (await isExplicitlyNotVatRegistered(scope))) {
+    invalid("This business is set up as not VAT-registered, so sale invoices can't carry tax. Update the VAT settings first.");
+  }
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   if (data.products) {
@@ -403,19 +410,25 @@ const create = async (
   // A quotation converts once: claim it atomically before the invoice is
   // created, so a second conversion of the same quotation is refused (QA M10).
   let claimedQuotation: string | null = null;
+  let previousQuotationStatus = "Accepted";
   if (data.convertedFromQuotationId) {
+    // A quote past its validUntil date can't be converted at the quoted rates.
+    const today = new Date().toISOString().slice(0, 10);
     const claimed = await QuotationModel.findOneAndUpdate(
       {
         _id: data.convertedFromQuotationId,
         adminId: scope.adminId,
         merchantId: scope.merchantId,
         status: { $nin: ["Converted", "Rejected", "Expired"] },
+        $or: [{ validUntil: null }, { validUntil: "" }, { validUntil: { $gte: today } }],
       },
       { $set: { status: "Converted" } },
-      { new: true }
+      { new: false }
     ).lean();
-    if (!claimed) invalid("This quotation was already converted, or is rejected/expired.");
+    if (!claimed) invalid("This quotation was already converted, is rejected/expired, or is past its valid-until date.");
     claimedQuotation = String(data.convertedFromQuotationId);
+    // Restored if the invoice fails (it used to become "Accepted" whatever it was).
+    previousQuotationStatus = String(claimed?.status || "Accepted");
   }
   try {
     const out = await createSaleInvoice(data, scope, createdBy);
@@ -423,14 +436,14 @@ const create = async (
       if (out.errorCode === "success" && out.result?.id) {
         await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { convertedInvoiceId: out.result.id } });
       } else {
-        await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: "Accepted" } });
+        await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: previousQuotationStatus } });
       }
     }
     return out;
   } catch (err) {
     // Inside a transaction the rollback already restores the quotation (and a
     // write after a failed one would itself fail and hide the real error).
-    if (claimedQuotation && !inTransaction()) await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: "Accepted" } });
+    if (claimedQuotation && !inTransaction()) await QuotationModel.updateOne({ _id: claimedQuotation }, { $set: { status: previousQuotationStatus } });
     throw err;
   }
 };
@@ -623,9 +636,9 @@ const getReceivables = async (
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
   };
 
-  let cursor = SaleInvoiceModel.find(query).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
-  const data = await cursor.lean();
+  // No populate here: only the rows of the requested page are populated
+  // (below) — populating every invoice of the tenant made this slow.
+  const data = await SaleInvoiceModel.find(query).sort({ createdAt: -1 }).lean();
 
   const mapped = mapDbListToDtoList(data);
   const creditedByInvoice = await getCreditedAmounts(mapped.map((r) => r.id));
@@ -648,6 +661,16 @@ const getReceivables = async (
     .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
+  // One lookup per tenant, not one per opening-balance row.
+  const currencyCache = new Map<string, string>();
+  const currencyFor = async (adminId: unknown, merchantId: unknown): Promise<string> => {
+    const key = `${adminId || ""}|${merchantId || ""}`;
+    if (!currencyCache.has(key)) {
+      currencyCache.set(key, await getTenantCurrency({ adminId: adminId ? String(adminId) : null, merchantId: merchantId ? String(merchantId) : null }));
+    }
+    return currencyCache.get(key) as string;
+  };
+
   const openingRows: saleInvoiceDto[] = [];
   for (const c of customers) {
     const remaining = round2((Number(c.openingBalance) || 0) - sumOpeningPayments(c.openingPaymentHistory));
@@ -661,10 +684,7 @@ const getReceivables = async (
       date: formatDateOnly(c.createdAt),
       balanceDue: remaining,
       refundDue: 0,
-      currency: await getTenantCurrency({
-        adminId: c.adminId ? String(c.adminId) : null,
-        merchantId: c.merchantId ? String(c.merchantId) : null,
-      }),
+      currency: await currencyFor(c.adminId, c.merchantId),
       source: "opening",
       total: remaining,
       paymentStatus: "Pending",
@@ -682,7 +702,21 @@ const getReceivables = async (
   const totalRefundDue = round2(merged.reduce((sum, d) => sum + (d.refundDue || 0), 0));
 
   const startIndex = (page - 1) * limit;
-  const result = merged.slice(startIndex, startIndex + limit);
+  const pageRows = merged.slice(startIndex, startIndex + limit);
+  // Populate (party / warehouse names…) just this page's invoices.
+  const pageInvoiceIds = pageRows.filter((r) => r.source === "invoice").map((r) => r.id);
+  const populatedById = new Map<string, ReturnType<typeof mapDbToDto>>();
+  if (pageInvoiceIds.length) {
+    let cursor = SaleInvoiceModel.find({ _id: { $in: pageInvoiceIds } });
+    for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+    for (const doc of await cursor.lean()) {
+      const dto = mapDbToDto(doc);
+      applyReturnFigures(dto, creditedByInvoice.get(dto.id) || 0);
+      dto.source = "invoice";
+      populatedById.set(dto.id, dto);
+    }
+  }
+  const result = pageRows.map((r) => (r.source === "invoice" && r.id ? populatedById.get(r.id) || r : r));
 
   return { totalCount: merged.length, totalBalanceDue, totalRefundDue, result };
 };
@@ -841,6 +875,23 @@ const update = async (
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
+  }
+  // A tax % change without new lines re-prices the current lines (it used
+  // to be ignored unless the products were sent too).
+  if (
+    data.taxPercent !== undefined &&
+    data.products === undefined &&
+    Number(data.taxPercent || 0) !== Number(invoice.taxPercent || 0)
+  ) {
+    data.products = (invoice.products || []).map((l) => ({
+      variantId: String(l.variantId),
+      productName: l.productName || undefined,
+      qty: Number(l.qty) || 0,
+      price: Number(l.price) || 0,
+      unit: l.unit || undefined,
+      batchId: l.batchId ? String(l.batchId) : undefined,
+      taxPercent: l.taxPercent ?? null,
+    }));
   }
   // deliveryStatus itself is deliberately never touched here — it only ever
   // changes through updateDeliveryStatus (the dedicated PATCH). Non-stock

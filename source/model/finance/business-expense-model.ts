@@ -11,6 +11,8 @@ export interface IBusinessExpenseModel extends Document {
   category?: string | null;
   description?: string | null;
   amount?: number | null;
+  /** Input VAT included in `amount` (reclaimable — posted to VAT Receivable). */
+  taxAmount?: number | null;
   currency?: string | null;
   bankAccountId?: mongoose.Types.ObjectId | null;
   expenseAccountId?: mongoose.Types.ObjectId | null;
@@ -33,6 +35,7 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
     category: { type: String, required: true },
     description: { type: String, default: null },
     amount: { type: Number, required: true },
+    taxAmount: { type: Number, default: 0 },
     currency: { type: String, default: "SAR" },
     bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", required: true },
     expenseAccountId: { type: Schema.Types.ObjectId, ref: "ChartOfAccount", required: true },

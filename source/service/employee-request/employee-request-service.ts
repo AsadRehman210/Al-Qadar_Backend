@@ -1,3 +1,4 @@
+import { blockedByMakerChecker } from "../account/account-service";
 import { attachApproverNames } from "../../utility/helper/approver-names";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -23,7 +24,7 @@ interface CreateRequestInput {
   appliedVia: "employee" | "hr";
 }
 
-type RequestErrorCode = "success" | "not_found" | "invalid_employee" | "invalid_status";
+type RequestErrorCode = "success" | "not_found" | "invalid_employee" | "invalid_status" | "maker_checker";
 
 interface RequestResult {
   errorCode: RequestErrorCode;
@@ -51,7 +52,10 @@ const apply = async (data: CreateRequestInput, scope: TenantScope, createdBy: st
   // No manager on file -> the manager step can never be taken by anyone
   // legitimate, so a self-service request goes straight to HR instead of
   // sitting in "Pending Manager" forever.
-  const isHr = data.appliedVia === "hr";
+  // An HR-entered request is approved on entry — unless maker-checker is
+  // on, then it waits for another HR user's approval.
+  const hrNeedsChecker = data.appliedVia === "hr" && (await blockedByMakerChecker(scope, createdBy, createdBy));
+  const isHr = data.appliedVia === "hr" && !hrNeedsChecker;
   const hasManager = Boolean(employee.managerEmployeeId);
 
   const request = await EmployeeRequestModel.create({
@@ -62,8 +66,8 @@ const apply = async (data: CreateRequestInput, scope: TenantScope, createdBy: st
     details: data.details || {},
     summary: data.summary || null,
     appliedVia: data.appliedVia,
-    status: isHr ? "Approved" : hasManager ? "Pending Manager" : "Pending HR",
-    managerApproval: isHr
+    status: isHr ? "Approved" : hrNeedsChecker ? "Pending HR" : hasManager ? "Pending Manager" : "Pending HR",
+    managerApproval: isHr || hrNeedsChecker
       ? { status: "Skipped", comments: "Created directly by HR — manager approval not required." }
       : hasManager
         ? { status: "Pending" }
@@ -88,6 +92,7 @@ const managerApprove = async (
   const request = await findRequest(id, filter);
   if (!request) return { errorCode: "not_found", result: null };
   if (request.status !== "Pending Manager") return { errorCode: "invalid_status", result: null };
+  if (await blockedByMakerChecker(request, request.createdBy, approverId)) return { errorCode: "maker_checker", result: null };
 
   request.managerApproval = {
     status: "Approved",
@@ -130,6 +135,8 @@ const hrApprove = async (
   const request = await findRequest(id, filter);
   if (!request) return { errorCode: "not_found", result: null };
   if (request.status !== "Pending HR") return { errorCode: "invalid_status", result: null };
+  // With maker-checker on, whoever raised the request can't approve it.
+  if (await blockedByMakerChecker(request, request.createdBy, approverId)) return { errorCode: "maker_checker", result: null };
 
   request.hrApproval = {
     status: "Approved",

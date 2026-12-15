@@ -55,6 +55,7 @@ export interface payrollRunDto {
   id: string;
   runNumber?: string | null;
   month?: string | null;
+  monthInProgress?: boolean;
   status?: string | null;
   employees?: payrollLineDto[];
   totalGross?: number | null;

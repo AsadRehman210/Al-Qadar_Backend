@@ -1,3 +1,5 @@
+import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
+import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -233,7 +235,9 @@ const create = async (
     invalid("A new purchase invoice must start as Draft, Ordered, Transit or Received.");
   }
   const invoiceNumber = await generateInvoiceNo(scope);
-  const taxRecoverable = data.taxRecoverable !== false;
+  // A business that isn't VAT-registered can't reclaim input VAT: the tax
+  // is part of the goods' cost.
+  const taxRecoverable = data.taxRecoverable !== false && !(await isExplicitlyNotVatRegistered(scope));
   const { subtotal, taxAmount, total } = computeTotals(data.products, data.taxPercent || 0);
 
   const invoice = await PurchaseInvoiceModel.create({
@@ -361,8 +365,43 @@ const getRecoverableTaxReport = async (
     })
     .filter((row) => row.netTax > 0);
 
+  const invoiceRows = withNet.map(({ inv, netTax, netSubtotal, returnedTax }) => ({ inv, netTax, netSubtotal, returnedTax, date: inv.date }));
+
+  // Input VAT reclaimed on business expenses belongs in the same report (it
+  // is posted to the same VAT Receivable account). Not tied to a supplier.
+  const expenseRows: purchaseInvoiceDto[] = [];
+  if (!options.supplierId) {
+    const expenseQuery: Record<string, unknown> = {
+      ...filter,
+      taxAmount: { $gt: 0 },
+      status: { $ne: "Voided" },
+      ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}),
+      ...buildSearchCondition(options.search, ["category", "description"]),
+    };
+    for (const e of await BusinessExpenseModel.find(expenseQuery).sort({ date: -1 }).lean()) {
+      expenseRows.push({
+        id: `expense-${e._id}`,
+        invoiceNumber: e.category || "Business expense",
+        supplierName: e.description || null,
+        date: formatDateOnly(e.date),
+        subtotal: round2((e.amount || 0) - (e.taxAmount || 0)),
+        taxAmount: round2(e.taxAmount || 0),
+        total: round2(e.amount || 0),
+        currency: e.currency || null,
+        source: "expense",
+      } as purchaseInvoiceDto);
+    }
+  }
+
+  const merged = [
+    ...invoiceRows.map((r) => ({ key: formatDateOnly(r.date) || "", row: r as unknown })),
+    ...expenseRows.map((r) => ({ key: String(r.date || ""), row: r as unknown })),
+  ].sort((x, y) => y.key.localeCompare(x.key));
+
   const startIndex = (page - 1) * limit;
-  const result = withNet.slice(startIndex, startIndex + limit).map(({ inv, netTax, netSubtotal, returnedTax }) => {
+  const result = merged.slice(startIndex, startIndex + limit).map(({ row }) => {
+    if ((row as purchaseInvoiceDto).source === "expense") return row as purchaseInvoiceDto;
+    const { inv, netTax, netSubtotal, returnedTax } = row as (typeof invoiceRows)[number];
     const dto = mapDbToDto(inv);
     dto.taxAmount = netTax;
     dto.subtotal = netSubtotal;
@@ -371,8 +410,10 @@ const getRecoverableTaxReport = async (
   });
 
   return {
-    totalCount: withNet.length,
-    totalTaxAmount: round2(withNet.reduce((sum, row) => sum + row.netTax, 0)),
+    totalCount: merged.length,
+    totalTaxAmount: round2(
+      withNet.reduce((sum, row) => sum + row.netTax, 0) + expenseRows.reduce((sum, r) => sum + (r.taxAmount || 0), 0)
+    ),
     result,
   };
 };
@@ -398,9 +439,9 @@ const getPayables = async (
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
 
-  let cursor = PurchaseInvoiceModel.find(query).sort({ date: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
-  const data = await cursor.lean();
+  // No populate here: only the rows of the requested page are populated
+  // (below) — populating every invoice of the tenant made this slow.
+  const data = await PurchaseInvoiceModel.find(query).sort({ date: -1 }).lean();
 
   const mapped = mapDbListToDtoList(data);
   const debitedByInvoice = await getDebitedAmounts(mapped.map((r) => r.id));
@@ -428,6 +469,16 @@ const getPayables = async (
     .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
+  // One lookup per tenant, not one per opening-balance row.
+  const currencyCache = new Map<string, string>();
+  const currencyFor = async (adminId: unknown, merchantId: unknown): Promise<string> => {
+    const key = `${adminId || ""}|${merchantId || ""}`;
+    if (!currencyCache.has(key)) {
+      currencyCache.set(key, await getTenantCurrency({ adminId: adminId ? String(adminId) : null, merchantId: merchantId ? String(merchantId) : null }));
+    }
+    return currencyCache.get(key) as string;
+  };
+
   const openingRows: purchaseInvoiceDto[] = [];
   for (const s of suppliers) {
     const remaining = round2((Number(s.openingBalance) || 0) - sumOpeningPayments(s.openingPaymentHistory));
@@ -441,10 +492,7 @@ const getPayables = async (
       date: formatDateOnly(s.createdAt),
       balanceDue: remaining,
       refundDue: 0,
-      currency: await getTenantCurrency({
-        adminId: s.adminId ? String(s.adminId) : null,
-        merchantId: s.merchantId ? String(s.merchantId) : null,
-      }),
+      currency: await currencyFor(s.adminId, s.merchantId),
       source: "opening",
       total: remaining,
       paymentStatus: "Pending",
@@ -464,7 +512,21 @@ const getPayables = async (
   const totalRefundDue = round2(merged.reduce((sum, d) => sum + (d.refundDue || 0), 0));
 
   const startIndex = (page - 1) * limit;
-  const result = merged.slice(startIndex, startIndex + limit);
+  const pageRows = merged.slice(startIndex, startIndex + limit);
+  // Populate (party / warehouse names…) just this page's invoices.
+  const pageInvoiceIds = pageRows.filter((r) => r.source === "invoice").map((r) => r.id);
+  const populatedById = new Map<string, ReturnType<typeof mapDbToDto>>();
+  if (pageInvoiceIds.length) {
+    let cursor = PurchaseInvoiceModel.find({ _id: { $in: pageInvoiceIds } });
+    for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+    for (const doc of await cursor.lean()) {
+      const dto = mapDbToDto(doc);
+      applyReturnFigures(dto, debitedByInvoice.get(dto.id) || 0);
+      dto.source = "invoice";
+      populatedById.set(dto.id, dto);
+    }
+  }
+  const result = pageRows.map((r) => (r.source === "invoice" && r.id ? populatedById.get(r.id) || r : r));
 
   return { totalCount: merged.length, totalBalanceDue, totalRefundDue, result };
 };
@@ -552,7 +614,11 @@ const update = async (
   if (data.receiverName !== undefined) invoice.receiverName = data.receiverName;
   if (data.productType !== undefined) invoice.productType = data.productType;
   if (data.notes !== undefined) invoice.notes = data.notes;
-  if (data.taxRecoverable !== undefined) invoice.taxRecoverable = data.taxRecoverable;
+  if (data.taxRecoverable !== undefined) {
+    invoice.taxRecoverable =
+      data.taxRecoverable !== false &&
+      !(await isExplicitlyNotVatRegistered({ adminId: invoice.adminId, merchantId: invoice.merchantId }));
+  }
   if (data.products !== undefined) {
     const effectiveTaxPercent = data.taxPercent ?? invoice.taxPercent ?? 0;
     const effectiveTaxRecoverable = invoice.taxRecoverable !== false;

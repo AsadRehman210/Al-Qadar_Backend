@@ -89,7 +89,7 @@ export interface purchaseInvoiceDto {
   notes?: string | null;
   currency?: string | null;
   // "opening" = synthetic row for unpaid supplier opening balance (Payable list).
-  source?: "invoice" | "opening" | "asset_purchase" | null;
+  source?: "invoice" | "opening" | "asset_purchase" | "expense" | null;
   createdBy?: string | null;
   createdByName?: string | null;
   updatedBy?: string | null;
