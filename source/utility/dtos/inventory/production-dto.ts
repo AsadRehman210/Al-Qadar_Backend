@@ -37,6 +37,7 @@ export interface productionOrderDto {
   id: string;
   orderNumber?: string | null;
   status?: string | null;
+  reversalReason?: string | null;
   completedDate?: string | null;
   finishedAt?: string | null;
   outputVariantId?: string | null;

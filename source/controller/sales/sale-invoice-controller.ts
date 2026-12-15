@@ -187,7 +187,7 @@ const updateDeliveryStatus = async (req: Request, res: Response): Promise<Respon
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, resolveActorId(user));
+    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, resolveActorId(user), req.body.reason);
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -250,7 +250,12 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.deleteByID(req.params.id, filter, resolveActorId(user));
+    const result = await saleInvoiceService.deleteByID(
+      req.params.id,
+      filter,
+      resolveActorId(user),
+      (req.body?.reason as string) || (req.query.reason as string) || null
+    );
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));

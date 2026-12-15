@@ -354,6 +354,7 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
       loanRecovered,
       loanUnrecovered: r2(loanOutstanding - loanRecovered),
       pfBalance: pf.balance,
+      pfExitInterest: pf.exitInterest,
       pfVested: pf.vested,
       pfPayout: pf.vestedPayout,
       pfForfeited: pf.forfeited,
@@ -382,6 +383,7 @@ const computeSettlement = async (
  * Persists the settlement and settles everything in it as ONE journal:
  *   Dr 5000 Salaries       pending salary + leave encashment
  *   Dr 2100 PF Payable     the whole PF balance leaving the fund
+ *   Dr 5100 PF Expense     pro-rata exit interest (PF policy "prorata")
  *     Cr 5100 PF Expense   unvested employer share forfeited back
  *     Cr 4300 PF Forfeit   PF cut because the notice period wasn't served
  *     Cr 1200 Loans Rec.   principal recovered
@@ -454,6 +456,8 @@ const markSettlementProcessed = async (
       lines: [
         { code: "5000", debit: (s.pendingSalaryAmount || 0) + (s.leaveEncashmentAmount || 0) },
         { code: "2100", debit: plan.pf.balance },
+        // Pro-rata PF interest paid on exit (policy) — an employer cost.
+        { code: "5100", debit: plan.pf.exitInterest || 0 },
         { code: "5100", credit: plan.pf.vestingForfeited },
         { code: "4300", credit: plan.pf.noticeDeducted },
         { code: "1200", credit: principal },

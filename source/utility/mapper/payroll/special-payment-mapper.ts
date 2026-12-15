@@ -5,6 +5,8 @@ import { mapAudit } from "../../helper/audit";
 const mapLine = (line: ISpecialPaymentLine): specialPaymentLineDto => ({
   employeeId: line.employeeId ? String(line.employeeId) : null,
   amount: line.amount ?? 0,
+  taxAmount: line.taxAmount ?? 0,
+  netAmount: line.netAmount ?? Math.round(((line.amount ?? 0) - (line.taxAmount ?? 0)) * 100) / 100,
   paymentStatus: line.paymentStatus || "Pending",
 });
 
@@ -26,6 +28,11 @@ const mapDbToDto = (dbModel: ISpecialPaymentModel): specialPaymentDto => ({
   customEmployeeIds: (dbModel.customEmployeeIds || []).map((id) => String(id)),
   employees: (dbModel.employees || []).map(mapLine),
   totalAmount: dbModel.totalAmount ?? 0,
+  totalTax: dbModel.totalTax ?? 0,
+  totalNet: dbModel.totalNet ?? Math.round(((dbModel.totalAmount ?? 0) - (dbModel.totalTax ?? 0)) * 100) / 100,
+  period: dbModel.period || null,
+  taxMode: dbModel.taxMode || "none",
+  taxPercent: dbModel.taxPercent ?? 0,
   status: dbModel.status || null,
   notes: dbModel.notes || null,
   approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,

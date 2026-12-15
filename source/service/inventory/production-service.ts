@@ -15,7 +15,7 @@ import { consumeBatch, addStockBatch, releaseBatch } from "./stock-batch-service
 import { consume as consumeQuarantineLot, get as getQuarantineLot, restore as restoreQuarantineLot } from "./quarantine-lot-service";
 import { updateCostWeightedAverage, reverseCostWeightedAverage } from "./variant-service";
 import { toDateOnly } from "../../utility/helper/date-only";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, withReason } from "../finance/journal-service";
 import { ensureInventory, ensureAccountsPayable } from "../../utility/helper/finance-accounts";
 
 const POPULATE: [string, string][] = [
@@ -774,7 +774,8 @@ const qtyClose = (a: unknown, b: unknown) =>
 const reverse = async (
   id: string,
   filter: Record<string, unknown>,
-  actor: string
+  actor: string,
+  reason: string
 ): Promise<ProductionResult> => {
   const order = await ProductionOrderModel.findOne({ _id: id, ...filter });
   if (!order) {
@@ -894,7 +895,8 @@ const reverse = async (
       tenant: scope,
       createdBy: actor,
       date: toDateOnly(new Date()),
-      memo: `Production ${order.orderNumber} — reverse labor & overhead`,
+      memo: withReason(`Production ${order.orderNumber} — reverse labor & overhead`, reason),
+      reversalReason: reason,
       lines: [
         { accountId: String(accountsPayable._id), debit: otherCostTotal, credit: 0 },
         { accountId: String(inventoryAccount._id), debit: 0, credit: otherCostTotal },
@@ -903,6 +905,7 @@ const reverse = async (
   }
 
   order.status = "Reversed";
+  order.reversalReason = reason;
   await order.save();
   await populateAll(order);
   return { errorCode: "success", result: mapDbToDto(order) };

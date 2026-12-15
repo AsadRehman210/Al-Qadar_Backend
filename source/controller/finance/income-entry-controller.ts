@@ -1,3 +1,4 @@
+import { requireReason } from "../../service/finance/journal-service";
 import { Request, Response } from "express";
 import * as incomeEntryService from "../../service/finance/income-entry-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
@@ -75,7 +76,7 @@ const voidEntry = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await incomeEntryService.voidEntry(req.params.id, filter, resolveActorId(user));
+    const result = await incomeEntryService.voidEntry(req.params.id, filter, resolveActorId(user), requireReason(req.body?.reason));
     if (result.errorCode === "not_found") return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {

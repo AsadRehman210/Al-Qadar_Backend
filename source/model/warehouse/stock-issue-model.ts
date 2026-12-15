@@ -21,6 +21,7 @@ export interface IStockIssueModel extends Document {
   notes?: string | null;
   issuedBy?: mongoose.Types.ObjectId | null;
   reversedAt?: Date | null;
+  reversalReason?: string | null;
   reversedBy?: mongoose.Types.ObjectId | null;
   items?: IStockIssueItem[];
   adminId?: mongoose.Types.ObjectId | null;
@@ -51,6 +52,7 @@ const stockIssueSchema: Schema<IStockIssueModel> = new Schema(
     notes: { type: String, default: null },
     issuedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     reversedAt: { type: Date, default: null },
+    reversalReason: { type: String, default: null },
     reversedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     items: { type: [itemSchema], default: [] },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

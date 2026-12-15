@@ -41,6 +41,7 @@ export interface IAccountModel extends Document {
    * or special payment can't approve it or mark it paid.
    */
   hrMakerChecker?: boolean | null;
+  loanInterestMethod?: "flat_total" | "flat_annual" | "reducing_balance" | null;
   // Optional tenant brand color (hex) — set only via Super Admin's Create
   // Admin form. null means "use the platform default" (#3643AB). A Merchant
   // never sets this directly; it inherits its parent Admin's value (see
@@ -154,6 +155,15 @@ const accountSchema: Schema<IAccountModel> = new Schema(
     hrMakerChecker: {
       type: Boolean,
       default: false,
+    },
+    // Tenant loan policy: how interestPercent turns into interest.
+    //  flat_total       — interestPercent of the amount, once, for the whole loan
+    //  flat_annual      — interestPercent per year, on the full amount, for the tenure
+    //  reducing_balance — interestPercent per year on the outstanding balance (amortised EMI)
+    loanInterestMethod: {
+      type: String,
+      enum: ["flat_total", "flat_annual", "reducing_balance"],
+      default: "flat_total",
     },
     themeColor: {
       type: String,

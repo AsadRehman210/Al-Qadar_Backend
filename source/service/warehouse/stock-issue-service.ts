@@ -14,7 +14,7 @@ import { adjustStock } from "./stock-level-service";
 import { getAvailableByBatch, getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, withReason } from "../finance/journal-service";
 import {
   ensureInventory,
   ensureInventoryLossExpense,
@@ -305,7 +305,8 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<stockIs
 const reverse = async (
   id: string,
   filter: Record<string, unknown>,
-  actor: string
+  actor: string,
+  reason: string
 ): Promise<StockIssueResult> => {
   const issue = await StockIssueModel.findOne({ _id: id, ...filter });
   if (!issue) {
@@ -361,7 +362,8 @@ const reverse = async (
       tenant: scope,
       createdBy: actor,
       date: toDateOnly(new Date()),
-      memo: `Stock Issue ${issueNo} — reverse`,
+      memo: withReason(`Stock Issue ${issueNo} — reverse`, reason),
+      reversalReason: reason,
       lines: [
         { accountId: String(inventoryAccount._id), debit: issuedValue, credit: 0 },
         { accountId: String(expenseAccount._id), debit: 0, credit: issuedValue },
@@ -372,6 +374,7 @@ const reverse = async (
   issue.status = "Reversed";
   issue.reversedAt = new Date();
   issue.reversedBy = actor as any;
+  issue.reversalReason = reason;
   await issue.save();
 
   await populateAll(issue);

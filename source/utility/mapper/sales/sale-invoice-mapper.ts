@@ -49,6 +49,7 @@ const mapDbToDto = (dbModel: ISaleInvoiceModel): saleInvoiceDto => {
     shippingAddress: dbModel.shippingAddress || null,
     deliveryDate: formatDateOnly(dbModel.deliveryDate),
     deliveryStatus: dbModel.deliveryStatus || null,
+    cancellationReason: dbModel.cancellationReason || null,
     stockApplied: dbModel.stockApplied ?? false,
     paymentStatus: dbModel.paymentStatus || null,
     paymentHistory: (dbModel.paymentHistory || []).map((p) => ({

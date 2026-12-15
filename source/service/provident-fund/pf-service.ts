@@ -1,6 +1,7 @@
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
+import moment from "moment";
 import { PFAccountModel, IPFAccountModel } from "../../model/provident-fund/pf-account-model";
 import { PFContributionModel } from "../../model/provident-fund/pf-contribution-model";
 import { PFWithdrawalModel, IPFWithdrawalModel } from "../../model/provident-fund/pf-withdrawal-model";
@@ -268,7 +269,13 @@ const postContributionFromPayroll = async (
 };
 
 export interface PfExitPreview {
+  /** PF balance on the account right now (before any exit interest). */
   balance: number;
+  /** Pro-rata interest for this year, paid on exit when the policy says so (0 otherwise). */
+  exitInterest: number;
+  /** Year the exit interest is for (the interest-credit period), or null. */
+  exitInterestPeriod: string | null;
+  exitInterestRate: number;
   vested: boolean;
   vestedPayout: number;
   forfeited: number;
@@ -288,9 +295,30 @@ const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000;
 const previewExitPayout = async (employeeId: string, lastWorkingDay: Date, scope: TenantScope): Promise<PfExitPreview> => {
   const account = await PFAccountModel.findOne({ employeeId, ...inTenant(scope) }).lean();
   const balance = round2(account?.currentBalance || 0);
-  if (!account || balance <= 0) return { balance: Math.max(0, balance), vested: true, vestedPayout: Math.max(0, balance), forfeited: 0 };
+  const none = { exitInterest: 0, exitInterestPeriod: null, exitInterestRate: 0 };
+  if (!account || balance <= 0) return { balance: Math.max(0, balance), ...none, vested: true, vestedPayout: Math.max(0, balance), forfeited: 0 };
 
   const policy = await PFPolicyModel.findOne(inTenant(scope)).lean();
+
+  // Exit interest (company policy). With yearly crediting, interest for the
+  // current year is only credited by the December payroll; someone leaving
+  // earlier gets the months of this year up to their last working month
+  // pro-rata when the policy is "prorata", nothing when it is "none".
+  // Skipped if this year's interest was already credited.
+  let interest = { ...none } as { exitInterest: number; exitInterestPeriod: string | null; exitInterestRate: number };
+  const annualRate = policy?.interestRate || 0;
+  if (policy && policy.exitInterest === "prorata" && policy.interestCreditFrequency !== "monthly" && annualRate > 0) {
+    const lwd = moment(lastWorkingDay);
+    const period = lwd.format("YYYY");
+    const alreadyCredited = await PFInterestCreditModel.exists({ ...inTenant(scope), pfAccountId: account._id, period });
+    if (!alreadyCredited) {
+      const months = lwd.month() + 1;
+      const rate = Math.round(((annualRate * months) / 12) * 10000) / 10000;
+      interest = { exitInterest: round2((balance * annualRate * months) / 12 / 100), exitInterestPeriod: period, exitInterestRate: rate };
+    }
+  }
+  const total = round2(balance + interest.exitInterest);
+
   const vestingYears = policy?.vestingYears || 0;
   const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).select("joining_date").lean();
   const joined = employee?.joining_date ? new Date(employee.joining_date) : null;
@@ -299,9 +327,9 @@ const previewExitPayout = async (employeeId: string, lastWorkingDay: Date, scope
   const employeeTotal = account.totalEmployeeContrib || 0;
   const employerTotal = account.totalEmployerContrib || 0;
   const lifetime = employeeTotal + employerTotal;
-  const employerPart = lifetime > 0 ? round2((balance * employerTotal) / lifetime) : 0;
+  const employerPart = lifetime > 0 ? round2((total * employerTotal) / lifetime) : 0;
   const forfeited = vested ? 0 : employerPart;
-  return { balance, vested, vestedPayout: round2(balance - forfeited), forfeited };
+  return { balance, ...interest, vested, vestedPayout: round2(total - forfeited), forfeited };
 };
 
 /**
@@ -320,14 +348,40 @@ const applyExitPayout = async (
 ): Promise<{ ok: boolean; revert: () => Promise<void> }> => {
   const noop = async () => undefined;
   if (preview.balance <= 0) return { ok: true, revert: noop };
+  const interest = preview.exitInterest || 0;
 
   const account = await PFAccountModel.findOneAndUpdate(
     { employeeId, ...inTenant(scope), currentBalance: preview.balance },
     // Fully settled on exit — the account is closed, not left "Active" at 0.
-    { $inc: { currentBalance: -preview.balance, totalWithdrawn: preview.vestedPayout }, $set: { status: "Inactive" } },
+    // Exit interest is credited and paid out in the same step, so the
+    // balance still ends at 0.
+    {
+      $inc: { currentBalance: -preview.balance, totalWithdrawn: preview.vestedPayout, totalInterest: interest },
+      $set: { status: "Inactive" },
+    },
     { new: true }
   );
   if (!account) return { ok: false, revert: noop };
+
+  // Record the exit interest as this year's credit, so a later December
+  // payroll can never credit the same year again.
+  const interestCredit =
+    interest > 0 && preview.exitInterestPeriod
+      ? await PFInterestCreditModel.create({
+          employeeId,
+          pfAccountId: account._id,
+          period: preview.exitInterestPeriod,
+          frequency: "yearly",
+          rate: preview.exitInterestRate,
+          openingBalance: preview.balance,
+          amount: interest,
+          balanceAfter: round2(preview.balance + interest),
+          payrollRunId: null,
+          adminId: scope.adminId,
+          merchantId: scope.merchantId,
+          createdBy: actorId,
+        })
+      : null;
 
   const pending = await PFWithdrawalModel.find({ employeeId, ...inTenant(scope), status: { $in: ["Pending", "Approved"] } })
     .select("_id status")
@@ -361,8 +415,9 @@ const applyExitPayout = async (
   const revert = async () => {
     await PFAccountModel.updateOne(
       { _id: account._id },
-      { $inc: { currentBalance: preview.balance, totalWithdrawn: -preview.vestedPayout }, $set: { status: "Active" } }
+      { $inc: { currentBalance: preview.balance, totalWithdrawn: -preview.vestedPayout, totalInterest: -interest }, $set: { status: "Active" } }
     );
+    if (interestCredit) await PFInterestCreditModel.deleteOne({ _id: interestCredit._id });
     if (withdrawal) await PFWithdrawalModel.deleteOne({ _id: withdrawal._id });
     for (const w of pending) {
       await PFWithdrawalModel.updateOne({ _id: w._id }, { $set: { status: w.status, remarks: null } });

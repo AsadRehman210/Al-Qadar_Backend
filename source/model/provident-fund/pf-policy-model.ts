@@ -13,6 +13,8 @@ export interface IPFPolicySnapshot {
   interestRate?: number | null;
   /** How often interestRate (annual %) is credited — company policy. */
   interestCreditFrequency?: "monthly" | "yearly" | null;
+  /** Yearly crediting only: on exit before the yearly credit, pay the months of this year pro-rata ("prorata") or nothing ("none"). */
+  exitInterest?: "none" | "prorata" | null;
 }
 
 // A past policy and the date it stopped being current — appended to
@@ -41,6 +43,7 @@ const pfPolicyHistorySchema = new Schema<IPFPolicyHistoryEntry>(
     vestingYears: { type: Number },
     interestRate: { type: Number },
     interestCreditFrequency: { type: String },
+    exitInterest: { type: String },
     effectiveFrom: { type: Date, required: true },
   },
   { _id: false }
@@ -55,6 +58,7 @@ const pfPolicySchema: Schema<IPFPolicyModel> = new Schema(
     vestingYears: { type: Number, default: 0 },
     interestRate: { type: Number, default: 0 },
     interestCreditFrequency: { type: String, enum: ["monthly", "yearly"], default: "yearly" },
+    exitInterest: { type: String, enum: ["none", "prorata"], default: "none" },
     policyHistory: { type: [pfPolicyHistorySchema], default: [] },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

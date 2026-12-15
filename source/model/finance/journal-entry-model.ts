@@ -13,11 +13,15 @@ export interface IJournalEntryModel extends Document {
   memo?: string | null;
   status?: "Draft" | "Posted" | null;
   lines?: IJournalLine[];
-  // Entered by hand on the Journal Entries screen (only these can be
-  // reversed there — every other entry belongs to its source document).
+  // Entered by hand on the Journal Entries screen. Manual entry is closed
+  // now (every journal comes from a finance document); older manual entries
+  // keep this flag and can still be reversed there, with a reason.
   isManual?: boolean | null;
   reversalOfId?: mongoose.Types.ObjectId | null;
   reversedById?: mongoose.Types.ObjectId | null;
+  // Why the entry was reversed / voided / cancelled — on the reversal entry
+  // and on the entry it reverses.
+  reversalReason?: string | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -46,6 +50,7 @@ const journalEntrySchema: Schema<IJournalEntryModel> = new Schema(
     isManual: { type: Boolean, default: false },
     reversalOfId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     reversedById: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    reversalReason: { type: String, default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

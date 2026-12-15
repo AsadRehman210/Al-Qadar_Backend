@@ -12,6 +12,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
 import { invalid } from "../../utility/helper/input-guard";
 import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
+import { getHrSettings, LoanInterestMethod } from "../account/account-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { buildExactFilters, buildEmployeeOwnedSearch } from "../../utility/helper/list-query";
 
@@ -128,6 +129,10 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
   const initialStatus = isSelfService ? (hasManager ? "Pending Manager" : "Pending HR") : "Pending";
   const managerApproval = isSelfService && hasManager ? { status: "Pending" as const } : { status: "Skipped" as const };
 
+  // Snapshot the tenant's interest policy so a later policy change does not
+  // alter the terms of a loan that was already applied for.
+  const { loanInterestMethod } = await getHrSettings(scope);
+
   const loan = await LoanModel.create({
     loanNumber,
     employeeId: data.employeeId,
@@ -135,6 +140,7 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
     loanPurpose: data.loanPurpose || null,
     loanAmount: data.loanAmount,
     interestPercent: data.interestPercent || 0,
+    interestMethod: loanInterestMethod,
     numberOfInstallments: data.numberOfInstallments,
     monthlyDeduction: 0,
     appliedVia: data.appliedVia,
@@ -226,47 +232,79 @@ const hrReject = async (
   return { errorCode: "success", result: mapDbToDto(loan) };
 };
 
+
+/**
+ * EMI schedule for a loan, following the tenant's interest policy:
+ *  - flat_total:       interest = amount × rate%            (once, whatever the tenure)
+ *  - flat_annual:      interest = amount × rate% × months/12 (flat, per year of tenure)
+ *  - reducing_balance: rate% per year on the outstanding principal, equal EMIs
+ * Rounding leftovers go into the last installment so the schedule sums back
+ * to the exact principal / interest. `balance` is the payable still owed after
+ * the installment.
+ */
+const buildEmiSchedule = (
+  method: LoanInterestMethod,
+  loanAmount: number,
+  interestPercent: number,
+  installments: number,
+  start: moment.Moment
+): IEmiInstallment[] => {
+  const n = Math.max(1, installments);
+  const rows: { emi: number; principal: number; interest: number }[] = [];
+  const monthlyRate = interestPercent / 100 / 12;
+
+  if (method === "reducing_balance" && monthlyRate > 0) {
+    const emi = r2((loanAmount * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -n)));
+    let outstanding = loanAmount;
+    for (let i = 1; i <= n; i++) {
+      const interest = r2(outstanding * monthlyRate);
+      const principal = i === n ? r2(outstanding) : r2(Math.min(emi - interest, outstanding));
+      outstanding = r2(outstanding - principal);
+      rows.push({ emi: r2(principal + interest), principal, interest });
+    }
+  } else {
+    const totalInterest =
+      method === "flat_annual" ? r2(loanAmount * (interestPercent / 100) * (n / 12)) : method === "reducing_balance" ? 0 : r2(loanAmount * (interestPercent / 100));
+    const principalEach = r2(loanAmount / n);
+    const interestEach = r2(totalInterest / n);
+    for (let i = 1; i <= n; i++) {
+      const isLast = i === n;
+      const principal = isLast ? r2(loanAmount - principalEach * (n - 1)) : principalEach;
+      const interest = isLast ? r2(totalInterest - interestEach * (n - 1)) : interestEach;
+      rows.push({ emi: r2(principal + interest), principal, interest });
+    }
+  }
+
+  let remaining = r2(rows.reduce((sum, row) => sum + row.emi, 0));
+  return rows.map((row, idx) => {
+    remaining = r2(remaining - row.emi);
+    return {
+      installmentNo: idx + 1,
+      dueDate: start.clone().add(idx + 1, "months").toDate(),
+      emiAmount: row.emi,
+      principal: row.principal,
+      interest: row.interest,
+      paid: false,
+      paidDate: null,
+      balance: Math.max(remaining, 0),
+    };
+  });
+};
+
 const disburse = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<LoanResult> => {
   const loan = await findLoan(id, filter);
   if (!loan) return { errorCode: "not_found", result: null };
   if (loan.status !== "Approved") return { errorCode: "invalid_status", result: null };
 
   const loanAmount = loan.loanAmount || 0;
-  const interestPercent = loan.interestPercent || 0;
-  const installments = loan.numberOfInstallments || 1;
-  const totalInterest = Math.round(loanAmount * (interestPercent / 100) * 100) / 100;
-  const totalPayable = Math.round((loanAmount + totalInterest) * 100) / 100;
-  const emiAmount = Math.round((totalPayable / installments) * 100) / 100;
-  const principalPerInstallment = Math.round((loanAmount / installments) * 100) / 100;
-  const interestPerInstallment = Math.round((totalInterest / installments) * 100) / 100;
-
-  // Splitting a total into N equal, cent-rounded installments almost never
-  // divides evenly (e.g. 50000/12 rounds to 4166.67/installment, and
-  // 4166.67 * 12 = 50000.04 — four cents more than was actually borrowed).
-  // Fold that leftover into the LAST installment so the schedule always
-  // sums back to the exact loan/interest/payable totals.
-  const lastEmiAmount = Math.round((totalPayable - emiAmount * (installments - 1)) * 100) / 100;
-  const lastPrincipal = Math.round((loanAmount - principalPerInstallment * (installments - 1)) * 100) / 100;
-  const lastInterest = Math.round((totalInterest - interestPerInstallment * (installments - 1)) * 100) / 100;
-
-  const disburseDate = moment();
-  let runningBalance = totalPayable;
-  const schedule: IEmiInstallment[] = [];
-  for (let i = 1; i <= installments; i++) {
-    const isLast = i === installments;
-    const thisEmi = isLast ? lastEmiAmount : emiAmount;
-    runningBalance = Math.round((runningBalance - thisEmi) * 100) / 100;
-    schedule.push({
-      installmentNo: i,
-      dueDate: disburseDate.clone().add(i, "months").toDate(),
-      emiAmount: thisEmi,
-      principal: isLast ? lastPrincipal : principalPerInstallment,
-      interest: isLast ? lastInterest : interestPerInstallment,
-      paid: false,
-      paidDate: null,
-      balance: Math.max(runningBalance, 0),
-    });
-  }
+  const schedule = buildEmiSchedule(
+    (loan.interestMethod as LoanInterestMethod) || "flat_total",
+    loanAmount,
+    loan.interestPercent || 0,
+    loan.numberOfInstallments || 1,
+    moment()
+  );
+  const emiAmount = schedule[0]?.emiAmount || 0;
 
   // Atomic claim: only one request can move Approved -> Ongoing, so the
   // disbursement journal can never be posted twice.

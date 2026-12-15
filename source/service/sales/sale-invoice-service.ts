@@ -21,7 +21,7 @@ import { adjustStock } from "../warehouse/stock-level-service";
 import { consumeBatch, releaseBatch, consumeFefoBatches } from "../inventory/stock-batch-service";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { getAvailableByBatch, getAvailableMapForWarehouse, lockStockRows } from "./stock-reservation";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, withReason, requireReason } from "../finance/journal-service";
 import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
 
@@ -785,7 +785,8 @@ const postBillingReversal = async (
   scope: TenantScope,
   actor: string,
   hadStockApplied: boolean,
-  label: string
+  label: string,
+  reason?: string | null
 ): Promise<void> => {
   const accountsReceivable = await ensureAccountsReceivable(scope, actor);
   const revenueAccount = await getRevenueAccount(scope);
@@ -813,7 +814,8 @@ const postBillingReversal = async (
     tenant: scope,
     createdBy: actor,
     date: new Date(),
-    memo: `Sale Invoice ${invoice.invoiceNumber} — ${label}`,
+    memo: withReason(`Sale Invoice ${invoice.invoiceNumber} — ${label}`, reason),
+    reversalReason: reason || null,
     lines: [
       { accountId: String(revenueAccount._id), debit: invoice.subtotal || 0, credit: 0 },
       ...vatLines,
@@ -986,7 +988,8 @@ const updateDeliveryStatus = async (
   id: string,
   status: string,
   filter: Record<string, unknown>,
-  actor: string
+  actor: string,
+  reason?: string | null
 ): Promise<SaleInvoiceResult> => {
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
@@ -1045,6 +1048,9 @@ const updateDeliveryStatus = async (
   }
 
   if (status === "Cancelled") {
+    // Cancelling reverses the billing journal — the reason goes with it.
+    const cancelReason = requireReason(reason);
+    invoice.cancellationReason = cancelReason;
     const hadStockApplied = Boolean(invoice.stockApplied);
     if (hadStockApplied) {
       await applyStockForProducts(
@@ -1061,7 +1067,7 @@ const updateDeliveryStatus = async (
     // Any cash already received stays as a credit on the customer's
     // receivable; it is paid back through addRefund (allowed in full once
     // the invoice is cancelled).
-    await postBillingReversal(invoice, scope, actor, hadStockApplied, "cancelled");
+    await postBillingReversal(invoice, scope, actor, hadStockApplied, "cancelled", cancelReason);
   }
 
   invoice.deliveryStatus = status as any;
@@ -1183,7 +1189,12 @@ const addRefund = async (
 // Delete is allowed before stock leaves (Pending/InTransit) or after a
 // Cancel. Delivered invoices stay — corrections go through a Credit Note.
 // Legacy rows that already decremented stock at create still hand it back.
-const deleteByID = async (id: string, filter: Record<string, unknown>, actor: string): Promise<SaleInvoiceResult> => {
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason?: string | null
+): Promise<SaleInvoiceResult> => {
   const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter }).lean();
   if (!invoice) {
     return { errorCode: "not_found", result: null };
@@ -1207,7 +1218,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>, actor: st
   // A cancelled invoice already had its billing reversed at cancel; any other
   // one still has the AR / Revenue / VAT entry from create in the ledger.
   if (invoice.deliveryStatus !== "Cancelled") {
-    await postBillingReversal(invoice, scope, actor, Boolean(invoice.stockApplied), "deleted");
+    await postBillingReversal(invoice, scope, actor, Boolean(invoice.stockApplied), "deleted", requireReason(reason));
   }
   if (invoice.stockApplied) {
     await applyStockForProducts(

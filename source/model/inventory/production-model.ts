@@ -34,6 +34,7 @@ export interface IProductionOtherCostLine {
 export interface IProductionOrderModel extends Document {
   orderNumber?: string | null;
   status?: ProductionStatus | null;
+  reversalReason?: string | null;
   /** User-entered production / completed date (formerly scheduledDate). */
   completedDate?: Date | null;
   /** Set when status becomes Completed (formerly completedDate system stamp). */
@@ -114,6 +115,7 @@ const productionOrderSchema: Schema<IProductionOrderModel> = new Schema(
   {
     orderNumber: { type: String, required: true },
     status: { type: String, enum: ["Draft", "InProgress", "Completed", "Cancelled", "Reversed"], default: "Draft" },
+    reversalReason: { type: String, default: null },
     scheduledDate: { type: Date, default: null },
     completedDate: { type: Date, default: null },
     finishedAt: { type: Date, default: null },

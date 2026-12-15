@@ -66,6 +66,7 @@ export interface saleInvoiceDto {
   shippingAddress?: string | null;
   deliveryDate?: string | null;
   deliveryStatus?: string | null;
+  cancellationReason?: string | null;
   stockApplied?: boolean | null;
   paymentStatus?: string | null;
   paymentHistory?: salePaymentEntryDto[];

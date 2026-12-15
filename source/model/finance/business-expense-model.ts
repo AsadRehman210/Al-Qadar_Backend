@@ -21,6 +21,7 @@ export interface IBusinessExpenseModel extends Document {
   status?: "Posted" | "Voided" | null;
   voidedAt?: Date | null;
   voidedBy?: mongoose.Types.ObjectId | null;
+  voidReason?: string | null;
   voidJournalEntryId?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -43,6 +44,7 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
     status: { type: String, enum: ["Posted", "Voided"], default: "Posted" },
     voidedAt: { type: Date, default: null },
     voidedBy: { type: Schema.Types.ObjectId, default: null },
+    voidReason: { type: String, default: null },
     voidJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

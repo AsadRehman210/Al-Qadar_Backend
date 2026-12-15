@@ -5,6 +5,16 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
+/** taxMode must be known; a fixed tax % must be 0–100. */
+const invalidTax = (body: { taxMode?: unknown; taxPercent?: unknown }): boolean => {
+  if (body.taxMode !== undefined && !["none", "fixed_pct", "salary_pct"].includes(String(body.taxMode))) return true;
+  if (body.taxPercent !== undefined && body.taxPercent !== null && body.taxPercent !== "") {
+    const n = Number(body.taxPercent);
+    if (isNaN(n) || n < 0 || n > 100) return true;
+  }
+  return body.taxMode === "fixed_pct" && !(Number(body.taxPercent) > 0);
+};
+
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     if (!req.body.name || req.body.amountValue === undefined) {
@@ -17,6 +27,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
         return res.json(error(Messages.MSG_SP_TYPE_INVALID_AMOUNT, Enums.ErrorCode.failed));
       }
     }
+    if (invalidTax(req.body)) return res.json(error(Messages.MSG_SP_TYPE_INVALID_TAX, Enums.ErrorCode.failed));
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await typeService.create(req.body, scope, user.id);
@@ -70,6 +81,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
         return res.json(error(Messages.MSG_SP_TYPE_INVALID_AMOUNT, Enums.ErrorCode.failed));
       }
     }
+    if (invalidTax(req.body)) return res.json(error(Messages.MSG_SP_TYPE_INVALID_TAX, Enums.ErrorCode.failed));
     const result = await typeService.update(req.params.id, req.body, filter);
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

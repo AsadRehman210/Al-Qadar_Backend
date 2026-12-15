@@ -54,6 +54,7 @@ export interface ISaleInvoiceModel extends Document {
   shippingAddress?: string | null;
   deliveryDate?: Date | null;
   deliveryStatus?: DeliveryStatus | null;
+  cancellationReason?: string | null;
   stockApplied?: boolean | null;
   paymentStatus?: SalePaymentStatus | null;
   paymentHistory?: ISalePaymentEntry[];
@@ -117,6 +118,7 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
     shippingAddress: { type: String, default: null },
     deliveryDate: { type: Date, default: null },
     deliveryStatus: { type: String, enum: ["Pending", "InTransit", "Delivered", "Cancelled"], default: "Pending" },
+    cancellationReason: { type: String, default: null },
     // Guards the delivery stock effect so it only ever fires once — never
     // re-derived from deliveryStatus alone, since status can be edited back
     // and forth.

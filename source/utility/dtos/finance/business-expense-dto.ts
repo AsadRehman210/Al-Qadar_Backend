@@ -14,6 +14,7 @@ export interface businessExpenseDto {
   journalEntryId?: string | null;
   status?: string | null;
   voidedAt?: Date | null;
+  voidReason?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

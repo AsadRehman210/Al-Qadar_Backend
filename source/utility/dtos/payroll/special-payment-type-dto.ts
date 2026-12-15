@@ -5,6 +5,8 @@ export interface specialPaymentTypeDto {
   icon?: string | null;
   amountMode?: string | null;
   amountValue?: number | null;
+  taxMode?: string | null;
+  taxPercent?: number | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

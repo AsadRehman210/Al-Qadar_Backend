@@ -11,6 +11,8 @@ interface CreateTypeInput {
   icon?: string;
   amountMode?: string;
   amountValue: number;
+  taxMode?: string;
+  taxPercent?: number;
 }
 
 interface TypeResult {
@@ -29,6 +31,8 @@ const create = async (data: CreateTypeInput, scope: TenantScope, createdBy: stri
     icon: cleanIcon(data.icon),
     amountMode: data.amountMode || "fixed",
     amountValue: data.amountValue,
+    taxMode: data.taxMode || "none",
+    taxPercent: data.taxMode === "fixed_pct" ? Number(data.taxPercent) || 0 : 0,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
@@ -63,7 +67,7 @@ const update = async (
     { _id: id, ...filter, isDeleted: { $ne: true } },
     {
       $set: pickAllowed(data.icon !== undefined ? { ...data, icon: cleanIcon(data.icon) ?? undefined } : data, [
-        "name", "description", "icon", "amountMode", "amountValue",
+        "name", "description", "icon", "amountMode", "amountValue", "taxMode", "taxPercent",
       ] as const),
     },
     { new: true }

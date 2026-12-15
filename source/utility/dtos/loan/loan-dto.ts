@@ -19,6 +19,7 @@ export interface loanDto {
   loanPurpose?: LoanPurpose | null;
   loanAmount?: number | null;
   interestPercent?: number | null;
+  interestMethod?: "flat_total" | "flat_annual" | "reducing_balance" | null;
   numberOfInstallments?: number | null;
   monthlyDeduction?: number | null;
   appliedVia?: AppliedVia | null;

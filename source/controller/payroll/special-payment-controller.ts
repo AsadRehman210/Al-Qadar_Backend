@@ -17,6 +17,8 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_INVALID_SPECIAL_PAYMENT_STATUS, code: Enums.ErrorCode.failed };
     case "not_found":
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
+    case "invalid_period":
+      return { message: Messages.MSG_SP_INVALID_PERIOD, code: Enums.ErrorCode.failed };
     default:
       return { message: Messages.MSG_SOME_ERROR_OCCURED, code: Enums.ErrorCode.failed };
   }

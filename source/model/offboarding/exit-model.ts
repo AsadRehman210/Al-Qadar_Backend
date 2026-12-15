@@ -34,6 +34,8 @@ export interface ISettlement {
   pfVested?: boolean | null;
   pfPayout?: number | null;
   pfForfeited?: number | null;
+  /** Pro-rata PF interest for the exit year, paid with the PF (PF policy). */
+  pfExitInterest?: number | null;
   /** Part of pfForfeited cut because the notice period wasn't served. */
   pfNoticeDeducted?: number | null;
   loanRecovered?: number | null;
@@ -115,6 +117,7 @@ const settlementSchema = new Schema<ISettlement>(
     pfVested: { type: Boolean, default: true },
     pfPayout: { type: Number, default: 0 },
     pfForfeited: { type: Number, default: 0 },
+    pfExitInterest: { type: Number, default: 0 },
     pfNoticeDeducted: { type: Number, default: 0 },
     loanRecovered: { type: Number, default: 0 },
     loanUnrecovered: { type: Number, default: 0 },

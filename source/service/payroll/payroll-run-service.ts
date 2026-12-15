@@ -823,7 +823,8 @@ const reverse = async (
       tenant,
       createdBy: actorId,
       date: now,
-      memo: `Reversal of Payroll Run ${run.runNumber || ""} (${month})`,
+      memo: `Reversal of Payroll Run ${run.runNumber || ""} (${month})${reason ? ` — Reason: ${reason}` : ""}`,
+      reversalReason: reason || null,
       lines: (run.postedJournal || []).map((l) => ({ code: l.code || "", debit: l.credit || 0, credit: l.debit || 0 })),
     });
   } catch (err) {

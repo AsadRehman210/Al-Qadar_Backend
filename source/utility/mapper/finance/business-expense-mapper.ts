@@ -26,6 +26,7 @@ const mapDbToDto = (dbModel: IBusinessExpenseModel): businessExpenseDto => {
     journalEntryId: dbModel.journalEntryId ? String(dbModel.journalEntryId) : null,
     status: dbModel.status || "Posted",
     voidedAt: dbModel.voidedAt || null,
+    voidReason: dbModel.voidReason || null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

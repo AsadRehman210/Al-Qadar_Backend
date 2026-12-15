@@ -53,6 +53,7 @@ export interface ILoanModel extends Document {
   loanPurpose?: LoanPurpose | null;
   loanAmount?: number | null;
   interestPercent?: number | null;
+  interestMethod?: "flat_total" | "flat_annual" | "reducing_balance" | null;
   numberOfInstallments?: number | null;
   monthlyDeduction?: number | null;
   appliedVia?: AppliedVia | null;
@@ -133,6 +134,9 @@ const loanSchema: Schema<ILoanModel> = new Schema(
     },
     loanAmount: { type: Number, required: true },
     interestPercent: { type: Number, default: 0 },
+    // Tenant loan policy at the time the loan was applied for (see Account.loanInterestMethod).
+    // Missing on older loans, which were all flat_total.
+    interestMethod: { type: String, enum: ["flat_total", "flat_annual", "reducing_balance"], default: null },
     numberOfInstallments: { type: Number, required: true },
     monthlyDeduction: { type: Number, default: 0 },
     appliedVia: { type: String, enum: ["employee", "hr"], required: true },

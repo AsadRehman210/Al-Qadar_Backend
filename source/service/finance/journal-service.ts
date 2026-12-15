@@ -29,6 +29,8 @@ interface CreateJournalEntryInput {
   lines: JournalLineInput[];
   isManual?: boolean;
   reversalOfId?: string | null;
+  /** Why this entry reverses / voids / cancels something (shown with the entry). */
+  reversalReason?: string | null;
 }
 
 interface PostAutoJournalInput {
@@ -55,6 +57,7 @@ interface PostMultiLineJournalInput {
   date: Date;
   memo: string;
   lines: CodedLineInput[];
+  reversalReason?: string | null;
 }
 
 const toCents = (value: number): number => Math.round((Number(value) || 0) * 100);
@@ -131,6 +134,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
     status: "Posted",
     isManual: Boolean(input.isManual),
     reversalOfId: input.reversalOfId || null,
+    reversalReason: input.reversalReason || null,
     lines: input.lines.map((line) => ({
       accountId: line.accountId,
       debit: line.debit,
@@ -232,6 +236,7 @@ const postMultiLineJournal = async (input: PostMultiLineJournalInput): Promise<v
     date: input.date,
     memo: input.memo,
     lines,
+    reversalReason: input.reversalReason || null,
   });
 };
 
@@ -307,12 +312,27 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<journal
  * `date`, and links the two. Used to void a Business Expense / Income Entry
  * and to reverse a manual journal — the original stays on record.
  */
+/** "memo — Reason: …" when a reason was given. */
+const withReason = (memo: string, reason?: string | null): string => (reason ? `${memo} — Reason: ${reason}` : memo);
+
+/**
+ * Required reason for a reversal / void / cancel: trimmed, 3–500 chars.
+ * Throws a VALIDATION error otherwise.
+ */
+const requireReason = (reason: unknown): string => {
+  const text = typeof reason === "string" ? reason.trim() : "";
+  if (text.length < 3) invalid("Please give a reason (at least 3 characters) — it is saved with the reversing journal entry.");
+  if (text.length > 500) invalid("The reason can be at most 500 characters.");
+  return text;
+};
+
 const postReversal = async (
   journalId: unknown,
   tenant: TenantScope,
   createdBy: string,
   date: Date,
-  memo: string
+  memo: string,
+  reason?: string | null
 ) =>
   runInTransaction(async () => {
     const original = await JournalEntryModel.findOne({
@@ -327,8 +347,9 @@ const postReversal = async (
       tenant,
       createdBy,
       date,
-      memo,
+      memo: withReason(memo, reason),
       reversalOfId: String(original!._id),
+      reversalReason: reason || null,
       lines: (original!.lines || []).map((l) => ({
         accountId: String(l.accountId),
         debit: Number(l.credit) || 0,
@@ -336,12 +357,13 @@ const postReversal = async (
       })),
     });
     original!.reversedById = reversal._id as any;
+    if (reason) original!.reversalReason = reason;
     await original!.save();
     return reversal;
   });
 
-/** Reverses a manual journal entry (Journal Entries screen only). */
-const reverseManual = async (id: string, filter: Record<string, unknown>, actor: string) => {
+/** Reverses an older manual journal entry (Journal Entries screen only); a reason is required. */
+const reverseManual = async (id: string, filter: Record<string, unknown>, actor: string, reason: string) => {
   const journal = await JournalEntryModel.findOne({ _id: id, ...filter }).lean();
   if (!journal) return null;
   if (!journal.isManual) {
@@ -351,7 +373,14 @@ const reverseManual = async (id: string, filter: Record<string, unknown>, actor:
     adminId: journal.adminId ? String(journal.adminId) : null,
     merchantId: journal.merchantId ? String(journal.merchantId) : null,
   };
-  return postReversal(journal._id, tenant, actor, new Date(), `Reversal of ${journal.journalNo}${journal.memo ? ` — ${journal.memo}` : ""}`);
+  return postReversal(
+    journal._id,
+    tenant,
+    actor,
+    new Date(),
+    `Reversal of ${journal.journalNo}${journal.memo ? ` — ${journal.memo}` : ""}`,
+    reason
+  );
 };
 
-export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get };
+export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get, withReason, requireReason };
