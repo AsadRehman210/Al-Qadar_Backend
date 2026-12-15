@@ -11,6 +11,7 @@ import { attendanceDto } from "../../utility/dtos/attendance/attendance-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
+import { tenantToday } from "../../utility/helper/tenant-books";
 
 interface MarkAttendanceInput {
   employeeId: string;
@@ -401,7 +402,8 @@ interface TodayStats {
 // Tenant-wide "today" counts, independent of pagination/search — used for
 // the list page's stat cards.
 const getTodayStats = async (filter: Record<string, unknown>): Promise<TodayStats> => {
-  const { $gte: todayStart, $lte: todayEnd } = calendarDayBounds();
+  // The company's own day, not the server's clock (Reports use the same).
+  const { $gte: todayStart, $lte: todayEnd } = calendarDayBounds(await tenantToday(filter));
   const base = { ...filter, isDeleted: { $ne: true }, date: { $gte: todayStart, $lte: todayEnd } };
 
   const [presentToday, absentToday, onLeaveToday] = await Promise.all([
