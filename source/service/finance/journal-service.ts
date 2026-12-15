@@ -14,6 +14,8 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/jou
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
 import { invalid } from "../../utility/helper/input-guard";
+import { getTenantBooks, toBookingDate } from "../../utility/helper/tenant-books";
+import { VatSettlementModel } from "../../model/finance/vat-settlement-model";
 
 interface JournalLineInput {
   accountId: string;
@@ -104,6 +106,55 @@ const guardReconciledPeriods = async (
   }
 };
 
+const dayText = (d: Date) => new Date(d).toISOString().slice(0, 10);
+
+// Settings → Financial "books closed up to": a closed period's reports can't
+// change after the fact. Corrections go on a later date (a reversal is
+// always dated today).
+const guardClosedBooks = (date: Date, lockedUntil: Date | null): void => {
+  if (!lockedUntil) return;
+  if (new Date(date).getTime() <= new Date(lockedUntil).getTime()) {
+    invalid(
+      `The books are closed up to ${dayText(lockedUntil)}. Post this on a later date, ` +
+        "or change the closing date under Settings → Financial."
+    );
+  }
+};
+
+// Once a VAT return is settled, the VAT accounts of that period are final:
+// a VAT line dated inside a settled period would change a return already
+// filed and paid. Settlement journals themselves are exempt.
+const guardSettledVat = async (
+  lines: { accountId: string }[],
+  tenant: TenantScope,
+  date: Date,
+  memo?: string
+): Promise<void> => {
+  if ((memo || "").startsWith("VAT settlement")) return;
+  const ids = [...new Set(lines.map((l) => String(l.accountId)).filter(Boolean))];
+  const vatAccount = await ChartOfAccountModel.exists({
+    _id: { $in: ids },
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    code: { $in: ["2050", "1150"] },
+  });
+  if (!vatAccount) return;
+  const settled = await VatSettlementModel.findOne({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    status: "Posted",
+    periodTo: { $gte: date },
+  })
+    .select("periodTo")
+    .lean();
+  if (settled) {
+    invalid(
+      `VAT is already settled up to ${dayText(settled.periodTo as Date)}. This entry carries VAT, so it must be dated after that ` +
+        "(or reverse the VAT settlement first)."
+    );
+  }
+};
+
 const createJournalEntry = async (input: CreateJournalEntryInput) =>
   // Header + ledger lines are one unit: never a journal without its lines.
   runInTransaction(async () => {
@@ -115,6 +166,12 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
   if (input.lines.length < 2 || totalDebit !== totalCredit) {
     throw new Error("Journal entry is not balanced: total debit must equal total credit.");
   }
+
+  // Booked on the company's own calendar day, and never inside closed books.
+  const books = await getTenantBooks(input.tenant);
+  input = { ...input, date: toBookingDate(input.date, books.timezone) };
+  guardClosedBooks(input.date, books.lockedUntil);
+  await guardSettledVat(input.lines, input.tenant, input.date, input.memo);
 
   // No overdraft: money may only leave a bank/cash account that has it.
   await guardCashOutflows(input.lines, input.tenant);

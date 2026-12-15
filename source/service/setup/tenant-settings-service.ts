@@ -1,6 +1,7 @@
 import { AccountModel, INotificationSettings } from "../../model/account/account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { invalid, notFound } from "../../utility/helper/input-guard";
+import { DEFAULT_TIMEZONE, isValidTimezone, calendarDayIn } from "../../utility/helper/tenant-books";
 
 // Settings → Financial (fiscal year) and Settings → Notifications (daily
 // alerts). Stored on the tenant Account so the session DTO can carry the
@@ -43,6 +44,8 @@ export interface tenantSettingsDto {
   fiscalYearStartMonth: number;
   currentFiscalYear: { from: string; to: string; label: string };
   currency: string | null;
+  timezone: string;
+  booksLockedUntil: string | null;
   notifications: Required<INotificationSettings>;
   ownerEmail: string | null;
 }
@@ -53,6 +56,8 @@ const toDto = (a: any): tenantSettingsDto => {
     fiscalYearStartMonth: month,
     currentFiscalYear: fiscalYearFor(month),
     currency: a.currency || null,
+    timezone: a.timezone && isValidTimezone(a.timezone) ? a.timezone : DEFAULT_TIMEZONE,
+    booksLockedUntil: a.booksLockedUntil ? new Date(a.booksLockedUntil).toISOString().slice(0, 10) : null,
     notifications: resolveNotificationSettings(a.notificationSettings),
     ownerEmail: a.email || null,
   };
@@ -68,7 +73,12 @@ const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 const updateSettings = async (
   scope: TenantScope,
-  data: { fiscalYearStartMonth?: number | string; notifications?: INotificationSettings }
+  data: {
+    fiscalYearStartMonth?: number | string;
+    timezone?: string;
+    booksLockedUntil?: string | null;
+    notifications?: INotificationSettings;
+  }
 ): Promise<tenantSettingsDto> => {
   const account = await AccountModel.findById(tenantOwnerId(scope)).lean();
   if (!account) notFound("Account not found.");
@@ -78,6 +88,26 @@ const updateSettings = async (
     const month = Number(data.fiscalYearStartMonth);
     if (!Number.isInteger(month) || month < 1 || month > 12) invalid("Fiscal year start month must be between 1 and 12.");
     set.fiscalYearStartMonth = month;
+  }
+
+  if (data.timezone !== undefined) {
+    const tz = String(data.timezone || "").trim();
+    if (!tz || !isValidTimezone(tz)) invalid("Choose a valid time zone.");
+    set.timezone = tz;
+  }
+
+  // Closing the books: entries dated on or before this day are refused.
+  // Empty clears it (re-opens every period).
+  if (data.booksLockedUntil !== undefined) {
+    const raw = data.booksLockedUntil ? String(data.booksLockedUntil).trim() : "";
+    if (!raw) {
+      set.booksLockedUntil = null;
+    } else {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(new Date(raw).getTime())) invalid("Books closing date must be a valid date.");
+      const tz = (set.timezone as string) || (account!.timezone && isValidTimezone(account!.timezone) ? account!.timezone : DEFAULT_TIMEZONE);
+      if (raw >= calendarDayIn(new Date(), tz)) invalid("Books can only be closed up to a past date.");
+      set.booksLockedUntil = new Date(`${raw}T00:00:00.000Z`);
+    }
   }
 
   if (data.notifications) {

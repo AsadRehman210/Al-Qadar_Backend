@@ -75,6 +75,12 @@ export interface IAccountModel extends Document {
   crNumber?: string | null;
   // Settings → Financial: month (1-12) the fiscal year starts on (day 1).
   fiscalYearStartMonth?: number | null;
+  // Settings → Financial: the company's time zone (IANA name). Every journal
+  // is booked on the company's own calendar day, not the server's UTC day.
+  timezone?: string | null;
+  // Settings → Financial: books closed up to (and including) this date —
+  // nothing can be posted on or before it.
+  booksLockedUntil?: Date | null;
   // Settings → Notifications: which daily alerts run, and where emails go.
   notificationSettings?: INotificationSettings | null;
   createdAt?: Date | null;
@@ -219,6 +225,8 @@ const accountSchema: Schema<IAccountModel> = new Schema(
     legalName: { type: String, default: null },
     crNumber: { type: String, default: null },
     fiscalYearStartMonth: { type: Number, default: 1, min: 1, max: 12 },
+    timezone: { type: String, default: null },
+    booksLockedUntil: { type: Date, default: null },
     notificationSettings: {
       type: new Schema(
         {

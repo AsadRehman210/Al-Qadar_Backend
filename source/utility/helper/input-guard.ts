@@ -153,3 +153,21 @@ export const accountBalance = async (accountId: unknown, scope: TenantLike): Pro
   ]);
   return rows.length ? Number(rows[0].dr || 0) - Number(rows[0].cr || 0) : 0;
 };
+
+/**
+ * Report date filters: each must be a real YYYY-MM-DD date and the range
+ * can't run backwards (a bad value used to give an empty or odd report with
+ * no explanation).
+ */
+export const validateDateRange = (fromDate?: unknown, toDate?: unknown): { fromDate?: string; toDate?: string } => {
+  const check = (v: unknown, label: string): string | undefined => {
+    if (v === undefined || v === null || v === "") return undefined;
+    const s = String(v).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(new Date(s).getTime())) invalid(`${label} must be a valid date (YYYY-MM-DD).`);
+    return s;
+  };
+  const from = check(fromDate, "From date");
+  const to = check(toDate, "To date");
+  if (from && to && from > to) invalid("From date can't be after To date.");
+  return { fromDate: from, toDate: to };
+};

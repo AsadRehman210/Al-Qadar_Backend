@@ -23,34 +23,84 @@ export interface ReportAccountRow {
 // Sheet automatically in sync with every posting, HR-driven or otherwise.
 const isBalanceSheetType = (type: string | null) => type === "Asset" || type === "Liability" || type === "Equity";
 
+export interface TrialBalanceReportRow {
+  accountId: string;
+  code: string | null;
+  name: string | null;
+  type: string | null;
+  totalDebit: number;
+  totalCredit: number;
+  // Net balance, shown in its normal column (the other one is 0).
+  debit: number;
+  credit: number;
+}
+
+const r2 = (n: number) => Math.round((n || 0) * 100) / 100;
+
+const withNet = (r: { totalDebit: number; totalCredit: number }) => {
+  const net = r2((r.totalDebit || 0) - (r.totalCredit || 0));
+  return { debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 };
+};
+
 /**
  * Trial Balance for a period: Revenue/Expense accounts show only the
  * period's movement, but Asset/Liability/Equity accounts are balances, so
- * they run from the beginning up to toDate (a fromDate used to drop their
- * opening balance and the report then showed movement, not balances).
+ * they run from the beginning up to toDate. The profit of everything before
+ * the period then sits in those balances with no Revenue/Expense line to
+ * offset it, so it is shown as "Retained earnings — before this period"
+ * (there's no year-end closing entry) — without it the two sides of the
+ * report didn't agree. Each row also carries its net balance (debit or
+ * credit column), the usual way a Trial Balance is read.
  */
 const getTrialBalance = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
-) => {
-  if (!options.fromDate) return ledgerService.getTrialBalance(filter, options);
-  const period = await ledgerService.getTrialBalance(filter, options);
-  const cumulative = await ledgerService.getTrialBalance(filter, { toDate: options.toDate });
-  const rows = [
-    ...cumulative.rows.filter((r) => isBalanceSheetType(r.type)),
-    ...period.rows.filter((r) => !isBalanceSheetType(r.type)),
-  ].sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-  return {
-    rows,
-    totalDebit: rows.reduce((sum, r) => sum + r.totalDebit, 0),
-    totalCredit: rows.reduce((sum, r) => sum + r.totalCredit, 0),
-  };
+): Promise<{ rows: TrialBalanceReportRow[]; totalDebit: number; totalCredit: number; balanced: boolean }> => {
+  let base: Omit<TrialBalanceReportRow, "debit" | "credit">[];
+  if (!options.fromDate) {
+    base = (await ledgerService.getTrialBalance(filter, options)).rows;
+  } else {
+    const period = await ledgerService.getTrialBalance(filter, options);
+    const cumulative = await ledgerService.getTrialBalance(filter, { toDate: options.toDate });
+    base = [
+      ...cumulative.rows.filter((r) => isBalanceSheetType(r.type)),
+      ...period.rows.filter((r) => !isBalanceSheetType(r.type)),
+    ];
+    const dayBefore = new Date(new Date(options.fromDate).getTime() - 86400000).toISOString().slice(0, 10);
+    const prior = await ledgerService.getTrialBalance(filter, { toDate: dayBefore });
+    const priorPl = prior.rows.filter((r) => !isBalanceSheetType(r.type));
+    const priorProfit = r2(priorPl.reduce((sum, r) => sum + (r.totalCredit - r.totalDebit), 0));
+    if (Math.abs(priorProfit) > 0.005) {
+      base.push({
+        accountId: "retained-earnings-before-period",
+        code: null,
+        name: "Retained earnings — before this period (not yet closed)",
+        type: "Equity",
+        totalDebit: priorProfit < 0 ? -priorProfit : 0,
+        totalCredit: priorProfit > 0 ? priorProfit : 0,
+      });
+    }
+  }
+  const rows: TrialBalanceReportRow[] = base
+    .map((r) => ({ ...r, ...withNet(r) }))
+    .sort((a, b) => (a.code || "~").localeCompare(b.code || "~"));
+  const totalDebit = r2(rows.reduce((sum, r) => sum + r.debit, 0));
+  const totalCredit = r2(rows.reduce((sum, r) => sum + r.credit, 0));
+  return { rows, totalDebit, totalCredit, balanced: Math.abs(totalDebit - totalCredit) < 0.01 };
 };
 
 const getProfitAndLoss = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
-): Promise<{ revenue: ReportAccountRow[]; expenses: ReportAccountRow[]; totalRevenue: number; totalExpenses: number; netProfit: number }> => {
+): Promise<{
+  revenue: ReportAccountRow[];
+  expenses: ReportAccountRow[];
+  totalRevenue: number;
+  totalExpenses: number;
+  costOfSales: number;
+  grossProfit: number;
+  netProfit: number;
+}> => {
   const { rows } = await ledgerService.getTrialBalance(filter, options);
 
   const revenue: ReportAccountRow[] = rows
@@ -63,14 +113,25 @@ const getProfitAndLoss = async (
 
   const totalRevenue = revenue.reduce((sum, r) => sum + r.amount, 0);
   const totalExpenses = expenses.reduce((sum, r) => sum + r.amount, 0);
+  // Cost of sales = the 53xx accounts (Cost of Goods Sold 5300, Inventory
+  // Loss 5310 …), so the page can show gross profit before overheads.
+  const costOfSales = expenses.filter((r) => String(r.code || "").startsWith("53")).reduce((sum, r) => sum + r.amount, 0);
 
-  return { revenue, expenses, totalRevenue, totalExpenses, netProfit: totalRevenue - totalExpenses };
+  return {
+    revenue,
+    expenses,
+    totalRevenue,
+    totalExpenses,
+    costOfSales,
+    grossProfit: totalRevenue - costOfSales,
+    netProfit: totalRevenue - totalExpenses,
+  };
 };
 
 const getBalanceSheet = async (
   filter: Record<string, unknown>,
   options: { asOfDate?: string; fiscalYearStartMonth?: number } = {}
-): Promise<{ assets: ReportAccountRow[]; liabilities: ReportAccountRow[]; equity: ReportAccountRow[]; totalAssets: number; totalLiabilities: number; totalEquity: number }> => {
+): Promise<{ assets: ReportAccountRow[]; liabilities: ReportAccountRow[]; equity: ReportAccountRow[]; totalAssets: number; totalLiabilities: number; totalEquity: number; balanced: boolean }> => {
   const { rows } = await ledgerService.getTrialBalance(filter, { toDate: options.asOfDate });
 
   const toRow = (r: (typeof rows)[number], debitNormal: boolean): ReportAccountRow => ({
@@ -113,13 +174,18 @@ const getBalanceSheet = async (
     equity.push({ accountId: "current-year-earnings", code: null, name: "Current Year Earnings", amount: currentYearEarnings });
   }
 
+  const totalAssets = r2(assets.reduce((sum, r) => sum + r.amount, 0));
+  const totalLiabilities = r2(liabilities.reduce((sum, r) => sum + r.amount, 0));
+  const totalEquity = r2(equity.reduce((sum, r) => sum + r.amount, 0));
   return {
     assets,
     liabilities,
     equity,
-    totalAssets: assets.reduce((sum, r) => sum + r.amount, 0),
-    totalLiabilities: liabilities.reduce((sum, r) => sum + r.amount, 0),
-    totalEquity: equity.reduce((sum, r) => sum + r.amount, 0),
+    totalAssets,
+    totalLiabilities,
+    totalEquity,
+    // Assets = Liabilities + Equity — shown on the page as a check.
+    balanced: Math.abs(totalAssets - totalLiabilities - totalEquity) < 0.01,
   };
 };
 
@@ -209,7 +275,7 @@ const categoryForCounterpart = (code: string, type: string): string => {
   if (code === "2100") return "Provident Fund";
   if (code === "1500" || code === "1510") return "Fixed Assets";
   if (code === "1150" || code === "2050") return "VAT";
-  if (type === "Equity") return "Owner Equity & Opening Balances";
+  if (type === "Equity") return "Owner Equity";
   if (type === "Revenue") return "Other Income";
   if (type === "Expense") return "Business Expenses";
   return "Other";
@@ -222,10 +288,32 @@ export interface CashFlowCategoryRow {
   net: number;
 }
 
-// Only Operating activities are ever real here — this app has no concept of
-// Investing (fixed-asset purchases) or Financing (loans, owner equity) cash
-// movements anywhere in the ledger, so a fake Investing/Financing section
-// that's always zero would be less honest than just not showing one.
+export type CashFlowSectionKey = "operating" | "investing" | "financing";
+
+export interface CashFlowSection {
+  key: CashFlowSectionKey;
+  label: string;
+  in: number;
+  out: number;
+  net: number;
+  categories: CashFlowCategoryRow[];
+}
+
+// Buying/selling fixed assets is investing; money from or back to the owners
+// is financing; everything else is day-to-day trading (operating).
+const sectionOf = (label: string): CashFlowSectionKey => {
+  if (label === "Fixed Assets") return "investing";
+  if (label === "Owner Equity") return "financing";
+  return "operating";
+};
+const SECTION_LABELS: Record<CashFlowSectionKey, string> = {
+  operating: "Operating Activities",
+  investing: "Investing Activities",
+  financing: "Financing Activities",
+};
+
+// Cash in and out of every bank/cash account for the period, grouped into
+// Operating / Investing (fixed assets) / Financing (owner equity) sections.
 const getCashFlow = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
@@ -235,7 +323,9 @@ const getCashFlow = async (
   totalIn: number;
   totalOut: number;
   netChange: number;
+  openingBalancesRecorded: number;
   categories: CashFlowCategoryRow[];
+  sections: CashFlowSection[];
 }> =>
   getOrSet(buildCacheKey("reports:getCashFlow", filter, options), CACHE_TTL_SECONDS, () => getCashFlowImpl(filter, options));
 
@@ -248,7 +338,9 @@ const getCashFlowImpl = async (
   totalIn: number;
   totalOut: number;
   netChange: number;
+  openingBalancesRecorded: number;
   categories: CashFlowCategoryRow[];
+  sections: CashFlowSection[];
 }> => {
   // Every bank/cash account counts as cash — the default 1000/1010 and
   // every account added under Bank & Cash (it used to read only the two
@@ -259,7 +351,7 @@ const getCashFlowImpl = async (
     ...new Set([...defaults.map((a) => String(a._id)), ...banks.map((b) => String(b.chartAccountId)).filter(Boolean)]),
   ];
   if (!cashIds.length) {
-    return { openingBalance: 0, closingBalance: 0, totalIn: 0, totalOut: 0, netChange: 0, categories: [] };
+    return { openingBalance: 0, closingBalance: 0, totalIn: 0, totalOut: 0, netChange: 0, openingBalancesRecorded: 0, categories: [], sections: [] };
   }
   const cashOids = cashIds.map((id) => new mongoose.Types.ObjectId(id));
   const base = { ...toAggregateFilter(filter), accountId: { $in: cashOids } };
@@ -322,37 +414,67 @@ const getCashFlowImpl = async (
     }
   }
 
+  // Each journal counts once, by its NET effect on cash: a transfer between
+  // two own accounts with a bank fee is a 10 outflow, not 1,000 in and
+  // 1,010 out. Opening balances typed in for a bank/cash account aren't
+  // money coming in — they're shown on their own line so the statement
+  // still reconciles (opening + flows + opening balances = closing).
+  const byJournal = new Map<string, { net: number; source: string | null; journalId: string | null }>();
+  let net = 0;
+  lines.forEach((line, i) => {
+    const delta = (line.debit || 0) - (line.credit || 0);
+    net += delta;
+    const jid = line.journalEntryId ? String(line.journalEntryId) : null;
+    if (jid && !touchesOutside.has(jid)) return;
+    const key = jid || `line-${i}`;
+    const entry = byJournal.get(key) || { net: 0, source: line.source || null, journalId: jid };
+    entry.net += delta;
+    byJournal.set(key, entry);
+  });
+
   const byCategory = new Map<string, { in: number; out: number }>();
   let totalIn = 0;
   let totalOut = 0;
-  let net = 0;
-  for (const line of lines) {
-    const debit = line.debit || 0;
-    const credit = line.credit || 0;
-    net += debit - credit;
-    if (line.journalEntryId && !touchesOutside.has(String(line.journalEntryId))) continue;
-    const source = line.source || null;
-    const match = CASH_FLOW_CATEGORIES.find((c) => source && c.test(source));
-    const label = match ? match.label : counterpartByJournal.get(String(line.journalEntryId || "")) || "Other";
-    const entry = byCategory.get(label) || { in: 0, out: 0 };
-    entry.in += debit;
-    entry.out += credit;
-    byCategory.set(label, entry);
-    totalIn += debit;
-    totalOut += credit;
+  let openingBalancesRecorded = 0;
+  for (const entry of byJournal.values()) {
+    if (Math.abs(entry.net) < 0.005) continue;
+    if (entry.source && entry.source.startsWith("Opening balance")) {
+      openingBalancesRecorded += entry.net;
+      continue;
+    }
+    const match = CASH_FLOW_CATEGORIES.find((c) => entry.source && c.test(entry.source));
+    const label = match ? match.label : counterpartByJournal.get(String(entry.journalId || "")) || "Other";
+    const row = byCategory.get(label) || { in: 0, out: 0 };
+    if (entry.net > 0) {
+      row.in += entry.net;
+      totalIn += entry.net;
+    } else {
+      row.out += -entry.net;
+      totalOut += -entry.net;
+    }
+    byCategory.set(label, row);
   }
 
   const categories: CashFlowCategoryRow[] = Array.from(byCategory.entries())
-    .map(([label, v]) => ({ label, in: v.in, out: v.out, net: v.in - v.out }))
+    .map(([label, v]) => ({ label, in: r2(v.in), out: r2(v.out), net: r2(v.in - v.out) }))
     .sort((a, b) => b.in + b.out - (a.in + a.out));
 
+  const sections: CashFlowSection[] = (["operating", "investing", "financing"] as CashFlowSectionKey[]).map((key) => {
+    const cats = categories.filter((c) => sectionOf(c.label) === key);
+    const sIn = cats.reduce((sum, c) => sum + c.in, 0);
+    const sOut = cats.reduce((sum, c) => sum + c.out, 0);
+    return { key, label: SECTION_LABELS[key], in: r2(sIn), out: r2(sOut), net: r2(sIn - sOut), categories: cats };
+  });
+
   return {
-    openingBalance,
-    closingBalance: openingBalance + net,
-    totalIn,
-    totalOut,
-    netChange: totalIn - totalOut,
+    openingBalance: r2(openingBalance),
+    closingBalance: r2(openingBalance + net),
+    totalIn: r2(totalIn),
+    totalOut: r2(totalOut),
+    netChange: r2(totalIn - totalOut),
+    openingBalancesRecorded: r2(openingBalancesRecorded),
     categories,
+    sections,
   };
 };
 

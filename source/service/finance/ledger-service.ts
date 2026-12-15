@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { ledgerLineDto } from "../../utility/dtos/finance/ledger-line-dto";
@@ -87,15 +88,21 @@ const getByAccount = async (
 
   let openingBalance = 0;
   if (options.fromDate) {
-    const priorLines = await LedgerLineModel.find({
-      ...filter,
-      accountId,
-      date: { $lt: new Date(options.fromDate) },
-    }).lean();
-    openingBalance = priorLines.reduce((bal, line) => {
-      const delta = debitNormal ? (line.debit || 0) - (line.credit || 0) : (line.credit || 0) - (line.debit || 0);
-      return bal + delta;
-    }, 0);
+    // Summed in the database — loading every earlier line into memory got
+    // slower with every month of history.
+    const [prior] = await LedgerLineModel.aggregate([
+      {
+        $match: {
+          ...toAggregateFilter(filter),
+          accountId: new mongoose.Types.ObjectId(String(account._id)),
+          date: { $lt: new Date(options.fromDate) },
+        },
+      },
+      { $group: { _id: null, debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
+    ]);
+    const dr = prior?.debit || 0;
+    const cr = prior?.credit || 0;
+    openingBalance = debitNormal ? dr - cr : cr - dr;
   }
 
   const query: Record<string, unknown> = { ...filter, accountId, ...buildDateFilter(options.fromDate, options.toDate) };
