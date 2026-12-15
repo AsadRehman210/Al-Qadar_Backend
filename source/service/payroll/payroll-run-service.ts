@@ -66,7 +66,10 @@ type RunErrorCode =
   | "negative_net_pay"
   | "not_reversible"
   | "pf_already_withdrawn"
-  | "maker_checker";
+  | "maker_checker"
+  | "invalid_month"
+  | "invalid_override"
+  | "settled_exit";
 
 interface RunResult {
   errorCode: RunErrorCode;
@@ -110,6 +113,66 @@ const getPolicyForMonth = async (month: string, scope: TenantScope) => {
       .sort({ implementedDate: -1 })
       .lean()) ||
     (await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean())
+  );
+};
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** "YYYY-MM", and not a month that hasn't started yet. */
+const validMonth = (month: unknown): boolean =>
+  typeof month === "string" && MONTH_RE.test(month) && month <= todayCalendarDate().toISOString().slice(0, 7);
+
+/** Bonus / arrears / overtime hours typed by HR: absent, or a finite number >= 0. */
+const validOverride = (o: unknown): boolean => {
+  if (o === undefined || o === null) return true;
+  if (typeof o !== "object") return false;
+  return (["bonus", "arrears", "overtimeHours"] as const).every((k) => {
+    const v = (o as Record<string, unknown>)[k];
+    return v === undefined || v === null || (typeof v === "number" ? Number.isFinite(v) && v >= 0 : v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0);
+  });
+};
+
+const numOrUndef = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
+
+/**
+ * A completed exit whose full & final settlement already paid this month's
+ * salary (pendingSalaryDays > 0) — that person must not be paid again by a
+ * payroll run for the same month.
+ */
+const settledSalaryInSettlement = (
+  exit: { status?: string | null; lastWorkingDay?: Date | null; settlement?: { pendingSalaryDays?: number | null } | null } | null,
+  month: string
+): boolean =>
+  Boolean(
+    exit &&
+      exit.status === "Completed" &&
+      exit.lastWorkingDay &&
+      toCalendarDate(exit.lastWorkingDay).toISOString().slice(0, 7) === month &&
+      Number(exit.settlement?.pendingSalaryDays || 0) > 0
+  );
+
+/**
+ * Employees of this run whose completed settlement skipped this month's
+ * salary because this run existed — cancelling / reversing the run would
+ * leave them unpaid for the month.
+ */
+const employeesRelyingOnRun = async (run: IPayrollRunModel): Promise<boolean> => {
+  const ids = (run.employees || []).map((l) => l.employeeId).filter(Boolean);
+  if (!ids.length) return false;
+  const exits = await ExitModel.find({
+    employeeId: { $in: ids },
+    adminId: run.adminId,
+    merchantId: run.merchantId,
+    isDeleted: { $ne: true },
+    status: "Completed",
+  })
+    .select("lastWorkingDay settlement.pendingSalaryDays")
+    .lean();
+  return exits.some(
+    (e) =>
+      e.lastWorkingDay &&
+      toCalendarDate(e.lastWorkingDay).toISOString().slice(0, 7) === run.month &&
+      Number(e.settlement?.pendingSalaryDays || 0) === 0
   );
 };
 
@@ -161,8 +224,10 @@ const computeLine = async (
   // Employment window inside the month.
   const exit = await ExitModel.findOne({ employeeId, ...inTenant(scope), status: { $ne: "Cancelled" } })
     .sort({ _id: -1 })
-    .select("lastWorkingDay")
+    .select("lastWorkingDay status settlement.pendingSalaryDays")
     .lean();
+  // Already paid for this month by the final settlement.
+  if (settledSalaryInSettlement(exit, month)) return null;
   const exitDay = exit?.lastWorkingDay ? toCalendarDate(exit.lastWorkingDay) : null;
   if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || "")) && !exitDay) return null;
   const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
@@ -173,6 +238,9 @@ const computeLine = async (
   const employedFactor = employedDays / daysInMonth;
 
   const salary = await getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
+  // No Salary record in effect for the month — left out (and reported as
+  // skipped) instead of a silent zero-pay line marked "Paid".
+  if (!salary.found) return null;
   const designation = employee?.designationId
     ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
     : null;
@@ -246,12 +314,13 @@ const computeLine = async (
   const lateDeduction = r2(lateMinutes * (rules.deductionPerMinute || 0));
 
   const overtimeRate = designation?.overtimeRate || 0;
+  const overtimeOverride = numOrUndef(override.overtimeHours);
   const overtimeHours =
-    override.overtimeHours ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
+    overtimeOverride ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
   const overtime = Math.round(overtimeHours * overtimeRate);
 
-  const bonus = override.bonus || 0;
-  const arrears = override.arrears || 0;
+  const bonus = Number(override.bonus) || 0;
+  const arrears = Number(override.arrears) || 0;
   const grossEarnings = r2(basic + hra + medical + transport + food + mobile + travel + otherAllowances + overtime + bonus + arrears);
   const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
 
@@ -305,7 +374,7 @@ const computeLine = async (
   return {
     employeeId,
     basic, hra, medical, transport, food, mobile, travel, otherAllowances,
-    overtimeHours, overtimeRate, overtime, bonus, arrears,
+    overtimeHours, overtimeOverride: overtimeOverride ?? null, overtimeRate, overtime, bonus, arrears,
     grossEarnings,
     pfEmployee, pfEmployer, pfPercentage, pfEmployerMultiplier,
     incomeTax, insurance, loanDeduction, advance, attendanceDeduction, otherDeductions,
@@ -349,6 +418,10 @@ const hasOverlappingRun = async (
 
 const create = async (data: CreateRunInput, scope: TenantScope, createdBy: string): Promise<RunResult> => {
   if (!data.employeeIds?.length) return { errorCode: "no_employees", result: null };
+  if (!validMonth(data.month)) return { errorCode: "invalid_month", result: null };
+  if (data.overrides && (typeof data.overrides !== "object" || !Object.values(data.overrides).every(validOverride))) {
+    return { errorCode: "invalid_override", result: null };
+  }
   if (await hasOverlappingRun(data.month, data.employeeIds, scope)) {
     return { errorCode: "duplicate_run", result: null };
   }
@@ -401,8 +474,20 @@ const recomputeLine = async (
   const run = await findRun(id, filter);
   if (!run) return { errorCode: "not_found", result: null };
   if (run.status !== "Draft") return { errorCode: "invalid_status", result: null };
+  if (!mongoose.Types.ObjectId.isValid(employeeId)) return { errorCode: "not_found", result: null };
+  if (!validOverride(override)) return { errorCode: "invalid_override", result: null };
+  const current = (run.employees || []).find((l) => String(l.employeeId) === employeeId);
+  if (!current) return { errorCode: "not_found", result: null };
 
-  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, override);
+  // Keep what HR already entered on this line — editing overtime used to
+  // wipe the bonus (and vice versa) because only the field just sent was
+  // passed to the recompute.
+  const merged: LineOverride = {
+    bonus: numOrUndef(override.bonus) ?? (current.bonus || 0),
+    arrears: numOrUndef(override.arrears) ?? (current.arrears || 0),
+    overtimeHours: numOrUndef(override.overtimeHours) ?? (current.overtimeOverride ?? undefined),
+  };
+  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, merged);
   if (!newLine) return { errorCode: "no_employees", result: null };
   const negative = await negativeNetNames([newLine]);
   if (negative.length) return { errorCode: "negative_net_pay", result: null, negativeEmployees: negative };
@@ -645,6 +730,7 @@ const reverse = async (
   if (!before) return { errorCode: "not_found", result: null };
   if (before.status !== "Paid") return { errorCode: "invalid_status", result: null };
   if (!before.postedJournal?.length) return { errorCode: "not_reversible", result: null };
+  if (await employeesRelyingOnRun(before)) return { errorCode: "settled_exit", result: null };
 
   const tenant = { adminId: before.adminId ? String(before.adminId) : null, merchantId: before.merchantId ? String(before.merchantId) : null };
   const month = before.month || "";
@@ -721,6 +807,9 @@ const reverse = async (
 };
 
 const cancel = async (id: string, filter: Record<string, unknown>): Promise<RunResult> => {
+  const existing = await findRun(id, filter);
+  if (!existing) return { errorCode: "not_found", result: null };
+  if (await employeesRelyingOnRun(existing)) return { errorCode: "settled_exit", result: null };
   // Atomic so a cancel racing a markAsPaid can never overwrite "Paid" after
   // its journal has already posted.
   const claim = await claimTransition<IPayrollRunModel>(

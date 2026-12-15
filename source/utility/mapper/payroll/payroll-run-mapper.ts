@@ -13,6 +13,7 @@ const mapLine = (line: IPayrollLine): payrollLineDto => ({
   travel: line.travel ?? 0,
   otherAllowances: line.otherAllowances ?? 0,
   overtimeHours: line.overtimeHours ?? 0,
+  overtimeOverride: line.overtimeOverride ?? null,
   overtimeRate: line.overtimeRate ?? 0,
   overtime: line.overtime ?? 0,
   bonus: line.bonus ?? 0,

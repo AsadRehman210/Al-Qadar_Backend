@@ -46,8 +46,10 @@ export const PERMISSIONS = {
   expense: { ...crud("expense"), approve: "expense.approve" },
   leave: { ...crud("leave"), approve: "leave.approve" },
   leaveType: crud("leave-type"),
-  payrollRun: { ...crud("payroll-run"), process: "payroll-run.process" },
-  specialPayment: crud("special-payment"),
+  // Approving a run / special payment is its own permission (it used to be
+  // plain Edit, so whoever could edit a run could also approve it).
+  payrollRun: { ...crud("payroll-run"), approve: "payroll-run.approve", process: "payroll-run.process" },
+  specialPayment: { ...crud("special-payment"), approve: "special-payment.approve", process: "special-payment.process" },
   specialPaymentType: crud("special-payment-type"),
   providentFund: crud("provident-fund"),
   employeeRequest: { ...crud("employee-request"), approve: "employee-request.approve" },

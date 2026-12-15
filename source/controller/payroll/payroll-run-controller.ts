@@ -16,8 +16,20 @@ const errorMessageFor = (errorCode: string, negativeEmployees?: string[]): { mes
       return { message: Messages.MSG_PAYROLL_NOT_REVERSIBLE, code: Enums.ErrorCode.failed };
     case "pf_already_withdrawn":
       return { message: Messages.MSG_PAYROLL_PF_WITHDRAWN, code: Enums.ErrorCode.failed };
+    case "invalid_month":
+      return { message: "Choose a valid payroll month (YYYY-MM) that has already started.", code: Enums.ErrorCode.failed };
+    case "invalid_override":
+      return { message: "Bonus, arrears and overtime hours must be numbers of 0 or more.", code: Enums.ErrorCode.failed };
+    case "settled_exit":
+      return {
+        message: "This run can't be cancelled or reversed: an employee's final settlement already relied on it for this month's salary.",
+        code: Enums.ErrorCode.failed,
+      };
     case "no_employees":
-      return { message: "Select at least one employee for this payroll run.", code: Enums.ErrorCode.failed };
+      return {
+        message: "No payable employee in this selection (each needs a salary in effect and employment during the month).",
+        code: Enums.ErrorCode.failed,
+      };
     case "duplicate_run":
       return { message: Messages.MSG_PAYROLL_DUPLICATE_RUN, code: Enums.ErrorCode.failed };
     case "maker_checker":

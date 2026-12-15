@@ -1,6 +1,7 @@
 import moment from "moment";
 import { toCalendarDate, calendarDayBounds, todayCalendarDate } from "../../utility/helper/date-only";
 import { ExitModel } from "../../model/offboarding/exit-model";
+import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
 import { loadHolidayKeys, scheduledDay, isWorkingDay } from "./work-calendar";
 import { pickAllowed } from "../../utility/helper/pick";
 import { AttendanceModel, AttendanceStatus, AttendanceShiftType } from "../../model/attendance/attendance-model";
@@ -43,7 +44,26 @@ type AttendanceErrorCode =
   | "after_exit"
   | "leave_day"
   | "invalid_time"
-  | "already_marked";
+  | "already_marked"
+  | "payroll_locked";
+
+// A payroll run past Draft (submitted, approved, processing or paid) has
+// already used this month's attendance — changing it afterwards would make
+// the records disagree with the salary approved / paid. Draft runs are not
+// locked: HR recomputes their lines.
+const LOCKING_RUN_STATUSES = ["Pending Approval", "Approved", "Processing", "Paid"];
+
+const payrollLocked = async (employeeId: unknown, date: Date, scope: { adminId?: unknown; merchantId?: unknown }): Promise<boolean> =>
+  Boolean(
+    await PayrollRunModel.exists({
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      isDeleted: { $ne: true },
+      month: toCalendarDate(date).toISOString().slice(0, 7),
+      status: { $in: LOCKING_RUN_STATUSES },
+      "employees.employeeId": employeeId,
+    })
+  );
 
 const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
 
@@ -192,6 +212,7 @@ const validateMark = async (
     .select("leaveId")
     .lean();
   if (existing?.leaveId) return "leave_day";
+  if (await payrollLocked(employee._id, date, scope)) return "payroll_locked";
 
   if (checkIn && checkOut && parseHHMM(checkOut) < parseHHMM(checkIn)) {
     const day = scheduledDay(employee, date);
@@ -439,6 +460,33 @@ const update = async (
   }
   // A day written by an approved leave is owned by that leave.
   if (existing.leaveId) return { errorCode: "leave_day", result: null };
+  if (existing.date && (await payrollLocked(existing.employeeId, existing.date, scope))) {
+    return { errorCode: "payroll_locked", result: null };
+  }
+  // Moving the record to another day gets the same checks as marking that
+  // day (joining / exit / future / leave / payroll lock), and can't land on
+  // a day that already has a record (that used to fail with a raw
+  // duplicate-key error).
+  if (data.date && existing.date && toCalendarDate(data.date).getTime() !== toCalendarDate(existing.date).getTime()) {
+    const newDate = toCalendarDate(data.date);
+    const check = await validateMark(
+      String(existing.employeeId),
+      newDate,
+      data.checkIn ?? existing.checkIn,
+      data.checkOut ?? existing.checkOut,
+      data.shiftType ?? existing.shiftType,
+      scope
+    );
+    if (check !== "success") return { errorCode: check, result: null };
+    const taken = await AttendanceModel.exists({
+      _id: { $ne: id },
+      employeeId: existing.employeeId,
+      date: newDate,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+    });
+    if (taken) return { errorCode: "already_marked", result: null };
+  }
 
   const employeeId = existing.employeeId ? String(existing.employeeId) : "";
   const checkIn = data.checkIn ?? existing.checkIn;
@@ -475,13 +523,27 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<boolean> => {
+/**
+ * Soft-delete. Refused for a day owned by an approved leave (deleting it
+ * turned a paid leave into an "absent" day for payroll — cancel the leave
+ * instead) and for a month already used by a submitted/paid payroll run.
+ */
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<"success" | "not_found" | "leave_day" | "payroll_locked"> => {
+  const existing = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
+    .select("employeeId date leaveId adminId merchantId")
+    .lean();
+  if (!existing) return "not_found";
+  if (existing.leaveId) return "leave_day";
+  if (existing.date && (await payrollLocked(existing.employeeId, existing.date, existing))) return "payroll_locked";
   const result = await AttendanceModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
     { new: true }
   ).select("_id").lean();
-  return Boolean(result);
+  return result ? "success" : "not_found";
 };
 
 export { markAttendance, markAttendanceBulk, getAll, getSummary, getTodayStats, get, update, deleteByID };

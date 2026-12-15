@@ -18,6 +18,11 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "invalid_implemented_date") {
       return res.json(error(Messages.MSG_POLICY_INVALID_IMPLEMENTED_DATE, Enums.ErrorCode.failed));
     }
+    if (result.errorCode === "invalid_rules") {
+      return res.json(
+        error("Salary calculation days must be 1–31, and grace minutes / deduction per minute can't be negative.", Enums.ErrorCode.failed)
+      );
+    }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
@@ -80,6 +85,14 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "is_historical") {
       return res.json(error(Messages.MSG_POLICY_IS_HISTORICAL, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_implemented_date") {
+      return res.json(error(Messages.MSG_POLICY_INVALID_IMPLEMENTED_DATE, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "invalid_rules") {
+      return res.json(
+        error("Salary calculation days must be 1–31, and grace minutes / deduction per minute can't be negative.", Enums.ErrorCode.failed)
+      );
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {

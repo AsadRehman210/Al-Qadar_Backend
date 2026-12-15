@@ -36,6 +36,8 @@ export interface IPayrollLine {
   travel?: number | null;
   otherAllowances?: number | null;
   overtimeHours?: number | null;
+  /** Hours HR typed in for this line (null = taken from attendance). Kept so a later edit of another field doesn't drop it. */
+  overtimeOverride?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
   bonus?: number | null;
@@ -85,6 +87,7 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     travel: { type: Number, default: 0 },
     otherAllowances: { type: Number, default: 0 },
     overtimeHours: { type: Number, default: 0 },
+    overtimeOverride: { type: Number, default: null },
     overtimeRate: { type: Number, default: 0 },
     overtime: { type: Number, default: 0 },
     bonus: { type: Number, default: 0 },

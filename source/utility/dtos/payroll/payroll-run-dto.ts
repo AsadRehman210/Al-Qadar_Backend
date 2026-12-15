@@ -9,6 +9,7 @@ export interface payrollLineDto {
   travel?: number | null;
   otherAllowances?: number | null;
   overtimeHours?: number | null;
+  overtimeOverride?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
   bonus?: number | null;
