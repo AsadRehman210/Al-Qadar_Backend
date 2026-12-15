@@ -4,6 +4,7 @@ import { StockLevelModel } from "../../model/warehouse/stock-level-model";
 import { StockAdjustmentModel, StockAdjustmentType } from "../../model/warehouse/stock-adjustment-model";
 import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { VariantModel } from "../../model/inventory/variant-model";
+import { ProductModel } from "../../model/inventory/product-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
@@ -22,6 +23,12 @@ export interface StockRow {
   availableQty: number;
   minQty: number;
   status?: "in_stock" | "low_stock" | "out_of_stock";
+  unit: string | null;
+  productStatus: string | null;
+  // Value at cost: batches at their own cost, stock without a batch at the
+  // item's average cost (the same costs sales and counts book COGS at).
+  unitCost: number;
+  stockValue: number;
   batchCount: number;
   byWarehouse: {
     warehouseId: string;
@@ -30,6 +37,7 @@ export interface StockRow {
     reservedQty: number;
     availableQty: number;
     minQty: number;
+    stockValue: number;
   }[];
 }
 
@@ -213,14 +221,69 @@ export interface StockViewOptions {
   warehouseId?: string;
   variantId?: string;
   status?: StockStatus | string;
+  // Inactive products with no stock left are hidden by default — they used
+  // to count as SKUs and as "out of stock" forever.
+  includeInactive?: boolean;
   page?: number;
+  // 0 = every row (exports).
   limit?: number;
 }
 
+// At or below the minimum is "low" (the stock alert already reads it that way).
 const computeStockStatus = (totalQty: number, lowStockQty: number): StockStatus => {
   if (totalQty <= 0) return "out_of_stock";
-  if (lowStockQty > 0 && totalQty < lowStockQty) return "low_stock";
+  if (lowStockQty > 0 && totalQty <= lowStockQty) return "low_stock";
   return "in_stock";
+};
+
+const round2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+const pairKey = (variantId: unknown, warehouseId: unknown): string => `${String(variantId)}|${String(warehouseId)}`;
+
+/**
+ * Stock value at cost for each variant × warehouse: open batches at their
+ * own unit cost, and any quantity not covered by a batch (opening stock,
+ * count surplus, ...) at the item's average cost. Sales, issues and counts
+ * book COGS the same way, so this follows the Inventory account (1300).
+ */
+const valueStockLevels = async (
+  matchScope: Record<string, unknown>,
+  levels: { variantId?: unknown; warehouseId?: unknown; qty?: number | null }[],
+  costByVariant: Map<string, number>
+): Promise<Map<string, number>> => {
+  const result = new Map<string, number>();
+  const withQty = levels.filter((l) => (Number(l.qty) || 0) > 0);
+  if (!withQty.length) return result;
+  const variantIds = [...new Set(withQty.map((l) => String(l.variantId)))].map((id) => new mongoose.Types.ObjectId(id));
+  const batches = await StockBatchModel.aggregate([
+    { $match: { ...matchScope, variantId: { $in: variantIds }, remainingQty: { $gt: 0 } } },
+    {
+      $group: {
+        _id: { v: "$variantId", w: "$warehouseId" },
+        qty: { $sum: "$remainingQty" },
+        value: { $sum: { $multiply: ["$remainingQty", { $ifNull: ["$unitCost", 0] }] } },
+      },
+    },
+  ]);
+  const batchByPair = new Map(batches.map((b) => [pairKey(b._id.v, b._id.w), { qty: Number(b.qty) || 0, value: Number(b.value) || 0 }]));
+  for (const l of withQty) {
+    const wid = (l.warehouseId as any)?._id ?? l.warehouseId;
+    const key = pairKey(l.variantId, wid);
+    const qty = Number(l.qty) || 0;
+    const avg = costByVariant.get(String(l.variantId)) || 0;
+    const b = batchByPair.get(key);
+    let value: number;
+    if (!b || b.qty <= 0) value = qty * avg;
+    else if (b.qty >= qty) value = b.value * (qty / b.qty);
+    else value = b.value + (qty - b.qty) * avg;
+    result.set(key, round2(value));
+  }
+  return result;
+};
+
+/** Variant ids whose product is not Active (scope-limited). */
+const inactiveProductIds = async (matchScope: Record<string, unknown>): Promise<mongoose.Types.ObjectId[]> => {
+  const rows = await ProductModel.find({ ...matchScope, status: { $nin: ["Active", null] } }).select("_id").lean();
+  return rows.map((r) => r._id as mongoose.Types.ObjectId);
 };
 
 // Variant x total qty x per-warehouse breakdown — the Inventory "Stock" read
@@ -241,11 +304,10 @@ const getStockView = async (
 ): Promise<{
   totalCount: number;
   result: StockRow[];
-  summary: { totalSkus: number; totalUnits: number; lowStockCount: number; outOfStockCount: number };
+  summary: StockSummary;
 }> => {
-  const emptySummary = { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
-  const page = options.page || 1;
-  const limit = options.limit || 10;
+  const page = Math.max(1, options.page || 1);
+  const limit = options.limit === 0 ? 0 : Math.max(1, options.limit || 10);
   const startIndex = (page - 1) * limit;
   const matchScope = toAggregateFilter(filter);
 
@@ -254,131 +316,178 @@ const getStockView = async (
     Object.assign(variantMatch, buildSearchCondition(options.search, ["variantName", "sku"]));
   }
   if (options.variantId) {
-    variantMatch._id = options.variantId;
+    if (!mongoose.Types.ObjectId.isValid(options.variantId)) return { totalCount: 0, result: [], summary: emptySummary() };
+    variantMatch._id = new mongoose.Types.ObjectId(options.variantId);
+  }
+  if (options.warehouseId && !mongoose.Types.ObjectId.isValid(options.warehouseId)) {
+    return { totalCount: 0, result: [], summary: emptySummary() };
   }
 
-  const variants = await VariantModel.find(variantMatch).populate("productId", "productName productType").lean();
+  // Light pass over every matching variant: only what status, totals and
+  // value need. Names, batches and reservations are loaded for the page only.
+  const variants = await VariantModel.find(variantMatch)
+    .select("_id productId variantName sku costPrice unit lowStockQty createdAt")
+    .sort({ createdAt: -1 })
+    .lean();
   if (!variants.length) {
-    return { totalCount: 0, result: [], summary: emptySummary };
+    return { totalCount: 0, result: [], summary: emptySummary() };
   }
   const variantIds = variants.map((v) => v._id);
 
-  const levelMatch: Record<string, unknown> = {
-    ...matchScope,
-    variantId: { $in: variantIds },
-  };
-  if (options.warehouseId) {
-    levelMatch.warehouseId = new mongoose.Types.ObjectId(options.warehouseId);
+  const levelMatch: Record<string, unknown> = { ...matchScope, variantId: { $in: variantIds } };
+  if (options.warehouseId) levelMatch.warehouseId = new mongoose.Types.ObjectId(options.warehouseId);
+  const levels = await StockLevelModel.find(levelMatch).select("variantId warehouseId qty").lean();
+  const levelsByVariant = new Map<string, typeof levels>();
+  for (const l of levels) {
+    const k = String(l.variantId);
+    if (!levelsByVariant.has(k)) levelsByVariant.set(k, []);
+    levelsByVariant.get(k)!.push(l);
   }
-  const levels = await StockLevelModel.find(levelMatch).populate("warehouseId", "name").lean();
+  const costByVariant = new Map(variants.map((v) => [String(v._id), Number(v.costPrice) || 0]));
+  const valueByPair = await valueStockLevels(matchScope, levels, costByVariant);
+  const inactive = new Set((await inactiveProductIds(matchScope)).map(String));
 
+  type Light = { v: (typeof variants)[number]; totalQty: number; minQty: number; status: StockStatus; value: number; inactive: boolean };
+  let light: Light[] = variants.map((v) => {
+    const vl = levelsByVariant.get(String(v._id)) || [];
+    const totalQty = vl.reduce((sum, l) => sum + (l.qty || 0), 0);
+    const minQty = Math.max(0, Number(v.lowStockQty) || 0);
+    const value = round2(vl.reduce((sum, l) => sum + (valueByPair.get(pairKey(l.variantId, l.warehouseId)) || 0), 0));
+    return { v, totalQty, minQty, status: computeStockStatus(totalQty, minQty), value, inactive: inactive.has(String(v.productId)) };
+  });
+
+  if (!options.includeInactive) light = light.filter((r) => !r.inactive || r.totalQty > 0);
+  if (options.status) {
+    const statuses = String(options.status).split(",").map((s) => s.trim());
+    light = light.filter((r) => statuses.includes(r.status));
+  }
+
+  // Filter-aware KPI cards — same search/warehouse/status set as the page.
+  const summary = summarize(light.map((r) => ({ qty: r.totalQty, status: r.status, value: r.value, unit: r.v.unit || null })));
+
+  const totalCount = light.length;
+  const pageRows = limit === 0 ? light : light.slice(startIndex, startIndex + limit);
+  if (!pageRows.length) return { totalCount, result: [], summary };
+
+  const pageIds = pageRows.map((r) => r.v._id);
+  const products = await ProductModel.find({ _id: { $in: pageRows.map((r) => r.v.productId).filter(Boolean) } })
+    .select("productName productType status")
+    .lean();
+  const productById = new Map(products.map((p) => [String(p._id), p]));
+  const pageLevels = await StockLevelModel.find({ ...levelMatch, variantId: { $in: pageIds } })
+    .populate("warehouseId", "name")
+    .lean();
   const batchCounts = await StockBatchModel.aggregate([
     {
       $match: {
         ...matchScope,
-        variantId: { $in: variantIds },
+        variantId: { $in: pageIds },
         ...(options.warehouseId ? { warehouseId: new mongoose.Types.ObjectId(options.warehouseId) } : {}),
       },
     },
     { $group: { _id: "$variantId", count: { $sum: 1 } } },
   ]);
   const batchCountByVariant = new Map(batchCounts.map((b) => [String(b._id), b.count as number]));
-  const reserved = await getReservedByVariantWarehouse(matchScope, variantIds, options.warehouseId);
+  const reserved = await getReservedByVariantWarehouse(matchScope, pageIds, options.warehouseId);
 
-  let rows: StockRow[] = variants.map((v) => {
-    const variantLevels = levels.filter((l) => String(l.variantId) === String(v._id));
-    const product = v.productId as any;
-    const totalQty = variantLevels.reduce((sum, l) => sum + (l.qty || 0), 0);
-    const reservedAt = (warehouseId: string) => reserved.get(`${String(v._id)}|${warehouseId}`) || 0;
+  const result: StockRow[] = pageRows.map(({ v, totalQty, minQty, status, value }) => {
+    const variantLevels = pageLevels.filter((l) => String(l.variantId) === String(v._id));
+    const product = productById.get(String(v.productId)) as any;
     const levelWarehouseId = (l: (typeof variantLevels)[number]) => {
       const wh = l.warehouseId as any;
       return wh && typeof wh === "object" && "_id" in wh ? String(wh._id) : String(wh);
     };
+    const reservedAt = (warehouseId: string) => reserved.get(`${String(v._id)}|${warehouseId}`) || 0;
     const reservedQty = variantLevels.reduce((sum, l) => sum + reservedAt(levelWarehouseId(l)), 0);
-    const minQty = Math.max(0, Number((v as { lowStockQty?: number }).lowStockQty) || 0);
+    const unitCost = Number(v.costPrice) || 0;
     return {
       variantId: String(v._id),
       variantName: v.variantName || null,
       sku: v.sku || null,
-      productId: product?._id ? String(product._id) : null,
+      productId: v.productId ? String(v.productId) : null,
       productName: product?.productName || null,
       productType: product?.productType || null,
+      productStatus: product?.status || null,
+      unit: v.unit || null,
       totalQty,
       reservedQty,
       availableQty: Math.max(0, totalQty - reservedQty),
       minQty,
-      status: computeStockStatus(totalQty, minQty),
+      status,
+      unitCost,
+      stockValue: value,
       batchCount: batchCountByVariant.get(String(v._id)) || 0,
       byWarehouse: variantLevels.map((l) => {
         const wh = l.warehouseId as any;
-        const isPopulated = wh && typeof wh === "object" && "name" in wh;
+        const whId = levelWarehouseId(l);
         return {
-          warehouseId: isPopulated ? String(wh._id) : String(wh),
-          warehouseName: isPopulated ? wh.name || null : null,
+          warehouseId: whId,
+          warehouseName: wh && typeof wh === "object" && "name" in wh ? wh.name || null : null,
           qty: l.qty || 0,
-          reservedQty: reservedAt(levelWarehouseId(l)),
-          availableQty: Math.max(0, (l.qty || 0) - reservedAt(levelWarehouseId(l))),
+          reservedQty: reservedAt(whId),
+          availableQty: Math.max(0, (l.qty || 0) - reservedAt(whId)),
           minQty,
+          stockValue: valueByPair.get(pairKey(v._id, whId)) || 0,
         };
       }),
     };
   });
 
-  if (options.status) {
-    const statuses = String(options.status).split(",").map((s) => s.trim());
-    rows = rows.filter((r) => r.status && statuses.includes(r.status));
-  }
+  return { totalCount, result, summary };
+};
 
-  // Filter-aware KPI cards — same search/warehouse/status set as the page
-  // (returned as pagination misc_data so the FE does not need a second call).
-  const summary = {
+export interface StockSummary {
+  totalSkus: number;
+  // Kept for old screens; units of different measures don't add up, so
+  // the per-unit split below is what reports show.
+  totalUnits: number;
+  unitsByUom: { unit: string; qty: number }[];
+  lowStockCount: number;
+  outOfStockCount: number;
+  totalValue: number;
+}
+
+const emptySummary = (): StockSummary => ({
+  totalSkus: 0,
+  totalUnits: 0,
+  unitsByUom: [],
+  lowStockCount: 0,
+  outOfStockCount: 0,
+  totalValue: 0,
+});
+
+const summarize = (rows: { qty: number; status: StockStatus; value: number; unit: string | null }[]): StockSummary => {
+  const byUom = new Map<string, number>();
+  for (const r of rows) {
+    const u = (r.unit || "pcs").trim() || "pcs";
+    byUom.set(u, (byUom.get(u) || 0) + (r.qty || 0));
+  }
+  return {
     totalSkus: rows.length,
-    totalUnits: rows.reduce((sum, r) => sum + (r.totalQty || 0), 0),
+    totalUnits: rows.reduce((sum, r) => sum + (r.qty || 0), 0),
+    unitsByUom: [...byUom.entries()].map(([unit, qty]) => ({ unit, qty })).sort((a, b) => b.qty - a.qty),
     lowStockCount: rows.filter((r) => r.status === "low_stock").length,
     outOfStockCount: rows.filter((r) => r.status === "out_of_stock").length,
+    totalValue: round2(rows.reduce((sum, r) => sum + (r.value || 0), 0)),
   };
-
-  const totalCount = rows.length;
-  return { totalCount, result: rows.slice(startIndex, startIndex + limit), summary };
 };
 
 // Aggregate stat cards (total SKUs, total units, low/out-of-stock counts) —
 // computed server-side so the frontend never has to bulk-fetch every row
 // just to total them up.
-const getStockSummary = async (
-  filter: Record<string, unknown>
-): Promise<{ totalSkus: number; totalUnits: number; lowStockCount: number; outOfStockCount: number }> => {
-  const matchScope = toAggregateFilter(filter);
-  const variants = await VariantModel.find(matchScope).select("_id lowStockQty").lean();
-  if (!variants.length) {
-    return { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
-  }
-
-  const levels = await StockLevelModel.find({ ...matchScope, variantId: { $in: variants.map((v) => v._id) } }).lean();
-  const qtyByVariant = new Map<string, number>();
-  for (const l of levels) {
-    const key = String(l.variantId);
-    qtyByVariant.set(key, (qtyByVariant.get(key) || 0) + (l.qty || 0));
-  }
-
-  let totalUnits = 0;
-  let lowStockCount = 0;
-  let outOfStockCount = 0;
-  for (const v of variants) {
-    const qty = qtyByVariant.get(String(v._id)) || 0;
-    const minQty = Math.max(0, Number(v.lowStockQty) || 0);
-    totalUnits += qty;
-    const status = computeStockStatus(qty, minQty);
-    if (status === "low_stock") lowStockCount++;
-    if (status === "out_of_stock") outOfStockCount++;
-  }
-
-  return { totalSkus: variants.length, totalUnits, lowStockCount, outOfStockCount };
+const getStockSummary = async (filter: Record<string, unknown>, warehouseId?: string): Promise<StockSummary> => {
+  const view = await getStockView(filter, { warehouseId, page: 1, limit: 1 });
+  return view.summary;
 };
 
 export interface AdjustmentHistoryOptions {
   variantId?: string;
   warehouseId?: string;
+  // Business-day range, already turned into UTC instants by the caller.
+  from?: Date;
+  to?: Date;
+  // "in" = stock added, "out" = stock taken out.
+  direction?: "in" | "out";
 }
 
 const getAdjustmentHistory = async (
@@ -388,19 +497,24 @@ const getAdjustmentHistory = async (
   options: AdjustmentHistoryOptions = {}
 ) => {
   const startIndex = (page - 1) * limit;
-  const query = {
+  const createdAt: Record<string, Date> = {};
+  if (options.from) createdAt.$gte = options.from;
+  if (options.to) createdAt.$lt = options.to;
+  const query: Record<string, unknown> = {
     ...filter,
     ...(options.variantId ? { variantId: options.variantId } : {}),
     ...(options.warehouseId ? { warehouseId: options.warehouseId } : {}),
+    ...(Object.keys(createdAt).length ? { createdAt } : {}),
   };
+  if (options.direction === "in") query.$expr = { $gt: ["$balanceAfter", "$balanceBefore"] };
+  if (options.direction === "out") query.$expr = { $lt: ["$balanceAfter", "$balanceBefore"] };
 
-  const data = await StockAdjustmentModel.find(query)
+  let cursor = StockAdjustmentModel.find(query)
     .populate("warehouseId", "name")
-    .populate("variantId", "variantName sku")
-    .skip(startIndex)
-    .limit(limit)
-    .sort({ createdAt: -1 })
-    .lean();
+    .populate("variantId", "variantName sku unit costPrice")
+    .sort({ createdAt: -1, _id: -1 });
+  if (limit > 0) cursor = cursor.skip(startIndex).limit(limit);
+  const data = await cursor.lean();
   const count = await StockAdjustmentModel.countDocuments(query);
 
   return {
@@ -412,8 +526,14 @@ const getAdjustmentHistory = async (
       variantId: a.variantId ? String((a.variantId as any)._id || a.variantId) : null,
       variantName: (a.variantId as any)?.variantName || null,
       sku: (a.variantId as any)?.sku || null,
+      unit: (a.variantId as any)?.unit || null,
       type: a.type,
       qty: a.qty,
+      // Signed change in this warehouse: + in, − out ("set" counts as its difference).
+      change: (Number(a.balanceAfter) || 0) - (Number(a.balanceBefore) || 0),
+      // Indicative only: the item's current average cost × change.
+      approxValue: round2(((Number(a.balanceAfter) || 0) - (Number(a.balanceBefore) || 0)) * (Number((a.variantId as any)?.costPrice) || 0)),
+      adjustedBy: a.adjustedBy ? String(a.adjustedBy) : null,
       reason: a.reason,
       balanceBefore: a.balanceBefore,
       balanceAfter: a.balanceAfter,
@@ -433,4 +553,8 @@ export {
   getStockView,
   getStockSummary,
   getAdjustmentHistory,
+  valueStockLevels,
+  computeStockStatus,
+  pairKey,
+  round2,
 };
