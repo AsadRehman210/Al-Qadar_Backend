@@ -11,6 +11,8 @@ export interface businessExpenseDto {
   expenseAccountCode?: string | null;
   expenseAccountName?: string | null;
   journalEntryId?: string | null;
+  status?: string | null;
+  voidedAt?: Date | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

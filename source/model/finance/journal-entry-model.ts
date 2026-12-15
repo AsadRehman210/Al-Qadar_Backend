@@ -13,6 +13,11 @@ export interface IJournalEntryModel extends Document {
   memo?: string | null;
   status?: "Draft" | "Posted" | null;
   lines?: IJournalLine[];
+  // Entered by hand on the Journal Entries screen (only these can be
+  // reversed there — every other entry belongs to its source document).
+  isManual?: boolean | null;
+  reversalOfId?: mongoose.Types.ObjectId | null;
+  reversedById?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -38,6 +43,9 @@ const journalEntrySchema: Schema<IJournalEntryModel> = new Schema(
     memo: { type: String, required: false },
     status: { type: String, enum: ["Draft", "Posted"], default: "Draft" },
     lines: { type: [journalLineSchema], default: [] },
+    isManual: { type: Boolean, default: false },
+    reversalOfId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    reversedById: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

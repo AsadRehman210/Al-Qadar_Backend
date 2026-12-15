@@ -292,6 +292,12 @@ export const permissionForRoute = (method: string, path: string): string | null 
     return group.process;
   }
 
+  // Voiding a finance entry / reversing a manual journal undoes a posting,
+  // so it needs the module's delete permission, not create.
+  if (method.toUpperCase() === "POST" && /\/(void|reverse)$/.test(path) && group.delete) {
+    return group.delete;
+  }
+
   const action = entry.viewOnly ? "view" : METHOD_ACTION[method.toUpperCase()] || "view";
   return group[action] || group.view || null;
 };

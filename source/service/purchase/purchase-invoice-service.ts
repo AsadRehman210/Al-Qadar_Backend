@@ -40,9 +40,10 @@ const getCashOrBankAccount = async (scope: TenantScope, method: string | undefin
       _id: bankAccountId,
       adminId: scope.adminId,
       merchantId: scope.merchantId,
+      status: "Active",
     }).lean();
     const chart = bank?.chartAccountId ? await ChartOfAccountModel.findById(bank.chartAccountId).lean() : null;
-    if (!chart) invalid("The selected bank account was not found or has no ledger account.");
+    if (!chart) invalid("The selected bank account was not found, is inactive, or has no ledger account.");
     return chart!;
   }
   const code = method === "Cash" ? "1000" : "1010";

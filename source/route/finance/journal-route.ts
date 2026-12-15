@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { create, getAll, get } from "../../controller/finance/journal-controller";
+import { create, getAll, get, reverse } from "../../controller/finance/journal-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -12,6 +12,7 @@ const canRead = requireRole(AccountRole.super_admin, AccountRole.admin, AccountR
 journalRoute
   .post("/", verifyToken, canWrite, create)
   .get("/", verifyToken, canRead, getAll)
-  .get("/:id", verifyToken, canRead, get);
+  .get("/:id", verifyToken, canRead, get)
+  .post("/:id/reverse", verifyToken, canWrite, reverse);
 
 export default journalRoute;

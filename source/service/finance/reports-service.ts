@@ -1,4 +1,8 @@
+import mongoose from "mongoose";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
+import { LedgerLineModel } from "../../model/finance/ledger-line-model";
+import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import * as ledgerService from "./ledger-service";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
 
@@ -17,10 +21,31 @@ export interface ReportAccountRow {
 // separate writable "report" model. Re-running Trial Balance's grouped
 // debit/credit sums (see ledger-service.getTrialBalance) keeps P&L/Balance
 // Sheet automatically in sync with every posting, HR-driven or otherwise.
+const isBalanceSheetType = (type: string | null) => type === "Asset" || type === "Liability" || type === "Equity";
+
+/**
+ * Trial Balance for a period: Revenue/Expense accounts show only the
+ * period's movement, but Asset/Liability/Equity accounts are balances, so
+ * they run from the beginning up to toDate (a fromDate used to drop their
+ * opening balance and the report then showed movement, not balances).
+ */
 const getTrialBalance = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
-) => ledgerService.getTrialBalance(filter, options);
+) => {
+  if (!options.fromDate) return ledgerService.getTrialBalance(filter, options);
+  const period = await ledgerService.getTrialBalance(filter, options);
+  const cumulative = await ledgerService.getTrialBalance(filter, { toDate: options.toDate });
+  const rows = [
+    ...cumulative.rows.filter((r) => isBalanceSheetType(r.type)),
+    ...period.rows.filter((r) => !isBalanceSheetType(r.type)),
+  ].sort((a, b) => (a.code || "").localeCompare(b.code || ""));
+  return {
+    rows,
+    totalDebit: rows.reduce((sum, r) => sum + r.totalDebit, 0),
+    totalCredit: rows.reduce((sum, r) => sum + r.totalCredit, 0),
+  };
+};
 
 const getProfitAndLoss = async (
   filter: Record<string, unknown>,
@@ -44,7 +69,7 @@ const getProfitAndLoss = async (
 
 const getBalanceSheet = async (
   filter: Record<string, unknown>,
-  options: { asOfDate?: string } = {}
+  options: { asOfDate?: string; fiscalYearStartMonth?: number } = {}
 ): Promise<{ assets: ReportAccountRow[]; liabilities: ReportAccountRow[]; equity: ReportAccountRow[]; totalAssets: number; totalLiabilities: number; totalEquity: number }> => {
   const { rows } = await ledgerService.getTrialBalance(filter, { toDate: options.asOfDate });
 
@@ -64,10 +89,27 @@ const getBalanceSheet = async (
   // Assets never equals Liabilities + Equity. Add it as a synthetic
   // "Current Year Earnings" row, the standard way an unclosed accounting
   // period is shown on a Balance Sheet.
-  const revenueTotal = rows.filter((r) => r.type === "Revenue").reduce((sum, r) => sum + (r.totalCredit - r.totalDebit), 0);
-  const expenseTotal = rows.filter((r) => r.type === "Expense").reduce((sum, r) => sum + (r.totalDebit - r.totalCredit), 0);
-  const currentYearEarnings = revenueTotal - expenseTotal;
-  if (currentYearEarnings !== 0) {
+  const profitOf = (list: typeof rows) =>
+    list.filter((r) => r.type === "Revenue").reduce((sum, r) => sum + (r.totalCredit - r.totalDebit), 0) -
+    list.filter((r) => r.type === "Expense").reduce((sum, r) => sum + (r.totalDebit - r.totalCredit), 0);
+  const totalEarnings = profitOf(rows);
+
+  // There is no year-end closing entry, so profit of earlier years is still
+  // sitting in Revenue/Expense. Only this fiscal year's part is "Current Year
+  // Earnings"; the rest belongs with retained earnings.
+  const asOf = options.asOfDate ? new Date(options.asOfDate) : new Date();
+  const startMonth = Math.min(12, Math.max(1, Number(options.fiscalYearStartMonth) || 1));
+  let fyYear = asOf.getUTCFullYear();
+  if (asOf.getUTCMonth() + 1 < startMonth) fyYear -= 1;
+  const fyStart = new Date(Date.UTC(fyYear, startMonth - 1, 1));
+  const beforeFy = new Date(fyStart.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const prior = await ledgerService.getTrialBalance(filter, { toDate: beforeFy });
+  const priorEarnings = profitOf(prior.rows);
+  const currentYearEarnings = totalEarnings - priorEarnings;
+  if (Math.abs(priorEarnings) > 0.005) {
+    equity.push({ accountId: "prior-years-earnings", code: null, name: "Retained Earnings — Prior Years (not yet closed)", amount: priorEarnings });
+  }
+  if (Math.abs(currentYearEarnings) > 0.005) {
     equity.push({ accountId: "current-year-earnings", code: null, name: "Current Year Earnings", amount: currentYearEarnings });
   }
 
@@ -146,42 +188,84 @@ const getCashFlowImpl = async (
   netChange: number;
   categories: CashFlowCategoryRow[];
 }> => {
-  const cashAccounts = await ChartOfAccountModel.find({ ...filter, code: { $in: ["1000", "1010"] } }).lean();
+  // Every bank/cash account counts as cash — the default 1000/1010 and
+  // every account added under Bank & Cash (it used to read only the two
+  // defaults, so money in any other bank was invisible here).
+  const defaults = await ChartOfAccountModel.find({ ...filter, code: { $in: ["1000", "1010"] } }).select("_id").lean();
+  const banks = await BankAccountModel.find(filter).select("chartAccountId").lean();
+  const cashIds = [
+    ...new Set([...defaults.map((a) => String(a._id)), ...banks.map((b) => String(b.chartAccountId)).filter(Boolean)]),
+  ];
+  if (!cashIds.length) {
+    return { openingBalance: 0, closingBalance: 0, totalIn: 0, totalOut: 0, netChange: 0, categories: [] };
+  }
+  const cashOids = cashIds.map((id) => new mongoose.Types.ObjectId(id));
+  const base = { ...toAggregateFilter(filter), accountId: { $in: cashOids } };
 
   let openingBalance = 0;
-  let closingBalance = 0;
-  const allLines: { debit: number; credit: number; source: string | null }[] = [];
-
-  for (const account of cashAccounts) {
-    const { openingBalance: ob, lines, closingBalance: cb } = await ledgerService.getByAccount(
-      String(account._id),
-      filter,
-      options
-    );
-    openingBalance += ob;
-    closingBalance += cb;
-    for (const line of lines) allLines.push({ debit: line.debit || 0, credit: line.credit || 0, source: line.source || null });
+  if (options.fromDate) {
+    const prior = await LedgerLineModel.aggregate([
+      { $match: { ...base, date: { $lt: new Date(options.fromDate) } } },
+      { $group: { _id: null, dr: { $sum: "$debit" }, cr: { $sum: "$credit" } } },
+    ]);
+    openingBalance = prior.length ? (prior[0].dr || 0) - (prior[0].cr || 0) : 0;
   }
+
+  const dateFilter: Record<string, unknown> = {};
+  if (options.fromDate) dateFilter.$gte = new Date(options.fromDate);
+  if (options.toDate) {
+    const end = new Date(options.toDate);
+    end.setUTCHours(23, 59, 59, 999);
+    dateFilter.$lte = end;
+  }
+  const lines = await LedgerLineModel.find({ ...base, ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) })
+    .select("debit credit source journalEntryId")
+    .lean();
+
+  // A transfer between two of the business's own bank/cash accounts moves
+  // no money in or out of the business: it stays in the balances but is
+  // left out of the in/out totals.
+  const journalIds = [...new Set(lines.map((l) => String(l.journalEntryId || "")).filter(Boolean))];
+  const nonCash = journalIds.length
+    ? await LedgerLineModel.distinct("journalEntryId", {
+        journalEntryId: { $in: journalIds.map((id) => new mongoose.Types.ObjectId(id)) },
+        accountId: { $nin: cashOids },
+      })
+    : [];
+  const touchesOutside = new Set(nonCash.map(String));
 
   const byCategory = new Map<string, { in: number; out: number }>();
   let totalIn = 0;
   let totalOut = 0;
-  for (const line of allLines) {
-    const match = CASH_FLOW_CATEGORIES.find((c) => line.source && c.test(line.source));
+  let net = 0;
+  for (const line of lines) {
+    const debit = line.debit || 0;
+    const credit = line.credit || 0;
+    net += debit - credit;
+    if (line.journalEntryId && !touchesOutside.has(String(line.journalEntryId))) continue;
+    const source = line.source || null;
+    const match = CASH_FLOW_CATEGORIES.find((c) => source && c.test(source));
     const label = match ? match.label : "Other";
     const entry = byCategory.get(label) || { in: 0, out: 0 };
-    entry.in += line.debit;
-    entry.out += line.credit;
+    entry.in += debit;
+    entry.out += credit;
     byCategory.set(label, entry);
-    totalIn += line.debit;
-    totalOut += line.credit;
+    totalIn += debit;
+    totalOut += credit;
   }
 
   const categories: CashFlowCategoryRow[] = Array.from(byCategory.entries())
     .map(([label, v]) => ({ label, in: v.in, out: v.out, net: v.in - v.out }))
     .sort((a, b) => b.in + b.out - (a.in + a.out));
 
-  return { openingBalance, closingBalance, totalIn, totalOut, netChange: totalIn - totalOut, categories };
+  return {
+    openingBalance,
+    closingBalance: openingBalance + net,
+    totalIn,
+    totalOut,
+    netChange: totalIn - totalOut,
+    categories,
+  };
 };
 
 export { getTrialBalance, getProfitAndLoss, getBalanceSheet, getVatSummary, getCashFlow };

@@ -2,6 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { ReconciliationSessionModel } from "../../model/finance/reconciliation-session-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import * as ledgerService from "./ledger-service";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface reconciliationSessionDto {
   id: string;
@@ -116,6 +117,11 @@ const close = async (id: string, filter: Record<string, unknown>): Promise<Sessi
   }
   if (session.status !== "Open") {
     return { errorCode: "invalid_status", result: null };
+  }
+  // Only a statement that agrees with the books is reconciled.
+  const current = await withBookBalance(session, filter);
+  if (Math.abs(current.difference) > 0.005) {
+    invalid(`The statement and the books still differ by ${current.difference.toFixed(2)}. Record or match the missing entries before closing.`);
   }
   session.status = "Reconciled";
   await session.save();

@@ -15,6 +15,11 @@ export interface IBusinessExpenseModel extends Document {
   bankAccountId?: mongoose.Types.ObjectId | null;
   expenseAccountId?: mongoose.Types.ObjectId | null;
   journalEntryId?: mongoose.Types.ObjectId | null;
+  // Voided entries stay on record; the void posts the exact opposite journal.
+  status?: "Posted" | "Voided" | null;
+  voidedAt?: Date | null;
+  voidedBy?: mongoose.Types.ObjectId | null;
+  voidJournalEntryId?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdBy?: mongoose.Types.ObjectId | null;
@@ -32,6 +37,10 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
     bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", required: true },
     expenseAccountId: { type: Schema.Types.ObjectId, ref: "ChartOfAccount", required: true },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    status: { type: String, enum: ["Posted", "Voided"], default: "Posted" },
+    voidedAt: { type: Date, default: null },
+    voidedBy: { type: Schema.Types.ObjectId, default: null },
+    voidJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

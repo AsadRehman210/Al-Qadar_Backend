@@ -32,9 +32,12 @@ const getProfitAndLoss = async (req: Request, res: Response): Promise<Response> 
 const getBalanceSheet = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { adminId?: string; merchantId?: string; asOfDate?: string };
+    const query = req.query as { adminId?: string; merchantId?: string; asOfDate?: string; fiscalYearStartMonth?: string };
     const filter = buildScopeFilter(user, query);
-    const result = await reportsService.getBalanceSheet(filter, { asOfDate: query.asOfDate });
+    const result = await reportsService.getBalanceSheet(filter, {
+      asOfDate: query.asOfDate,
+      fiscalYearStartMonth: query.fiscalYearStartMonth ? Number(query.fiscalYearStartMonth) : undefined,
+    });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
