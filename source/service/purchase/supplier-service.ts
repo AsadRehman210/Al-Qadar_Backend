@@ -544,7 +544,7 @@ const update = async (
 
 const addOpeningPayment = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SupplierResult> => {
@@ -576,6 +576,7 @@ const addOpeningPayment = async (
     partyName: supplier.name || "",
     amount,
     method: data.method,
+    bankAccountId: data.bankAccountId || null,
     date: new Date(data.date),
   });
 
@@ -586,6 +587,7 @@ const addOpeningPayment = async (
       amount,
       method: data.method || null,
       reference: data.reference || null,
+      bankAccountId: data.method !== "Cash" && data.bankAccountId ? data.bankAccountId : null,
     },
   ] as any;
   supplier.updatedAt = new Date();

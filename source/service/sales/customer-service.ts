@@ -574,7 +574,7 @@ const update = async (
 
 const addOpeningPayment = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<CustomerResult> => {
@@ -606,6 +606,7 @@ const addOpeningPayment = async (
     partyName: customer.name || "",
     amount,
     method: data.method,
+    bankAccountId: data.bankAccountId || null,
     date: new Date(data.date),
   });
 
@@ -616,6 +617,7 @@ const addOpeningPayment = async (
       amount,
       method: data.method || null,
       reference: data.reference || null,
+      bankAccountId: data.method !== "Cash" && data.bankAccountId ? data.bankAccountId : null,
     },
   ] as any;
   customer.updatedAt = new Date();
