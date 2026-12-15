@@ -89,7 +89,11 @@ export interface purchaseInvoiceDto {
   notes?: string | null;
   currency?: string | null;
   // "opening" = synthetic row for unpaid supplier opening balance (Payable list).
-  source?: "invoice" | "opening" | "asset_purchase" | "expense" | null;
+  source?: "invoice" | "opening" | "asset_purchase" | "expense" | "debit_note" | null;
+  /** Debit note rows in the tax report: the invoice they return against. */
+  originalInvoiceNumber?: string | null;
+  /** Date a payable started (receive date) — used by the AP aging report. */
+  agingDate?: string | null;
   createdBy?: string | null;
   createdByName?: string | null;
   updatedBy?: string | null;

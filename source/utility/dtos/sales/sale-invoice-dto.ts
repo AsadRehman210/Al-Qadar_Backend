@@ -90,7 +90,9 @@ export interface saleInvoiceDto {
   notes?: string | null;
   currency?: string | null;
   // "opening" = synthetic row for uncollected customer opening balance (Receivable list).
-  source?: "invoice" | "opening" | null;
+  source?: "invoice" | "opening" | "cancellation" | "credit_note" | null;
+  /** Credit note rows in the tax report: the invoice they return against. */
+  originalInvoiceNumber?: string | null;
   convertedFromQuotationId?: string | null;
   convertedFromQuoteNumber?: string | null;
   createdBy?: string | null;

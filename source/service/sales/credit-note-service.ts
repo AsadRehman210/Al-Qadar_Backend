@@ -272,7 +272,8 @@ const create = async (
     taxPercent: data.taxPercent || 0,
     taxAmount,
     total,
-    currency: data.currency || (await getTenantCurrency(scope)),
+    // The ledger is single-currency: every document is in the business currency.
+    currency: await getTenantCurrency(scope),
     status: "Draft",
     notes: data.notes || null,
     stockApplied: false,

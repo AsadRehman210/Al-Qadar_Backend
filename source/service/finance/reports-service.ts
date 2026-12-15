@@ -127,19 +127,64 @@ const getBalanceSheet = async (
 // sent) vs VAT paid (input, debited to VAT Receivable "1150" when a bill is
 // approved) — read directly off those two ledger accounts for the period,
 // same derived-report pattern as Trial Balance/P&L/Balance Sheet.
+// VAT settlement journals (and their reversals) are left out: clearing the
+// balances with the authority isn't VAT collected or paid in the period, and
+// counting it would show the period's VAT as zero once it is settled.
 const getVatSummary = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
-): Promise<{ outputVat: number; inputVat: number; netVat: number }> => {
-  const { rows } = await ledgerService.getTrialBalance(filter, options);
+): Promise<{ outputVat: number; inputVat: number; netVat: number; outstandingOutput: number; outstandingInput: number }> => {
+  const accounts = await ChartOfAccountModel.find({ ...filter, code: { $in: ["2050", "1150"] } }, { code: 1 }).lean();
+  const codeById = new Map(accounts.map((a: any) => [String(a._id), a.code]));
+  const ids = accounts.map((a: any) => new mongoose.Types.ObjectId(String(a._id)));
+  const dateRange: Record<string, Date> = {};
+  if (options.fromDate) dateRange.$gte = new Date(options.fromDate);
+  if (options.toDate) {
+    const end = new Date(options.toDate);
+    end.setUTCHours(23, 59, 59, 999);
+    dateRange.$lte = end;
+  }
+  const base = { ...toAggregateFilter(filter), accountId: { $in: ids } };
+  const [period, overall] = ids.length
+    ? await Promise.all([
+        LedgerLineModel.aggregate([
+          {
+            $match: {
+              ...base,
+              source: { $not: /^VAT settlement/ },
+              ...(Object.keys(dateRange).length ? { date: dateRange } : {}),
+            },
+          },
+          { $group: { _id: "$accountId", debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
+        ]),
+        // Balance still sitting in the two accounts (as of the period end),
+        // settlements included — what the next settlement would clear.
+        LedgerLineModel.aggregate([
+          { $match: { ...base, ...(dateRange.$lte ? { date: { $lte: dateRange.$lte } } : {}) } },
+          { $group: { _id: "$accountId", debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
+        ]),
+      ])
+    : [[], []];
 
-  const vatPayable = rows.find((r) => r.code === "2050");
-  const vatReceivable = rows.find((r) => r.code === "1150");
-
-  const outputVat = vatPayable ? vatPayable.totalCredit - vatPayable.totalDebit : 0;
-  const inputVat = vatReceivable ? vatReceivable.totalDebit - vatReceivable.totalCredit : 0;
-
-  return { outputVat, inputVat, netVat: outputVat - inputVat };
+  const sums = (rows: any[]) => {
+    let output = 0;
+    let input = 0;
+    for (const g of rows) {
+      const code = codeById.get(String(g._id));
+      if (code === "2050") output += (g.credit || 0) - (g.debit || 0);
+      if (code === "1150") input += (g.debit || 0) - (g.credit || 0);
+    }
+    return { output: Math.round(output * 100) / 100, input: Math.round(input * 100) / 100 };
+  };
+  const p = sums(period);
+  const o = sums(overall);
+  return {
+    outputVat: p.output,
+    inputVat: p.input,
+    netVat: Math.round((p.output - p.input) * 100) / 100,
+    outstandingOutput: o.output,
+    outstandingInput: o.input,
+  };
 };
 
 // Categorizes a Cash/Bank ledger line by the memo every journal-posting call

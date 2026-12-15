@@ -1,7 +1,12 @@
-import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
+import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
+import { CreditNoteModel } from "../../model/sales/credit-note-model";
+import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
+import { DebitNoteModel } from "../../model/purchase/debit-note-model";
+import { SupplierModel } from "../../model/purchase/supplier-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import * as reportsService from "../finance/reports-service";
+import * as ledgerService from "../finance/ledger-service";
 import * as saleInvoiceService from "../sales/sale-invoice-service";
 import * as purchaseInvoiceService from "../purchase/purchase-invoice-service";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
@@ -83,39 +88,32 @@ const withVariantLabels = async (rows: any[]): Promise<TopProductRow[]> => {
   });
 };
 
-// $unwind + $group straight off Sale Invoice line items — each line already
-// carries its own snapshotted costPrice (see sale-invoice-model.ts), so
-// profit-per-line is `(price - costPrice) * qty`, no re-derivation needed.
-// Cancelled invoices are excluded since their stock/revenue never actually
-// left the business.
-const getTopProducts = async (
-  filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string; limit?: number } = {}
-): Promise<TopProductRow[]> =>
-  getOrSet(buildCacheKey("sales-analytics:getTopProducts", filter, options), CACHE_TTL_SECONDS, () =>
-    getTopProductsImpl(filter, options)
-  );
+// Lines sold in the period (by invoice date) minus lines returned on
+// Applied credit notes in the period (by the credit note's own date) — the
+// same net the P&L shows, product by product. A return gives back its
+// revenue; its cost only comes back when the goods went back on the shelf
+// (resalable reason + stock received), matching the credit-note journal.
+const RESTOCK_REASONS = new Set(["Customer return", "Wrong item delivered"]);
 
-const getTopProductsImpl = async (
-  filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string; limit?: number } = {}
-): Promise<TopProductRow[]> => {
-  const dateMatch: Record<string, unknown> = {};
-  if (options.fromDate) dateMatch.$gte = new Date(options.fromDate);
+const dayRange = (options: { fromDate?: string; toDate?: string }) => {
+  const start = options.fromDate ? new Date(options.fromDate) : null;
+  let end: Date | null = null;
   if (options.toDate) {
-    const end = new Date(options.toDate);
+    end = new Date(options.toDate);
     end.setUTCHours(23, 59, 59, 999);
-    dateMatch.$lte = end;
   }
+  return { start, end };
+};
 
-  const match: Record<string, unknown> = {
-    ...toAggregateFilter(filter),
-    deliveryStatus: { $ne: "Cancelled" },
-    ...(Object.keys(dateMatch).length ? { createdAt: dateMatch } : {}),
-  };
+const netProductRows = async (
+  filter: Record<string, unknown>,
+  options: { fromDate?: string; toDate?: string } = {}
+): Promise<any[]> => {
+  const { start, end } = dayRange(options);
+  const scope = toAggregateFilter(filter);
 
-  const grouped = await SaleInvoiceModel.aggregate([
-    { $match: match },
+  const sold = await SaleInvoiceModel.aggregate([
+    { $match: { ...scope, deliveryStatus: { $ne: "Cancelled" }, ...saleDateMatch(start, end) } },
     { $unwind: "$products" },
     {
       $group: {
@@ -133,72 +131,76 @@ const getTopProductsImpl = async (
         },
       },
     },
-    { $sort: { qtySold: -1 } },
-    { $limit: options.limit || 10 },
   ]);
 
-  return withVariantLabels(grouped);
+  const cnDate: Record<string, unknown> = {};
+  if (start) cnDate.$gte = start;
+  if (end) cnDate.$lte = end;
+  const returned = await CreditNoteModel.aggregate([
+    { $match: { ...scope, status: "Applied", ...(Object.keys(cnDate).length ? { date: cnDate } : {}) } },
+    { $unwind: "$products" },
+    {
+      $project: {
+        variantId: "$products.variantId",
+        productName: "$products.productName",
+        qty: "$products.qty",
+        value: { $multiply: ["$products.qty", "$products.price"] },
+        cost: {
+          $cond: [
+            { $and: [{ $in: ["$reason", Array.from(RESTOCK_REASONS)] }, { $eq: ["$stockApplied", true] }] },
+            { $multiply: ["$products.qty", { $ifNull: ["$products.costPrice", 0] }] },
+            0,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: "$variantId",
+        productName: { $first: "$productName" },
+        qty: { $sum: "$qty" },
+        value: { $sum: "$value" },
+        cost: { $sum: "$cost" },
+      },
+    },
+  ]);
+
+  const byId = new Map<string, any>();
+  for (const r of sold) byId.set(String(r._id), { ...r });
+  for (const r of returned) {
+    const key = String(r._id);
+    const row = byId.get(key) || { _id: r._id, productName: r.productName, qtySold: 0, revenue: 0, profit: 0 };
+    row.qtySold -= r.qty || 0;
+    row.revenue -= r.value || 0;
+    row.profit -= (r.value || 0) - (r.cost || 0);
+    byId.set(key, row);
+  }
+  return Array.from(byId.values())
+    .filter((r) => r.qtySold !== 0 || Math.abs(r.revenue) > 0.004)
+    .sort((a, b) => b.qtySold - a.qtySold || b.revenue - a.revenue);
 };
 
-// Same grouping as getTopProducts above, but real page/limit pagination via
-// $facet (one aggregate call returns both the total distinct-product count
-// and the requested page) — backs the Dashboard/Reports drill-down modal,
-// where getTopProducts' own fixed top-10 isn't enough.
+const getTopProducts = async (
+  filter: Record<string, unknown>,
+  options: { fromDate?: string; toDate?: string; limit?: number } = {}
+): Promise<TopProductRow[]> =>
+  getOrSet(buildCacheKey("sales-analytics:getTopProducts", filter, options), CACHE_TTL_SECONDS, async () => {
+    const rows = await netProductRows(filter, options);
+    return withVariantLabels(rows.slice(0, options.limit || 10));
+  });
+
+// Same net rows as getTopProducts, paginated for the drill-down modal.
 const getTopProductsPaginated = async (
   filter: Record<string, unknown>,
   page: number,
   limit: number,
   options: { fromDate?: string; toDate?: string } = {}
 ): Promise<{ totalCount: number; result: TopProductRow[] }> => {
-  const dateMatch: Record<string, unknown> = {};
-  if (options.fromDate) dateMatch.$gte = new Date(options.fromDate);
-  if (options.toDate) {
-    const end = new Date(options.toDate);
-    end.setUTCHours(23, 59, 59, 999);
-    dateMatch.$lte = end;
-  }
-
-  const match: Record<string, unknown> = {
-    ...toAggregateFilter(filter),
-    deliveryStatus: { $ne: "Cancelled" },
-    ...(Object.keys(dateMatch).length ? { createdAt: dateMatch } : {}),
-  };
-
+  const rows = await netProductRows(filter, options);
   const startIndex = (page - 1) * limit;
-  const [facetResult] = await SaleInvoiceModel.aggregate([
-    { $match: match },
-    { $unwind: "$products" },
-    {
-      $group: {
-        _id: "$products.variantId",
-        productName: { $first: "$products.productName" },
-        qtySold: { $sum: "$products.qty" },
-        revenue: { $sum: { $multiply: ["$products.qty", "$products.price"] } },
-        profit: {
-          $sum: {
-            $multiply: [
-              "$products.qty",
-              { $subtract: ["$products.price", { $ifNull: ["$products.costPrice", 0] }] },
-            ],
-          },
-        },
-      },
-    },
-    { $sort: { qtySold: -1 } },
-    {
-      $facet: {
-        data: [{ $skip: startIndex }, { $limit: limit }],
-        total: [{ $count: "count" }],
-      },
-    },
-  ]);
-
-  const rows = facetResult?.data || [];
-  const totalCount = facetResult?.total?.[0]?.count || 0;
-
   return {
-    totalCount,
-    result: await withVariantLabels(rows),
+    totalCount: rows.length,
+    result: await withVariantLabels(rows.slice(startIndex, startIndex + limit)),
   };
 };
 
@@ -220,50 +222,35 @@ const getOverview = async (
     getOverviewImpl(filter, options)
   );
 
+// Revenue and gross profit come straight off the ledger for the period —
+// Operating Revenue (4000) net of credit notes, minus Cost of Goods Sold
+// (5300) as actually booked at delivery — so they always agree with the
+// P&L. Summing invoice lines instead counted cost on invoices that never
+// shipped and ignored returns and write-offs.
 const getOverviewImpl = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
 ): Promise<SalesOverview> => {
-  const dateMatch: Record<string, unknown> = {};
-  if (options.fromDate) dateMatch.$gte = new Date(options.fromDate);
-  if (options.toDate) {
-    const end = new Date(options.toDate);
-    end.setUTCHours(23, 59, 59, 999);
-    dateMatch.$lte = end;
-  }
-  const match: Record<string, unknown> = {
-    ...toAggregateFilter(filter),
+  const { start, end } = dayRange(options);
+  const totalInvoices = await SaleInvoiceModel.countDocuments({
+    ...filter,
     deliveryStatus: { $ne: "Cancelled" },
-    ...(Object.keys(dateMatch).length ? { createdAt: dateMatch } : {}),
-  };
+    ...saleDateMatch(start, end),
+  });
 
-  const [totals] = await SaleInvoiceModel.aggregate([
-    { $match: match },
-    { $unwind: "$products" },
-    {
-      $group: {
-        _id: null,
-        revenue: { $sum: { $multiply: ["$products.qty", "$products.price"] } },
-        profit: {
-          $sum: {
-            $multiply: [
-              "$products.qty",
-              { $subtract: ["$products.price", { $ifNull: ["$products.costPrice", 0] }] },
-            ],
-          },
-        },
-      },
-    },
-  ]);
-  const totalInvoices = await SaleInvoiceModel.countDocuments(match);
+  const { rows } = await ledgerService.getTrialBalance(filter, options);
+  const revenueRow = rows.find((r) => r.code === "4000");
+  const cogsRow = rows.find((r) => r.code === "5300");
+  const revenue = revenueRow ? revenueRow.totalCredit - revenueRow.totalDebit : 0;
+  const cogs = cogsRow ? cogsRow.totalDebit - cogsRow.totalCredit : 0;
 
   const receivables = await saleInvoiceService.getReceivables(filter, 1, 1);
   const payables = await purchaseInvoiceService.getPayables(filter, 1, 1);
 
   return {
     totalInvoices,
-    totalRevenue: Math.round((totals?.revenue || 0) * 100) / 100,
-    totalProfit: Math.round((totals?.profit || 0) * 100) / 100,
+    totalRevenue: Math.round(revenue * 100) / 100,
+    totalProfit: Math.round((revenue - cogs) * 100) / 100,
     totalReceivable: receivables.totalBalanceDue,
     totalRefundDueToCustomers: receivables.totalRefundDue,
     totalPayable: payables.totalBalanceDue,
@@ -271,4 +258,130 @@ const getOverviewImpl = async (
   };
 };
 
-export { getProfitTrend, getTopProducts, getTopProductsPaginated, getOverview };
+export interface PurchaseReportRow {
+  id: string;
+  name: string;
+  sku?: string | null;
+  invoices?: number;
+  qty?: number;
+  purchased: number;
+  returned: number;
+  returnedQty?: number;
+  net: number;
+}
+
+// Purchases received in the period — by the date the goods came in (that is
+// when the stock and the liability are booked), opening-stock invoices left
+// out — less Applied debit notes dated in the period. Ex-VAT, grouped by
+// supplier or by product.
+const getPurchaseReport = async (
+  filter: Record<string, unknown>,
+  page: number,
+  limit: number,
+  options: { fromDate?: string; toDate?: string; groupBy?: string } = {}
+): Promise<{ totalCount: number; totals: { purchased: number; returned: number; net: number }; result: PurchaseReportRow[] }> => {
+  const { start, end } = dayRange(options);
+  const scope = toAggregateFilter(filter);
+  const byProduct = options.groupBy === "product";
+  const r2 = (n: number) => Math.round((n || 0) * 100) / 100;
+
+  const dateCond: any[] = [];
+  if (start) dateCond.push({ $gte: ["$_d", start] });
+  if (end) dateCond.push({ $lte: ["$_d", end] });
+  const invoicePipeline: any[] = [
+    { $match: { ...scope, status: "Received", ...NOT_OPENING_STOCK } },
+    { $addFields: { _d: { $ifNull: ["$receivedDate", "$date"] } } },
+    ...(dateCond.length ? [{ $match: { $expr: { $and: dateCond } } }] : []),
+  ];
+  const dnDate: Record<string, unknown> = {};
+  if (start) dnDate.$gte = start;
+  if (end) dnDate.$lte = end;
+  const notePipeline: any[] = [
+    { $match: { ...scope, status: "Applied", ...(Object.keys(dnDate).length ? { date: dnDate } : {}) } },
+  ];
+
+  const [bought, returned] = byProduct
+    ? await Promise.all([
+        PurchaseInvoiceModel.aggregate([
+          ...invoicePipeline,
+          { $unwind: "$products" },
+          {
+            $group: {
+              _id: "$products.variantId",
+              productName: { $first: "$products.productName" },
+              qty: { $sum: "$products.qty" },
+              amount: { $sum: { $multiply: ["$products.qty", "$products.price"] } },
+            },
+          },
+        ]),
+        DebitNoteModel.aggregate([
+          ...notePipeline,
+          { $unwind: "$products" },
+          {
+            $group: {
+              _id: "$products.variantId",
+              productName: { $first: "$products.productName" },
+              qty: { $sum: "$products.qty" },
+              amount: { $sum: { $multiply: ["$products.qty", "$products.price"] } },
+            },
+          },
+        ]),
+      ])
+    : await Promise.all([
+        PurchaseInvoiceModel.aggregate([
+          ...invoicePipeline,
+          { $group: { _id: "$supplierId", amount: { $sum: "$subtotal" }, invoices: { $sum: 1 } } },
+        ]),
+        DebitNoteModel.aggregate([...notePipeline, { $group: { _id: "$supplierId", amount: { $sum: "$subtotal" } } }]),
+      ]);
+
+  const rows = new Map<string, any>();
+  for (const b of bought) {
+    rows.set(String(b._id), { _id: b._id, productName: b.productName, invoices: b.invoices || 0, qty: b.qty || 0, purchased: b.amount || 0, returned: 0, returnedQty: 0 });
+  }
+  for (const d of returned) {
+    const key = String(d._id);
+    const row = rows.get(key) || { _id: d._id, productName: d.productName, invoices: 0, qty: 0, purchased: 0, returned: 0, returnedQty: 0 };
+    row.returned += d.amount || 0;
+    row.returnedQty += d.qty || 0;
+    rows.set(key, row);
+  }
+  const all = Array.from(rows.values())
+    .map((r) => ({ ...r, net: r.purchased - r.returned }))
+    .sort((a, b) => b.net - a.net);
+  const totals = {
+    purchased: r2(all.reduce((s2, r) => s2 + r.purchased, 0)),
+    returned: r2(all.reduce((s2, r) => s2 + r.returned, 0)),
+    net: r2(all.reduce((s2, r) => s2 + r.net, 0)),
+  };
+  const pageRows = all.slice((page - 1) * limit, (page - 1) * limit + limit);
+
+  let result: PurchaseReportRow[];
+  if (byProduct) {
+    const labelled = await withVariantLabels(pageRows.map((r) => ({ _id: r._id, productName: r.productName })));
+    result = pageRows.map((r, i) => ({
+      id: String(r._id),
+      name: labelled[i]?.productName || "—",
+      sku: labelled[i]?.sku || null,
+      qty: r.qty,
+      returnedQty: r.returnedQty,
+      purchased: r2(r.purchased),
+      returned: r2(r.returned),
+      net: r2(r.net),
+    }));
+  } else {
+    const suppliers = await SupplierModel.find({ _id: { $in: pageRows.map((r) => r._id) } }, { name: 1 }).lean();
+    const nameById = new Map(suppliers.map((sp: any) => [String(sp._id), sp.name]));
+    result = pageRows.map((r) => ({
+      id: String(r._id),
+      name: nameById.get(String(r._id)) || "—",
+      invoices: r.invoices,
+      purchased: r2(r.purchased),
+      returned: r2(r.returned),
+      net: r2(r.net),
+    }));
+  }
+  return { totalCount: all.length, totals, result };
+};
+
+export { getProfitTrend, getTopProducts, getTopProductsPaginated, getOverview, getPurchaseReport };

@@ -73,6 +73,7 @@ export const PERMISSIONS = {
   incomeEntry: crud("finance-income"),
   businessExpense: crud("finance-expense"),
   vatConfig: crud("finance-vat"),
+  vatSettlement: crud("finance-vat-settlement"),
   bankStatementLine: crud("finance-bank-statement"),
   reconciliationSession: crud("finance-reconciliation"),
   budget: crud("finance-budget"),
@@ -205,6 +206,7 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/finance/income-entry": { base: "incomeEntry" },
   "/finance/business-expense": { base: "businessExpense" },
   "/finance/vat-config": { base: "vatConfig" },
+  "/finance/vat-settlement": { base: "vatSettlement" },
   // Settings → Company (GET view, PUT edit).
   "/tenant-profile": { base: "settings" },
   "/tenant-settings": { base: "settings" },

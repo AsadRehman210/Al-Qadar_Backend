@@ -20,7 +20,7 @@ const mapDbToDto = (dbModel: ISaleInvoiceModel): saleInvoiceDto => {
     invoiceNumber: dbModel.invoiceNumber || null,
     customerId: customer.id,
     customerName: customer.name,
-    date: formatDateOnly(dbModel.createdAt),
+    date: formatDateOnly(dbModel.invoiceDate || dbModel.createdAt),
     warehouseId: warehouse.id,
     warehouseName: warehouse.name,
     receiverName: dbModel.receiverName || null,
