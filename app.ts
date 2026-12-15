@@ -33,6 +33,7 @@ import router from "./source/route/index"
 import jwt from 'jsonwebtoken';
 import { JwtPayload, SignOptions } from 'jsonwebtoken';
 import { error } from "./source/utility/helper/common";
+import { cache } from "./source/utility/helper/cache";
 import { Messages } from "./source/utility/helper/constants/message";
 import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
@@ -122,10 +123,47 @@ app.use("/api", (req: Request, _res: Response, next: NextFunction) => {
   const q = req.query as Record<string, unknown>;
   for (const key of ["page", "limit"]) {
     if (q[key] === undefined) continue;
-    const n = Math.floor(Number(Array.isArray(q[key]) ? (q[key] as unknown[])[0] : q[key]));
+    const raw = Array.isArray(q[key]) ? (q[key] as unknown[])[0] : q[key];
+    // limit=all and limit=0 both mean "every row" (reports, exports). They
+    // used to be dropped here, so those calls silently got the default page.
+    if (key === "limit" && (raw === "all" || String(raw).trim() === "0")) {
+      q[key] = raw === "all" ? "all" : "0";
+      continue;
+    }
+    const n = Math.floor(Number(raw));
     if (!Number.isFinite(n) || n < 1) delete q[key];
     else q[key] = String(n);
   }
+  next();
+});
+
+// Analytics answers are cached for a few seconds. Any successful change
+// (POST / PUT / PATCH / DELETE) drops the cached answers of the tenant it
+// touched, so a figure never lags behind what was just saved.
+app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  res.on("finish", () => {
+    if (res.statusCode >= 400) return;
+    try {
+      const user = (req as any).user as { id?: string } | undefined;
+      const ids = new Set<string>();
+      const add = (v: unknown) => {
+        if (typeof v === "string" && /^[a-f0-9]{24}$/i.test(v)) ids.add(v);
+      };
+      add(user?.id);
+      add((req.query as any)?.adminId);
+      add((req.query as any)?.merchantId);
+      add((req.body as any)?.adminId);
+      add((req.body as any)?.merchantId);
+      const keys = cache.keys();
+      // The Super Admin's own (tenant-less) answers are keyed with nulls.
+      const own = '"adminId":null,"merchantId":null';
+      const drop = ids.size ? keys.filter((k) => k.includes(own) || [...ids].some((id) => k.includes(id))) : keys;
+      if (drop.length) cache.del(drop);
+    } catch {
+      // A cache hiccup must never affect the response that was already sent.
+    }
+  });
   next();
 });
 

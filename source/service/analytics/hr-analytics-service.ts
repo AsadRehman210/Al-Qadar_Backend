@@ -262,7 +262,9 @@ const getOrgChart = async (
 const getOrgChartImpl = async (
   filter: Record<string, unknown>
 ): Promise<{ nodes: OrgChartNode[] }> => {
-  const base = { ...filter, isDeleted: { $ne: true } };
+  // Current staff only — people who left no longer sit in the chart (their
+  // team was moved up to their manager when they went).
+  const base = { ...filter, isDeleted: { $ne: true }, status: { $in: ["active", "probation"] } };
   const employees = await EmployeeModel.find(base, {
     first_name: 1,
     last_name: 1,

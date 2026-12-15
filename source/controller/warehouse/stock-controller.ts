@@ -12,7 +12,7 @@ import { validateDateRange } from "../../utility/helper/input-guard";
 const pageOf = (q: { page?: string }) => (!q.page || isNaN(Number(q.page)) ? 1 : Math.max(1, Number(q.page)));
 // limit=0 means every row (exports); anything else is a page size.
 const limitOf = (q: { limit?: string }) =>
-  q.limit === undefined || q.limit === "" || isNaN(Number(q.limit)) ? 10 : Math.max(0, Number(q.limit));
+  q.limit === "all" ? 0 : q.limit === undefined || q.limit === "" || isNaN(Number(q.limit)) ? 10 : Math.max(0, Number(q.limit));
 
 // error() turns input-guard messages into a plain "failed" answer.
 const failure = (res: Response, err: any): Response =>

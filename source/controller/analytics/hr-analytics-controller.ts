@@ -5,7 +5,7 @@ import * as hrReportService from "../../service/analytics/hr-report-service";
 const pageOf = (q: { page?: string }) => (!q.page || isNaN(Number(q.page)) ? 1 : Math.max(1, Number(q.page)));
 // limit=0 means every row (exports).
 const limitOf = (q: { limit?: string }) =>
-  q.limit === undefined || q.limit === "" || isNaN(Number(q.limit)) ? 10 : Math.max(0, Number(q.limit));
+  q.limit === "all" ? 0 : q.limit === undefined || q.limit === "" || isNaN(Number(q.limit)) ? 10 : Math.max(0, Number(q.limit));
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
