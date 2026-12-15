@@ -73,6 +73,12 @@ export interface IPayrollLine {
   paymentStatus?: "Pending" | "Paid" | "Reversed" | null;
   paymentDate?: Date | null;
   paymentRef?: string | null;
+  /** Snapshots taken when the line is computed, so reports show the
+   *  department and bank account as they were for this run. */
+  departmentId?: mongoose.Types.ObjectId | null;
+  bankName?: string | null;
+  bankBranch?: string | null;
+  bankAccountNo?: string | null;
 }
 
 const payrollLineSchema = new Schema<IPayrollLine>(
@@ -120,6 +126,10 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     },
     paymentDate: { type: Date, default: null },
     paymentRef: { type: String, default: null },
+    departmentId: { type: Schema.Types.ObjectId, ref: "Department", default: null },
+    bankName: { type: String, default: null },
+    bankBranch: { type: String, default: null },
+    bankAccountNo: { type: String, default: null },
   },
   { _id: false }
 );

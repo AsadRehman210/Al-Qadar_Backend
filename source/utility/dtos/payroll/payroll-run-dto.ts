@@ -35,6 +35,14 @@ export interface payrollLineDto {
   totalDeductions?: number | null;
   netPay?: number | null;
   employerCost?: number | null;
+  earnedGross?: number | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  employeeName?: string | null;
+  employeeCode?: string | null;
+  bankName?: string | null;
+  bankBranch?: string | null;
+  bankAccountNo?: string | null;
   paymentStatus?: string | null;
   paymentDate?: Date | null;
   paymentRef?: string | null;
@@ -62,6 +70,7 @@ export interface payrollRunDto {
   totalDeductions?: number | null;
   totalNet?: number | null;
   totalEmployerCost?: number | null;
+  totalEarned?: number | null;
   notes?: string | null;
   approvedBy?: string | null;
   approvedOn?: Date | null;

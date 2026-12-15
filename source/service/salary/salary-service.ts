@@ -279,6 +279,10 @@ export interface PeriodSalary {
   gross: number;
   pf_percentage: number;
   tax_percentage: number;
+  /** Bank details on the record in effect at month end (for the transfer list). */
+  bank_name: string | null;
+  branch_name: string | null;
+  account_no: string | null;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -328,6 +332,9 @@ export const getSalaryForMonth = async (
     gross: 0,
     pf_percentage: 0,
     tax_percentage: 0,
+    bank_name: null,
+    branch_name: null,
+    account_no: null,
   };
   if (!ordered.length) return empty;
 
@@ -356,6 +363,9 @@ export const getSalaryForMonth = async (
   out.gross = round2(out.basic + ALLOWANCE_KEYS.reduce((s, k) => s + out.allowances[k], 0));
   out.pf_percentage = Number(last.pf_percentage) || 0;
   out.tax_percentage = Number(last.tax_percentage) || 0;
+  out.bank_name = last.bank_name || null;
+  out.branch_name = last.branch_name || null;
+  out.account_no = last.account_no || null;
   return out;
 };
 
