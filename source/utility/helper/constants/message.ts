@@ -206,6 +206,7 @@ export const Messages = {
     MSG_PRODUCTION_VARIANT_NOT_FOUND:"One or more products in this production order were not found.",
     MSG_QUARANTINE_LOT_NOT_EXIST:"Not-for-sale lot not found.",
     MSG_QUARANTINE_INSUFFICIENT:"Not enough not-for-sale quantity remains on this lot.",
+    MSG_QUARANTINE_NOTHING_TO_DISPOSE:"Nothing is left on this lot to dispose.",
     MSG_QUARANTINE_WAREHOUSE_MISMATCH:"Production warehouse must match the not-for-sale lot warehouse.",
     MSG_CUSTOMER_NOT_EXIST:"Customer not found.",
     MSG_CUSTOMER_OPENING_BALANCE_LOCKED:"Opening balance cannot be changed after a sale invoice has been created for this customer.",

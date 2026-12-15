@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type StockIssueType = "Internal Use" | "Sample" | "Damage" | "Other";
+export type StockIssueType = "Internal Use" | "Sample" | "Damage" | "Expired" | "Other";
 export type StockIssueStatus = "Issued" | "Reversed";
 
 export interface IStockIssueItem {
@@ -45,7 +45,7 @@ const stockIssueSchema: Schema<IStockIssueModel> = new Schema(
     issueNo: { type: String, required: true },
     warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse", required: true },
     date: { type: Date, required: true },
-    issueType: { type: String, enum: ["Internal Use", "Sample", "Damage", "Other"], default: "Internal Use" },
+    issueType: { type: String, enum: ["Internal Use", "Sample", "Damage", "Expired", "Other"], default: "Internal Use" },
     status: { type: String, enum: ["Issued", "Reversed"], default: "Issued" },
     issuedTo: { type: String, default: null },
     reference: { type: String, default: null },

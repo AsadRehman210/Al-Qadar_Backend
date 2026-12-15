@@ -158,16 +158,18 @@ const consume = async (
     return { errorCode: "insufficient", result: null };
   }
 
-  const lot = await QuarantineLotModel.findOne({ _id: lotId, ...filter });
+  // One conditional update: two orders renewing the same lot at once can't
+  // both take the last units.
+  const lot = await QuarantineLotModel.findOneAndUpdate(
+    { _id: lotId, ...filter, status: { $ne: "Disposed" }, remainingQty: { $gte: take } },
+    { $inc: { remainingQty: -take }, $set: { productionOrderId } },
+    { new: true }
+  );
   if (!lot) {
-    return { errorCode: "not_found", result: null };
+    const exists = await QuarantineLotModel.exists({ _id: lotId, ...filter });
+    return { errorCode: exists ? "insufficient" : "not_found", result: null };
   }
-  if ((lot.remainingQty || 0) < take) {
-    return { errorCode: "insufficient", result: null };
-  }
-
-  lot.remainingQty = Math.round(((lot.remainingQty || 0) - take) * 1000) / 1000;
-  lot.productionOrderId = productionOrderId as any;
+  lot.remainingQty = Math.round((lot.remainingQty || 0) * 1000) / 1000;
   lot.status = (lot.remainingQty || 0) <= 0 ? "Consumed" : "Partial";
   await lot.save();
   await populateAll(lot);
@@ -189,7 +191,8 @@ const restore = async (
     return { errorCode: "not_found", result: null };
   }
 
-  const cap = Number(lot.qty) || 0;
+  // Units already written off never come back into the lot.
+  const cap = Math.max(0, (Number(lot.qty) || 0) - (Number(lot.disposedQty) || 0));
   lot.remainingQty = Math.min(cap, Math.round(((lot.remainingQty || 0) + give) * 1000) / 1000);
   lot.status = (lot.remainingQty || 0) >= cap ? "Open" : (lot.remainingQty || 0) > 0 ? "Partial" : "Consumed";
   if (lot.status === "Open") lot.productionOrderId = null;
@@ -198,4 +201,33 @@ const restore = async (
   return { errorCode: "success", result: mapDbToDto(lot) };
 };
 
-export { addLots, getAll, get, consume, restore };
+/**
+ * Write off what is left of a not-for-sale lot (scrapped, destroyed, given
+ * away). No journal: its cost already stayed in COGS when the credit note
+ * took it back, and nothing returns to stock. Only the remaining qty goes;
+ * units already renewed by production are untouched.
+ */
+const dispose = async (
+  lotId: string,
+  reason: string,
+  filter: Record<string, unknown>,
+  actor: string
+): Promise<QuarantineResult> => {
+  const current = await QuarantineLotModel.findOne({ _id: lotId, ...filter }).select("remainingQty status").lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  const left = Number(current.remainingQty) || 0;
+  if (left <= 0 || current.status === "Disposed") return { errorCode: "insufficient", result: null };
+  const lot = await QuarantineLotModel.findOneAndUpdate(
+    { _id: lotId, ...filter, remainingQty: left, status: { $ne: "Disposed" } },
+    {
+      $set: { remainingQty: 0, status: "Disposed", disposalReason: reason, disposedAt: new Date(), disposedBy: actor },
+      $inc: { disposedQty: left },
+    },
+    { new: true }
+  );
+  if (!lot) return { errorCode: "insufficient", result: null };
+  await populateAll(lot);
+  return { errorCode: "success", result: mapDbToDto(lot) };
+};
+
+export { addLots, getAll, get, consume, restore, dispose };

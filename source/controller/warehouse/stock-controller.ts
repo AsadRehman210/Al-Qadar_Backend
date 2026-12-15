@@ -4,7 +4,8 @@ import { StockStatus } from "../../service/warehouse/stock-level-service";
 import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { buildScopeFilter, resolveTenantScope, RequestUser } from "../../utility/helper/tenant-scope";
+import * as stockCountService from "../../service/warehouse/stock-count-service";
 
 // GET /inventory/stock — variant x total qty x per-warehouse breakdown.
 const getAll = async (req: Request, res: Response): Promise<Response> => {
@@ -84,4 +85,16 @@ const summary = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { getAll, adjustmentHistory, summary };
+// Physical count for one warehouse — books the differences (stock + journal).
+const count = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const scope = resolveTenantScope(user, req.body);
+    const result = await stockCountService.postCount(req.body, scope, user.id);
+    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { getAll, adjustmentHistory, summary, count };

@@ -1,4 +1,6 @@
-import { transactional } from "../../utility/helper/transaction";
+import { transactional, inTransaction } from "../../utility/helper/transaction";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { nextCode } from "../../utility/helper/sequence";
 import { invalid, positive, nonNegative, assertAllInTenant } from "../../utility/helper/input-guard";
 import { ProductionOrderModel } from "../../model/inventory/production-model";
@@ -16,7 +18,13 @@ import { consume as consumeQuarantineLot, get as getQuarantineLot, restore as re
 import { updateCostWeightedAverage, reverseCostWeightedAverage } from "./variant-service";
 import { toDateOnly } from "../../utility/helper/date-only";
 import { createJournalEntry, withReason } from "../finance/journal-service";
-import { ensureInventory, ensureAccountsPayable } from "../../utility/helper/finance-accounts";
+import {
+  ensureInventory,
+  ensureAccountsPayable,
+  ensureCostOfGoodsSold,
+  ensureAppliedProductionOverhead,
+} from "../../utility/helper/finance-accounts";
+import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 
 const POPULATE: [string, string][] = [
   ["outputVariantId", "variantName sku"],
@@ -120,7 +128,17 @@ const consumeFefo = async (
   warehouseId: string,
   qty: number
 ): Promise<FefoTake[]> => {
-  const batches = await StockBatchModel.find({ variantId, warehouseId, remainingQty: { $gt: 0 } }).sort({ expiryDate: 1 }).lean();
+  // Expired batches are never fed into production — they stay on hand for a
+  // write-off (Stock Issue "Expired"). Unexpired first, then no-expiry batches.
+  const today = toDateOnly(new Date());
+  const batches = await StockBatchModel.find({
+    variantId,
+    warehouseId,
+    remainingQty: { $gt: 0 },
+    $or: [{ expiryDate: null }, { expiryDate: { $gte: today } }],
+  })
+    .sort({ expiryDate: 1 })
+    .lean();
   const free = await getAvailableByBatch(scope, batches);
   const taken: FefoTake[] = [];
   let remaining = qty;
@@ -213,9 +231,27 @@ const findRawShortages = async (
     );
   }
 
+  // Expired batches are not usable raw material (consumeFefo skips them).
+  const today = toDateOnly(new Date());
+  const expiredByKey = new Map<string, number>();
+  for (const { variantId, warehouseId } of requestedByKey.values()) {
+    const expired = await StockBatchModel.find({
+      variantId,
+      warehouseId,
+      remainingQty: { $gt: 0 },
+      expiryDate: { $ne: null, $lt: today },
+    })
+      .select("remainingQty")
+      .lean();
+    expiredByKey.set(`${variantId}|${warehouseId}`, expired.reduce((s, b) => s + (Number(b.remainingQty) || 0), 0));
+  }
+
   const shortages: ProductionShortage[] = [];
   for (const { variantId, warehouseId, requested } of requestedByKey.values()) {
-    const available = byWarehouse.get(warehouseId)?.get(variantId) || 0;
+    const available = Math.max(
+      0,
+      (byWarehouse.get(warehouseId)?.get(variantId) || 0) - (expiredByKey.get(`${variantId}|${warehouseId}`) || 0)
+    );
     if (requested > available) {
       shortages.push({ variantId, warehouseId, available, requested });
     }
@@ -272,6 +308,29 @@ const normalizeCreatePayload = (
   return { rawLines, outputLines, outputQuantity };
 };
 
+// Same rules on create and on edit: a product can't be produced from itself,
+// every quantity is positive, extra costs aren't negative, every variant
+// belongs to this tenant and is active, every warehouse is active.
+const validateOrderInput = async (
+  scope: TenantScope,
+  outputVariantId: string,
+  rawLines: RawLineInput[],
+  outputLines: OutputLineInput[],
+  otherCostLines: { amount?: number }[] | undefined
+): Promise<void> => {
+  if (!outputVariantId) invalid("Choose the product to produce.");
+  if (rawLines.some((r) => String(r.variantId) === String(outputVariantId))) {
+    invalid("The output product can't also be a raw material of the same order.");
+  }
+  rawLines.forEach((r, i) => positive(r.quantity, `Raw line ${i + 1} quantity`));
+  outputLines.forEach((o, i) => positive(o.quantity, `Output line ${i + 1} quantity`));
+  (otherCostLines || []).forEach((c, i) => nonNegative(c.amount, `Other cost ${i + 1}`));
+  const variantIds = [outputVariantId, ...rawLines.map((r) => r.variantId)];
+  await assertAllInTenant(VariantModel, variantIds, scope, "Product variant");
+  await assertActiveVariants(scope, variantIds);
+  await assertActiveWarehouses(scope, collectWarehouseIds(rawLines, outputLines));
+};
+
 const generateOrderNumber = async (tenant: TenantScope): Promise<string> => {
   // Atomic per-tenant counter: never repeats a number, even after a delete.
   return nextCode({ model: ProductionOrderModel, field: "orderNumber", prefix: "PRD-", pad: 6, scope: tenant });
@@ -287,15 +346,11 @@ const create = async (
     return { errorCode: "invalid", result: null };
   }
   const { rawLines, outputLines, outputQuantity } = normalized;
-  // A product can't be produced from itself, every quantity is positive, extra
-  // costs aren't negative, and every variant belongs to this tenant (QA M4/C1).
-  if (rawLines.some((r) => String(r.variantId) === String(data.outputVariantId))) {
-    invalid("The output product can't also be a raw material of the same order.");
+  const warehouseIdsToCheck = collectWarehouseIds(rawLines, outputLines);
+  for (const wid of warehouseIdsToCheck) {
+    if (!(await findWarehouse(wid, scope))) return { errorCode: "warehouse_not_found", result: null };
   }
-  rawLines.forEach((r, i) => positive(r.quantity, `Raw line ${i + 1} quantity`));
-  outputLines.forEach((o, i) => positive(o.quantity, `Output line ${i + 1} quantity`));
-  (data.otherCostLines || []).forEach((c, i) => nonNegative(c.amount, `Other cost ${i + 1}`));
-  await assertAllInTenant(VariantModel, [data.outputVariantId, ...rawLines.map((r) => r.variantId)], scope, "Product variant");
+  await validateOrderInput(scope, data.outputVariantId, rawLines, outputLines, data.otherCostLines);
 
   const warehouseIds = collectWarehouseIds(rawLines, outputLines);
   for (const wid of warehouseIds) {
@@ -506,6 +561,13 @@ const update = async (
       const warehouse = await findWarehouse(wid, scope);
       if (!warehouse) return { errorCode: "warehouse_not_found", result: null };
     }
+    await validateOrderInput(
+      scope,
+      merged.outputVariantId,
+      normalized.rawLines,
+      normalized.outputLines,
+      data.otherCostLines !== undefined ? data.otherCostLines : (order.otherCostLines as any[])
+    );
 
     const shortages = await findRawShortages(scope, normalized.rawLines);
     if (shortages.length) {
@@ -527,6 +589,17 @@ const update = async (
       : null;
   }
 
+  if (!touchingLines && (data.outputVariantId !== undefined || data.otherCostLines !== undefined)) {
+    // Header-only edit: the existing lines were already checked, but the new
+    // output product / extra costs still have to pass the same rules.
+    await validateOrderInput(
+      scope,
+      String(order.outputVariantId || ""),
+      resolveRawLines(order),
+      resolveOutputLines(order).map((l) => ({ warehouseId: l.warehouseId, quantity: l.quantity })),
+      data.otherCostLines !== undefined ? data.otherCostLines : (order.otherCostLines as any[])
+    );
+  }
   if (data.otherCostLines !== undefined) order.otherCostLines = data.otherCostLines as any;
 
   if (data.quarantineLotId !== undefined) {
@@ -553,6 +626,14 @@ const update = async (
       order.quarantineCostPrice = Number(lot.costPrice) || 0;
     }
   } else if (data.quarantineQty !== undefined) {
+    if (order.quarantineLotId) {
+      const lot = await getQuarantineLot(String(order.quarantineLotId), filter);
+      const take = Number(data.quarantineQty) || 0;
+      if (!lot) return { errorCode: "lot_not_found", result: null };
+      if (take <= 0 || take > (lot.remainingQty || 0)) {
+        return { errorCode: "insufficient_quarantine", result: null };
+      }
+    }
     order.quarantineQty = data.quarantineQty;
   }
 
@@ -608,19 +689,49 @@ const resolveRawLines = (order: any): { variantId: string; warehouseId: string; 
     costPrice: l.costPrice,
   }));
 
+// Accounts by code for the tenant (overhead credit must mirror on reverse).
+const accountByCode = async (scope: TenantScope, code: string, actor: string) => {
+  if (code === "2170") return ensureAppliedProductionOverhead(scope, actor);
+  if (code === "2000") return ensureAccountsPayable(scope, actor);
+  const acc = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code });
+  return acc || ensureAccountsPayable(scope, actor);
+};
+
+/**
+ * Status is flipped first with one conditional update, so two clicks (or two
+ * tabs) can't both consume raw stock and post the journals. If anything after
+ * the claim fails outside a transaction, the status is put back.
+ */
 const complete = async (
   id: string,
   filter: Record<string, unknown>,
   actor: string
 ): Promise<ProductionResult> => {
-  const order = await ProductionOrderModel.findOne({ _id: id, ...filter });
-  if (!order) {
-    return { errorCode: "not_found", result: null };
-  }
-  if (order.status === "Completed" || order.status === "Cancelled" || order.status === "Reversed") {
+  const current = await ProductionOrderModel.findOne({ _id: id, ...filter }).select("status").lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  const previousStatus = String(current.status || "Draft");
+  if (!["Draft", "InProgress"].includes(previousStatus)) {
     return { errorCode: "invalid_status", result: null };
   }
+  const claim = await claimTransition<any>(ProductionOrderModel, { _id: id, ...filter }, [previousStatus], {
+    status: "Completed",
+    finishedAt: new Date(),
+  });
+  if (!claim.ok) {
+    return { errorCode: claim.reason === "not_found" ? "not_found" : "invalid_status", result: null };
+  }
+  let result: ProductionResult | null = null;
+  try {
+    result = await completeClaimed(claim.doc, actor);
+    return result;
+  } finally {
+    if ((!result || result.errorCode !== "success") && !inTransaction()) {
+      await releaseTransition(ProductionOrderModel, claim.doc._id, { status: previousStatus, finishedAt: null });
+    }
+  }
+};
 
+const completeClaimed = async (order: any, actor: string): Promise<ProductionResult> => {
   const scope: TenantScope = {
     adminId: order.adminId ? String(order.adminId) : null,
     merchantId: order.merchantId ? String(order.merchantId) : null,
@@ -687,7 +798,7 @@ const complete = async (
     totalRawCost += take * unit;
   }
 
-  const otherCostTotal = (order.otherCostLines || []).reduce((sum, l) => sum + (l.amount || 0), 0);
+  const otherCostTotal = (order.otherCostLines || []).reduce((sum: number, l: any) => sum + (Number(l.amount) || 0), 0);
   const outputQty = outputLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
   const unitCostThisBatch = outputQty > 0 ? (totalRawCost + otherCostTotal) / outputQty : 0;
 
@@ -741,9 +852,12 @@ const complete = async (
   order.outputWarehouseId = (savedOutputLines[0]?.warehouseId || order.outputWarehouseId) as any;
   order.outputExpiryDate = savedOutputLines[0]?.expiryDate || order.outputExpiryDate;
 
+  // Labor & overhead absorbed into stock: Dr Inventory / Cr Applied Production
+  // Overhead (not Accounts Payable — there is no supplier bill behind it).
+  order.overheadAccountCode = "2170";
   if (otherCostTotal > 0) {
     const inventoryAccount = await ensureInventory(scope, actor);
-    const accountsPayable = await ensureAccountsPayable(scope, actor);
+    const overheadAccount = await ensureAppliedProductionOverhead(scope, actor);
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
@@ -751,7 +865,28 @@ const complete = async (
       memo: `Production ${order.orderNumber} — labor & overhead`,
       lines: [
         { accountId: String(inventoryAccount._id), debit: otherCostTotal, credit: 0 },
-        { accountId: String(accountsPayable._id), debit: 0, credit: otherCostTotal },
+        { accountId: String(overheadAccount._id), debit: 0, credit: otherCostTotal },
+      ],
+    });
+  }
+
+  // The quarantined lot's cost was written to COGS when the goods came back
+  // on a credit note. Renewing it puts that cost back on the shelf, so the
+  // ledger has to move it too: Dr Inventory / Cr COGS.
+  const quarantineCost = order.quarantineLotId
+    ? (Number(order.quarantineQty || order.outputQuantity) || 0) * (Number(order.quarantineCostPrice) || 0)
+    : 0;
+  if (quarantineCost > 0) {
+    const inventoryAccount = await ensureInventory(scope, actor);
+    const cogsAccount = await ensureCostOfGoodsSold(scope, actor);
+    await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: toDateOnly(new Date()),
+      memo: `Production ${order.orderNumber} — quarantined stock renewed`,
+      lines: [
+        { accountId: String(inventoryAccount._id), debit: quarantineCost, credit: 0 },
+        { accountId: String(cogsAccount._id), debit: 0, credit: quarantineCost },
       ],
     });
   }
@@ -777,14 +912,30 @@ const reverse = async (
   actor: string,
   reason: string
 ): Promise<ProductionResult> => {
-  const order = await ProductionOrderModel.findOne({ _id: id, ...filter });
-  if (!order) {
-    return { errorCode: "not_found", result: null };
+  const claim = await claimTransition<any>(ProductionOrderModel, { _id: id, ...filter }, ["Completed"], {
+    status: "Reversed",
+    reversalReason: reason,
+  });
+  if (!claim.ok) {
+    return { errorCode: claim.reason === "not_found" ? "not_found" : "invalid_status", result: null };
   }
-  if (order.status !== "Completed") {
-    return { errorCode: "invalid_status", result: null };
+  let result: ProductionResult | null = null;
+  try {
+    result = await reverseClaimed(claim.doc, filter, actor, reason);
+    return result;
+  } finally {
+    if ((!result || result.errorCode !== "success") && !inTransaction()) {
+      await releaseTransition(ProductionOrderModel, claim.doc._id, { status: "Completed", reversalReason: null });
+    }
   }
+};
 
+const reverseClaimed = async (
+  order: any,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason: string
+): Promise<ProductionResult> => {
   const scope: TenantScope = {
     adminId: order.adminId ? String(order.adminId) : null,
     merchantId: order.merchantId ? String(order.merchantId) : null,
@@ -887,10 +1038,11 @@ const reverse = async (
     await restoreQuarantineLot(String(order.quarantineLotId), Number(order.quarantineQty) || 0, filter);
   }
 
-  const otherCostTotal = (order.otherCostLines || []).reduce((sum, l) => sum + (l.amount || 0), 0);
+  const otherCostTotal = (order.otherCostLines || []).reduce((sum: number, l: any) => sum + (Number(l.amount) || 0), 0);
   if (otherCostTotal > 0) {
     const inventoryAccount = await ensureInventory(scope, actor);
-    const accountsPayable = await ensureAccountsPayable(scope, actor);
+    // Mirror whatever completion credited (orders completed before 2170 used AP).
+    const overheadAccount = await accountByCode(scope, String(order.overheadAccountCode || "2000"), actor);
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
@@ -898,8 +1050,30 @@ const reverse = async (
       memo: withReason(`Production ${order.orderNumber} — reverse labor & overhead`, reason),
       reversalReason: reason,
       lines: [
-        { accountId: String(accountsPayable._id), debit: otherCostTotal, credit: 0 },
+        { accountId: String(overheadAccount._id), debit: otherCostTotal, credit: 0 },
         { accountId: String(inventoryAccount._id), debit: 0, credit: otherCostTotal },
+      ],
+    });
+  }
+
+  // Undo the quarantine renewal entry — only orders completed after it was
+  // introduced posted one (they carry overheadAccountCode).
+  const quarantineCost =
+    order.quarantineLotId && order.overheadAccountCode
+      ? (Number(order.quarantineQty || order.outputQuantity) || 0) * (Number(order.quarantineCostPrice) || 0)
+      : 0;
+  if (quarantineCost > 0) {
+    const inventoryAccount = await ensureInventory(scope, actor);
+    const cogsAccount = await ensureCostOfGoodsSold(scope, actor);
+    await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: toDateOnly(new Date()),
+      memo: withReason(`Production ${order.orderNumber} — reverse quarantined stock renewal`, reason),
+      reversalReason: reason,
+      lines: [
+        { accountId: String(cogsAccount._id), debit: quarantineCost, credit: 0 },
+        { accountId: String(inventoryAccount._id), debit: 0, credit: quarantineCost },
       ],
     });
   }

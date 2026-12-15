@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
-import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
+import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -52,6 +52,7 @@ const salesMatch = (filter: Record<string, unknown>, start?: Date, end?: Date) =
 const purchaseMatch = (filter: Record<string, unknown>, start?: Date, end?: Date) => ({
   ...toAggregateFilter(filter),
   status: "Received",
+  ...NOT_OPENING_STOCK,
   ...(start && end ? { date: { $gte: start, $lt: end } } : {}),
 });
 

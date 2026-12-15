@@ -282,6 +282,48 @@ const ensureGainOnDisposal = async (scope: TenantScope, createdBy: string): Prom
   });
 };
 
+// Production labor & overhead absorbed into finished goods. The cost is real
+// but no supplier bill exists, so it must not sit in Accounts Payable — it
+// clears when the actual wages/overhead are paid or expensed.
+const ensureAppliedProductionOverhead = async (
+  scope: TenantScope,
+  createdBy: string
+): Promise<IChartOfAccountModel> => {
+  const existing = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "2170" });
+  if (existing) return existing;
+  return ChartOfAccountModel.create({
+    code: "2170",
+    name: "Applied Production Overhead",
+    type: "Liability",
+    subType: "current_liability",
+    parentId: null,
+    status: "Active",
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    createdBy,
+  });
+};
+
+// Stock count found more on the shelf than the books said.
+const ensureInventoryCountGain = async (
+  scope: TenantScope,
+  createdBy: string
+): Promise<IChartOfAccountModel> => {
+  const existing = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "4400" });
+  if (existing) return existing;
+  return ChartOfAccountModel.create({
+    code: "4400",
+    name: "Inventory Count Gain",
+    type: "Revenue",
+    subType: "other_income",
+    parentId: null,
+    status: "Active",
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    createdBy,
+  });
+};
+
 export {
   getActiveAccountByCode,
   ensureAccountsReceivable,
@@ -295,6 +337,8 @@ export {
   ensureSamplesExpense,
   ensureOtherOperatingExpense,
   ensureManufacturingOverheadExpense,
+  ensureAppliedProductionOverhead,
+  ensureInventoryCountGain,
   ensureFixedAssetsAccount,
   ensureAccumulatedDepreciation,
   ensureDepreciationExpense,

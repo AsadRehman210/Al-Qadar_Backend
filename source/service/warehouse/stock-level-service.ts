@@ -67,41 +67,55 @@ const adjustStock = async (
 
   // Query with ObjectIds — string vs ObjectId mismatch was creating a
   // second StockLevel (qty 0) while the list view kept reading the original.
-  let level = await StockLevelModel.findOne({
-    adminId,
-    merchantId,
-    warehouseId: warehouseOid,
-    variantId: variantOid,
-  });
+  const key = { adminId, merchantId, warehouseId: warehouseOid, variantId: variantOid };
 
-  const before = level?.qty || 0;
+  // Each change is one atomic update on the row: two requests moving the
+  // same item at once can no longer both read the old qty and overwrite
+  // each other (read-modify-write lost one of the movements).
+  const upsertOnce = async (update: Record<string, unknown>, returnNew: boolean) => {
+    const run = () =>
+      StockLevelModel.findOneAndUpdate(key, update, { upsert: true, new: returnNew, setDefaultsOnInsert: false });
+    try {
+      return await run();
+    } catch (err: any) {
+      // Two first-time upserts can race on the unique index — the loser retries as an update.
+      if (err?.code === 11000) return run();
+      throw err;
+    }
+  };
+
+  let before: number;
   let after: number;
-  if (type === "add") after = before + amount;
-  else if (type === "subtract") {
+  if (type === "add") {
+    const doc = await upsertOnce({ $inc: { qty: amount }, $setOnInsert: { minQty: 0, reserveVersion: 0 } }, true);
+    after = Number(doc?.qty) || 0;
+    before = after - amount;
+  } else if (type === "subtract") {
     // Taking out more than the warehouse holds used to be clamped to 0 in
     // silence — the movement then recorded a qty that never existed and
     // the books (COGS, batches) disagreed with the shelf. Refuse instead;
-    // every caller checks availability first, so this only fires on a
-    // race or a bad manual adjustment.
-    if (amount - before > 1e-6) {
-      invalid(`Cannot remove ${amount}: only ${before} in stock in this warehouse.`);
+    // the condition is part of the update, so it holds under concurrency too.
+    const doc = await StockLevelModel.findOneAndUpdate(
+      { ...key, qty: { $gte: amount - 1e-6 } },
+      { $inc: { qty: -amount } },
+      { new: true }
+    );
+    if (!doc) {
+      const current = await StockLevelModel.findOne(key).select("qty").lean();
+      invalid(`Cannot remove ${amount}: only ${Number(current?.qty) || 0} in stock in this warehouse.`);
     }
-    after = Math.max(0, before - amount);
-  }
-  else after = amount; // "set"
-
-  if (level) {
-    level.qty = after;
-    await level.save();
+    after = Number(doc!.qty) || 0;
+    if (after < 0) {
+      // Float dust from the 1e-6 tolerance — never leave a negative row.
+      await StockLevelModel.updateOne({ _id: doc!._id, qty: { $lt: 0 } }, { $set: { qty: 0 } });
+      after = 0;
+    }
+    before = after + amount;
   } else {
-    level = await StockLevelModel.create({
-      warehouseId: warehouseOid,
-      variantId: variantOid,
-      qty: after,
-      minQty: 0,
-      adminId,
-      merchantId,
-    });
+    // "set"
+    const prev = await upsertOnce({ $set: { qty: amount }, $setOnInsert: { minQty: 0, reserveVersion: 0 } }, false);
+    before = Number(prev?.qty) || 0;
+    after = amount;
   }
 
   await StockAdjustmentModel.create({

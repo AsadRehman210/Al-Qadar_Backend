@@ -69,6 +69,8 @@ export interface IPurchaseInvoiceModel extends Document {
   // way. Populated only via addRefund.
   refundHistory?: IPurchasePaymentEntry[];
   notes?: string | null;
+  /** Created by the opening stock import — not a real purchase. */
+  isOpeningStock?: boolean | null;
   currency?: string | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -125,6 +127,7 @@ const purchaseInvoiceSchema: Schema<IPurchaseInvoiceModel> = new Schema(
     paymentHistory: { type: [paymentEntrySchema], default: [] },
     refundHistory: { type: [paymentEntrySchema], default: [] },
     notes: { type: String, default: null },
+    isOpeningStock: { type: Boolean, default: false },
     currency: { type: String, default: "SAR" },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
@@ -142,6 +145,16 @@ purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
 purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, supplierId: 1, date: 1 });
 
 purchaseInvoiceSchema.plugin(auditPlugin);
+
+/**
+ * Opening stock arrives as purchase invoices settled against opening equity.
+ * They are not purchases from a supplier, so purchase reports and supplier
+ * statements leave them out (older ones are recognised by their notes).
+ */
+export const NOT_OPENING_STOCK = {
+  isOpeningStock: { $ne: true },
+  notes: { $ne: "Opening stock import" },
+};
 
 export const PurchaseInvoiceModel: Model<IPurchaseInvoiceModel> = model<IPurchaseInvoiceModel>(
   "PurchaseInvoice",

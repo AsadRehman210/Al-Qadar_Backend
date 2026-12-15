@@ -58,6 +58,8 @@ export interface IProductionOrderModel extends Document {
   consumedBatches?: IProductionConsumedBatch[];
   quarantineLotId?: mongoose.Types.ObjectId | null;
   quarantineQty?: number | null;
+  /** Account credited for labor & overhead at completion — reverse mirrors it. Old orders: null → 2000. */
+  overheadAccountCode?: string | null;
   /** Snapshotted unit cost of the not-for-sale lot consumed on renew. */
   quarantineCostPrice?: number | null;
   totalRawCost?: number | null;
@@ -134,6 +136,7 @@ const productionOrderSchema: Schema<IProductionOrderModel> = new Schema(
     consumedBatches: { type: [consumedBatchSchema], default: [] },
     quarantineLotId: { type: Schema.Types.ObjectId, ref: "QuarantineLot", default: null },
     quarantineQty: { type: Number, default: null },
+    overheadAccountCode: { type: String, default: null },
     quarantineCostPrice: { type: Number, default: null },
     totalRawCost: { type: Number, default: null },
     totalOtherCost: { type: Number, default: null },

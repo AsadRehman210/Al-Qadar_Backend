@@ -1,4 +1,5 @@
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
+import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -243,7 +244,7 @@ const applyStockForProducts = async (
       if (direction === "subtract") await consumeBatch(batchId, qty);
       else await releaseBatch(batchId, qty);
     } else if (direction === "subtract") {
-      await consumeFefoBatches(scope, variantId, targetWarehouseId, qty);
+      await consumeFefoBatches(scope, variantId, targetWarehouseId, qty, { skipExpired: true });
     }
   }
 };
@@ -389,9 +390,25 @@ const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: T
   }
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  await assertActiveWarehouses(scope, [data.warehouseId]);
   if (data.products) {
     await assertAllInTenant(VariantModel, data.products.map((l) => l.variantId), scope, "Product variant");
     await assertAllInTenant(StockBatchModel, data.products.map((l) => l.batchId), scope, "Stock batch");
+    await assertActiveVariants(scope, data.products.map((l) => l.variantId));
+    // An expired batch can't be sold — it can only be written off (Stock Issue).
+    const pickedBatchIds = data.products.map((l) => l.batchId).filter(Boolean);
+    if (pickedBatchIds.length) {
+      const today = toDateOnly(new Date());
+      const expired = await StockBatchModel.find({ _id: { $in: pickedBatchIds }, expiryDate: { $ne: null, $lt: today } })
+        .select("batchNo expiryDate")
+        .lean();
+      if (expired.length) {
+        const names = expired
+          .map((b: any) => `${b.batchNo || "batch"} (expired ${String(b.expiryDate?.toISOString?.() || b.expiryDate).slice(0, 10)})`)
+          .join(", ");
+        invalid(`Expired stock can't be sold: ${names}. Pick another batch.`);
+      }
+    }
     const missing = data.products.filter((l) => !l.unit);
     if (missing.length) {
       const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } }).select("unit").lean();

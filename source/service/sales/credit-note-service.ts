@@ -12,7 +12,7 @@ import { creditNoteDto } from "../../utility/dtos/sales/credit-note-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/credit-note-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
-import { releaseBatch } from "../inventory/stock-batch-service";
+import { releaseBatch, addStockBatch } from "../inventory/stock-batch-service";
 import { addLots } from "../inventory/quarantine-lot-service";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
@@ -446,6 +446,23 @@ const updateStatus = async (
         // warehouse total already went up.
         if (line.batchId) {
           await releaseBatch(String(line.batchId), line.qty);
+        } else {
+          // The sale took this qty from batches by FEFO without recording
+          // which, so the returned goods get a batch of their own (at the
+          // snapshotted cost) — otherwise batch totals stay below the
+          // warehouse total and expiry/batch reports miss the stock.
+          await addStockBatch(
+            {
+              variantId: String(line.variantId),
+              warehouseId: String(cn.warehouseId),
+              qty: Number(line.qty) || 0,
+              unitCost: Number(line.costPrice) || 0,
+              expiryDate: line.expiryDate ? new Date(line.expiryDate).toISOString() : undefined,
+              sourceType: "Credit Note",
+              sourceRef: cn.cnNumber || undefined,
+            },
+            scope
+          );
         }
       }
     } else if (shouldQuarantine && cn.warehouseId) {

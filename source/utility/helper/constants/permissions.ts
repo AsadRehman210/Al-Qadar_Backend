@@ -89,7 +89,8 @@ export const PERMISSIONS = {
   // Warehouse
   warehouse: crud("warehouse"),
   stock: crud("warehouse-stock"),
-  stockTransfer: crud("warehouse-transfer"),
+  // Approving moves the stock — its own permission, not "create" (maker-checker).
+  stockTransfer: { ...crud("warehouse-transfer"), approve: "warehouse-transfer.approve" },
   stockIssue: crud("warehouse-issue"),
 
   // Sales
@@ -282,7 +283,8 @@ export const permissionForRoute = (method: string, path: string): string | null 
   // they fell through to `.edit`, so the "Approve Leave/Loan/…" permission
   // shown on the Roles screen gated nothing.
   const isApprovalPath = /\/(manager-|hr-)?(approve|reject)(\/|$)/.test(path);
-  if (isApprovalPath && method.toUpperCase() === "PATCH" && group.approve) {
+  // Stock Transfer approves with POST — same rule for either verb.
+  if (isApprovalPath && ["PATCH", "POST"].includes(method.toUpperCase()) && group.approve) {
     return group.approve;
   }
 
@@ -296,7 +298,8 @@ export const permissionForRoute = (method: string, path: string): string | null 
 
   // Voiding a finance entry / reversing a manual journal undoes a posting,
   // so it needs the module's delete permission, not create.
-  if (method.toUpperCase() === "POST" && /\/(void|reverse)$/.test(path) && group.delete) {
+  // Disposing a quarantine lot writes the goods off for good — same rule.
+  if (method.toUpperCase() === "POST" && /\/(void|reverse|dispose)$/.test(path) && group.delete) {
     return group.delete;
   }
 

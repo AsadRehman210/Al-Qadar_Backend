@@ -2,7 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { SupplierModel } from "../../model/purchase/supplier-model";
-import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
+import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
 import { DebitNoteModel } from "../../model/purchase/debit-note-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { supplierDto } from "../../utility/dtos/purchase/supplier-dto";
@@ -345,7 +345,8 @@ const getLedger = async (
     return { totalCount: 0, openingBalance: 0, result: [] };
   }
 
-  const invoices = await PurchaseInvoiceModel.find({ supplierId })
+  // Opening stock isn't a purchase from this supplier (and nets to zero).
+  const invoices = await PurchaseInvoiceModel.find({ supplierId, ...NOT_OPENING_STOCK })
     .select("invoiceNumber date receivedDate total paymentHistory refundHistory stockApplied")
     .lean();
   const debitNotes = await DebitNoteModel.find({

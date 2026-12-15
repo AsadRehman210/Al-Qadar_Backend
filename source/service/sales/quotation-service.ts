@@ -1,4 +1,5 @@
 import { getTenantCurrency } from "../account/account-service";
+import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { assertInTenant, assertAllInTenant, validateLines, notInPast, percent } from "../../utility/helper/input-guard";
@@ -124,8 +125,10 @@ const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: Te
   percent(data.taxPercent, "Tax %");
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  await assertActiveWarehouses(scope, [data.warehouseId]);
   if (data.lines) {
     await assertAllInTenant(VariantModel, data.lines.map((l) => l.variantId), scope, "Product variant");
+    await assertActiveVariants(scope, data.lines.map((l) => l.variantId));
     await assertAllInTenant(StockBatchModel, data.lines.map((l) => l.batchId), scope, "Stock batch");
   }
 };

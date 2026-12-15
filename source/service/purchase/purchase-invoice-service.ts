@@ -1,4 +1,5 @@
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
+import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
@@ -201,8 +202,10 @@ const validatePurchaseInput = async (data: Partial<CreatePurchaseInvoiceInput>, 
   percent(data.taxPercent, "Tax %");
   await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  await assertActiveWarehouses(scope, [data.warehouseId]);
   if (data.products) {
     await assertAllInTenant(VariantModel, data.products.map((l) => l.variantId), scope, "Product variant");
+    await assertActiveVariants(scope, data.products.map((l) => l.variantId));
     await fillUnitsFromVariant(data.products);
   }
 };
