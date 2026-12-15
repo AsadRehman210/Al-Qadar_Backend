@@ -28,6 +28,7 @@ const mapDbToDto = (dbModel: IJournalEntryModel): journalEntryDto => {
     isManual: Boolean((dbModel as any).isManual),
     reversalOfId: (dbModel as any).reversalOfId ? String((dbModel as any).reversalOfId) : null,
     reversedById: (dbModel as any).reversedById ? String((dbModel as any).reversedById) : null,
+    reversalReason: (dbModel as any).reversalReason || null,
     status: dbModel.status || null,
     lines,
     totalDebit: lines.reduce((sum, line) => sum + (line.debit || 0), 0),

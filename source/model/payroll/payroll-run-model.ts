@@ -36,6 +36,8 @@ export interface IPayrollLine {
   travel?: number | null;
   otherAllowances?: number | null;
   overtimeHours?: number | null;
+  /** Hours HR typed in for this line (null = taken from attendance). Kept so a later edit of another field doesn't drop it. */
+  overtimeOverride?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
   bonus?: number | null;
@@ -71,6 +73,12 @@ export interface IPayrollLine {
   paymentStatus?: "Pending" | "Paid" | "Reversed" | null;
   paymentDate?: Date | null;
   paymentRef?: string | null;
+  /** Snapshots taken when the line is computed, so reports show the
+   *  department and bank account as they were for this run. */
+  departmentId?: mongoose.Types.ObjectId | null;
+  bankName?: string | null;
+  bankBranch?: string | null;
+  bankAccountNo?: string | null;
 }
 
 const payrollLineSchema = new Schema<IPayrollLine>(
@@ -85,6 +93,7 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     travel: { type: Number, default: 0 },
     otherAllowances: { type: Number, default: 0 },
     overtimeHours: { type: Number, default: 0 },
+    overtimeOverride: { type: Number, default: null },
     overtimeRate: { type: Number, default: 0 },
     overtime: { type: Number, default: 0 },
     bonus: { type: Number, default: 0 },
@@ -117,6 +126,10 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     },
     paymentDate: { type: Date, default: null },
     paymentRef: { type: String, default: null },
+    departmentId: { type: Schema.Types.ObjectId, ref: "Department", default: null },
+    bankName: { type: String, default: null },
+    bankBranch: { type: String, default: null },
+    bankAccountNo: { type: String, default: null },
   },
   { _id: false }
 );

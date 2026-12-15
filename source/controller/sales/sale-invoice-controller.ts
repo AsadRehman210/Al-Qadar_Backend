@@ -81,7 +81,11 @@ const getReceivables = async (req: Request, res: Response): Promise<Response> =>
     const user = req.user as RequestUser;
     const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string; search?: string; customerId?: string };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
-    const limit = !query.limit || isNaN(Number(query.limit)) ? 20 : Number(query.limit);
+    // limit=all: every open row in one response (the Aging report buckets
+    // all of them; a fixed page size silently dropped the rest).
+    const limit = query.limit === "all"
+      ? Number.MAX_SAFE_INTEGER
+      : !query.limit || isNaN(Number(query.limit)) ? 20 : Number(query.limit);
 
     const filter = buildScopeFilter(user, query);
     const result = await saleInvoiceService.getReceivables(filter, page, limit, {
@@ -187,7 +191,7 @@ const updateDeliveryStatus = async (req: Request, res: Response): Promise<Respon
     }
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, resolveActorId(user));
+    const result = await saleInvoiceService.updateDeliveryStatus(req.params.id, req.body.status, filter, resolveActorId(user), req.body.reason);
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
@@ -250,7 +254,12 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await saleInvoiceService.deleteByID(req.params.id, filter, resolveActorId(user));
+    const result = await saleInvoiceService.deleteByID(
+      req.params.id,
+      filter,
+      resolveActorId(user),
+      (req.body?.reason as string) || (req.query.reason as string) || null
+    );
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_SALE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));

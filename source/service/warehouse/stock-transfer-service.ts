@@ -1,5 +1,7 @@
 import { attachApproverNames } from "../../utility/helper/approver-names";
-import { transactional } from "../../utility/helper/transaction";
+import { transactional, inTransaction } from "../../utility/helper/transaction";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { assertActiveWarehouses, assertActiveVariants } from "./active-guard";
 import { nextCode } from "../../utility/helper/sequence";
 import { validateLines, notInFuture, assertAllInTenant, invalid } from "../../utility/helper/input-guard";
 import { StockTransferModel } from "../../model/warehouse/stock-transfer-model";
@@ -196,6 +198,8 @@ const create = async (
   if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
     return { errorCode: "same_warehouse", result: null };
   }
+  await assertActiveWarehouses(scope, [data.fromWarehouseId, data.toWarehouseId]);
+  await assertActiveVariants(scope, (data.items || []).map((i) => i.variantId));
 
   // Sequential: a transaction cannot run operations in parallel.
   const fromWarehouse = await WarehouseModel.findOne({ _id: data.fromWarehouseId, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
@@ -269,9 +273,19 @@ const update = async (
   if (!transfer) return { errorCode: "not_found", result: null };
   if (transfer.status !== "Pending") return { errorCode: "invalid_status", result: null };
 
+  // Same input rules as create — an edit must not be a way around them.
+  const editScope: TenantScope = {
+    adminId: transfer.adminId ? String(transfer.adminId) : null,
+    merchantId: transfer.merchantId ? String(transfer.merchantId) : null,
+  };
+  validateLines(data.items as any);
+  notInFuture(data.date, "Transfer date");
+  await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), editScope, "Product variant");
   if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
     return { errorCode: "same_warehouse", result: null };
   }
+  await assertActiveWarehouses(editScope, [data.fromWarehouseId, data.toWarehouseId]);
+  await assertActiveVariants(editScope, (data.items || []).map((i) => i.variantId));
 
   // Sequential: a transaction cannot run operations in parallel.
   const fromWarehouse = await WarehouseModel.findOne({
@@ -327,18 +341,39 @@ const approve = async (
   approvedBy: string,
   approvingSubUser: string | null = null
 ): Promise<StockTransferResult> => {
-  const transfer = await StockTransferModel.findOne({ _id: id, ...filter });
-  if (!transfer) {
+  const current = await StockTransferModel.findOne({ _id: id, ...filter }).lean();
+  if (!current) {
     return { errorCode: "not_found", result: null };
   }
-  if (transfer.status !== "Pending") {
+  if (current.status !== "Pending") {
     return { errorCode: "invalid_status", result: null };
   }
   // Maker-checker: the staff member who raised a transfer cannot also be
   // the one who moves the stock.
-  if (approvingSubUser && transfer.createdBySubUser && String(transfer.createdBySubUser) === String(approvingSubUser)) {
+  if (approvingSubUser && current.createdBySubUser && String(current.createdBySubUser) === String(approvingSubUser)) {
     invalid("You cannot approve a stock transfer you created. Another authorised user must approve it.");
   }
+  // Claim Pending -> Completed in one conditional update: a double click or a
+  // second approver gets "invalid_status" instead of moving the stock twice.
+  const claim = await claimTransition<any>(StockTransferModel, { _id: id, ...filter }, ["Pending"], {
+    status: "Completed",
+    approvedBy,
+  });
+  if (!claim.ok) {
+    return { errorCode: claim.reason === "not_found" ? "not_found" : "invalid_status", result: null };
+  }
+  let result: StockTransferResult | null = null;
+  try {
+    result = await approveClaimed(claim.doc, approvedBy);
+    return result;
+  } finally {
+    if ((!result || result.errorCode !== "success") && !inTransaction()) {
+      await releaseTransition(StockTransferModel, claim.doc._id, { status: "Pending", approvedBy: null });
+    }
+  }
+};
+
+const approveClaimed = async (transfer: any, approvedBy: string): Promise<StockTransferResult> => {
 
   const scope: TenantScope = {
     adminId: transfer.adminId ? String(transfer.adminId) : null,
@@ -390,6 +425,9 @@ const approve = async (
           qty: item.qty,
           unitCost: Number(batch?.unitCost) || 0,
           expiryDate: batch?.expiryDate ? new Date(batch.expiryDate).toISOString() : undefined,
+          // Keep the supplier/production batch number so recalls and expiry
+          // reports still find the goods after they move.
+          batchNo: batch?.batchNo || undefined,
           sourceType: "Stock Transfer",
           sourceRef: transfer.transferNo || undefined,
         },

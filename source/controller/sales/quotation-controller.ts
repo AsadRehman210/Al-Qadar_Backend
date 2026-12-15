@@ -95,6 +95,9 @@ const updateStatus = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_QUOTATION_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
+    if (result.errorCode === "invalid_status") {
+      return res.json(error("A quotation is marked Converted only by creating its sale invoice.", Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "already_converted") {
       return res.json(error(Messages.MSG_QUOTATION_ALREADY_CONVERTED, Enums.ErrorCode.failed));
     }

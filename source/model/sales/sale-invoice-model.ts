@@ -54,6 +54,11 @@ export interface ISaleInvoiceModel extends Document {
   shippingAddress?: string | null;
   deliveryDate?: Date | null;
   deliveryStatus?: DeliveryStatus | null;
+  cancellationReason?: string | null;
+  /** Invoice date chosen by the user — the billing journal is posted on it. Old invoices: null → createdAt. */
+  invoiceDate?: Date | null;
+  /** When the invoice was cancelled (its billing reversal date). */
+  cancelledAt?: Date | null;
   stockApplied?: boolean | null;
   paymentStatus?: SalePaymentStatus | null;
   paymentHistory?: ISalePaymentEntry[];
@@ -117,6 +122,9 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
     shippingAddress: { type: String, default: null },
     deliveryDate: { type: Date, default: null },
     deliveryStatus: { type: String, enum: ["Pending", "InTransit", "Delivered", "Cancelled"], default: "Pending" },
+    cancellationReason: { type: String, default: null },
+    invoiceDate: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
     // Guards the delivery stock effect so it only ever fires once — never
     // re-derived from deliveryStatus alone, since status can be edited back
     // and forth.
@@ -142,6 +150,22 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
 // Serves sale-invoice-service.ts's customer-statement query (tenant + customerId).
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, customerId: 1, createdAt: 1 });
+
+// Serves the date-ranged sales reports.
+saleInvoiceSchema.index({ adminId: 1, merchantId: 1, invoiceDate: 1 });
+
+/**
+ * Report date of a sale invoice: its invoiceDate, or createdAt for invoices
+ * made before the field existed. Use these instead of filtering on createdAt.
+ */
+export const SALE_DATE_EXPR = { $ifNull: ["$invoiceDate", "$createdAt"] };
+export const saleDateMatch = (start?: Date | null, end?: Date | null): Record<string, unknown> => {
+  if (!start && !end) return {};
+  const range: Record<string, unknown> = {};
+  if (start) range.$gte = start;
+  if (end) range.$lte = end;
+  return { $or: [{ invoiceDate: range }, { invoiceDate: null, createdAt: range }] };
+};
 
 saleInvoiceSchema.plugin(auditPlugin);
 

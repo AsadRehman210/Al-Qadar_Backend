@@ -15,7 +15,7 @@ const get = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-// PATCH /hr-settings { hrMakerChecker } — account owner only.
+// PATCH /hr-settings { hrMakerChecker, loanInterestMethod } — account owner only.
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -23,7 +23,13 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     // own run — only the account owner changes it.
     if (user.isSubUser) return res.json(error(Messages.MSG_HR_SETTINGS_OWNER_ONLY, Enums.ErrorCode.failed));
     const scope = resolveTenantScope(user, req.body);
-    const result = await setHrSettings(scope, { hrMakerChecker: req.body?.hrMakerChecker });
+    const result = await setHrSettings(scope, {
+      hrMakerChecker: req.body?.hrMakerChecker,
+      loanInterestMethod: req.body?.loanInterestMethod,
+    });
+    if (result === "invalid_loan_interest_method") {
+      return res.json(error(Messages.MSG_INVALID_LOAN_INTEREST_METHOD, Enums.ErrorCode.failed));
+    }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));

@@ -31,6 +31,7 @@ const mapDbToDto = (dbModel: IStockIssueModel): stockIssueDto => {
     notes: dbModel.notes || null,
     issuedBy: dbModel.issuedBy ? String(dbModel.issuedBy) : null,
     reversedAt: dbModel.reversedAt || null,
+    reversalReason: dbModel.reversalReason || null,
     reversedBy: dbModel.reversedBy ? String(dbModel.reversedBy) : null,
     items: (dbModel.items || []).map((item: any) => {
       const v = populated(item.variantId, "variantName");

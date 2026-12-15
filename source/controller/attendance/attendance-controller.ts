@@ -23,6 +23,11 @@ const attendanceError = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_ATTENDANCE_LEAVE_DAY, code: Enums.ErrorCode.failed };
     case "invalid_time":
       return { message: Messages.MSG_ATTENDANCE_INVALID_TIME, code: Enums.ErrorCode.failed };
+    case "payroll_locked":
+      return {
+        message: "This month's payroll for this employee is already submitted, approved or paid. Reject, cancel or reverse that payroll run first, then change the attendance.",
+        code: Enums.ErrorCode.failed,
+      };
     default:
       return null;
   }
@@ -156,10 +161,11 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const deleted = await attendanceService.deleteByID(req.params.id, filter);
+    const outcome = await attendanceService.deleteByID(req.params.id, filter);
 
-    if (!deleted) {
-      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    if (outcome !== "success") {
+      const delErr = attendanceError(outcome);
+      return res.json(delErr ? error(delErr.message, delErr.code) : error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
   } catch (err: any) {

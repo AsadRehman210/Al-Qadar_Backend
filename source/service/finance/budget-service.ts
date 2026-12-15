@@ -4,14 +4,15 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { budgetDto } from "../../utility/dtos/finance/budget-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/budget-mapper";
-import * as ledgerService from "./ledger-service";
+import mongoose from "mongoose";
+import { LedgerLineModel } from "../../model/finance/ledger-line-model";
+import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
 
 const POPULATE: [string, string] = ["accountId", "code name type"];
 
 // Same staleness/perf tradeoff as everywhere else in this pass — short TTL,
-// never a source-of-truth change. Worth it here specifically since this is a
-// loop of one ledger read per budgeted account, not a single aggregate call.
+// never a source-of-truth change.
 const CACHE_TTL_SECONDS = 30;
 
 interface UpsertBudgetInput {
@@ -149,21 +150,38 @@ const getBudgetVsActualImpl = async (
     }
   }
 
+  // One aggregate for every budgeted account, grouped by account and month
+  // (it used to read each account's whole ledger separately).
+  const end = new Date(toDate);
+  end.setUTCHours(23, 59, 59, 999);
+  const actuals = byAccount.size
+    ? await LedgerLineModel.aggregate([
+        {
+          $match: {
+            ...toAggregateFilter(filter),
+            accountId: { $in: [...byAccount.keys()].map((id) => new mongoose.Types.ObjectId(id)) },
+            date: { $gte: new Date(fromDate), $lte: end },
+          },
+        },
+        {
+          $group: {
+            _id: { accountId: "$accountId", month: { $dateToString: { format: "%Y-%m", date: "$date" } } },
+            debit: { $sum: "$debit" },
+            credit: { $sum: "$credit" },
+          },
+        },
+      ])
+    : [];
+  const actualKey = new Map(actuals.map((a: any) => [`${a._id.accountId}|${a._id.month}`, a]));
+
   const rows: BudgetVsActualRow[] = [];
   for (const [accountId, { account, budgetByMonth }] of byAccount) {
-    const { lines } = await ledgerService.getByAccount(accountId, filter, {
-      fromDate,
-      toDate,
-    });
     const debitNormal = account.type === "Asset" || account.type === "Expense";
-    const actualByMonth = new Array(12).fill(0);
-    for (const line of lines) {
-      if (!line.date) continue;
-      const monthIndex = indexOf.get(new Date(line.date).toISOString().slice(0, 7)) ?? -1;
-      if (monthIndex < 0) continue;
-      const delta = debitNormal ? (line.debit || 0) - (line.credit || 0) : (line.credit || 0) - (line.debit || 0);
-      actualByMonth[monthIndex] += delta;
-    }
+    const actualByMonth = periods.map((period) => {
+      const a: any = actualKey.get(`${accountId}|${period}`);
+      if (!a) return 0;
+      return debitNormal ? (a.debit || 0) - (a.credit || 0) : (a.credit || 0) - (a.debit || 0);
+    });
 
     const months: BudgetVsActualMonth[] = budgetByMonth.map((budget, i) => ({
       month: Number(periods[i].slice(5, 7)),

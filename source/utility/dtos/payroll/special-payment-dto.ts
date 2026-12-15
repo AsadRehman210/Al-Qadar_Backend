@@ -1,6 +1,8 @@
 export interface specialPaymentLineDto {
   employeeId?: string | null;
   amount?: number | null;
+  taxAmount?: number | null;
+  netAmount?: number | null;
   paymentStatus?: string | null;
 }
 
@@ -16,11 +18,18 @@ export interface specialPaymentDto {
   customEmployeeIds?: string[];
   employees?: specialPaymentLineDto[];
   totalAmount?: number | null;
+  totalTax?: number | null;
+  totalNet?: number | null;
+  period?: string | null;
+  taxMode?: string | null;
+  taxPercent?: number | null;
   status?: string | null;
   notes?: string | null;
   approvedBy?: string | null;
   approvedOn?: Date | null;
   paidOn?: Date | null;
+  reversedOn?: Date | null;
+  reversalReason?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

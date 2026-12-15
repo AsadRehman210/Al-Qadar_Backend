@@ -2,6 +2,8 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
 export type AmountMode = "fixed" | "pct_basic" | "pct_gross";
+/** Tax withheld from a special payment: none, a fixed % of it, or the employee's own Salary tax %. */
+export type SpTaxMode = "none" | "fixed_pct" | "salary_pct";
 
 export interface ISpecialPaymentTypeModel extends Document {
   name?: string | null;
@@ -9,6 +11,8 @@ export interface ISpecialPaymentTypeModel extends Document {
   icon?: string | null;
   amountMode?: AmountMode | null;
   amountValue?: number | null;
+  taxMode?: SpTaxMode | null;
+  taxPercent?: number | null;
   isDeleted?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -24,6 +28,8 @@ const specialPaymentTypeSchema: Schema<ISpecialPaymentTypeModel> = new Schema(
     icon: { type: String, default: null },
     amountMode: { type: String, enum: ["fixed", "pct_basic", "pct_gross"], default: "fixed" },
     amountValue: { type: Number, required: true, default: 0 },
+    taxMode: { type: String, enum: ["none", "fixed_pct", "salary_pct"], default: "none" },
+    taxPercent: { type: Number, default: 0 },
     isDeleted: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

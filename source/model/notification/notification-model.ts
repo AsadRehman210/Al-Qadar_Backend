@@ -10,7 +10,8 @@ export type NotificationType =
   | "leave_approval"
   | "payroll_reminder"
   | "asset_expiry"
-  | "budget_overrun";
+  | "budget_overrun"
+  | "asset_depreciation";
 
 export interface INotificationModel extends Document {
   adminId?: mongoose.Types.ObjectId | null;
@@ -34,7 +35,7 @@ const notificationSchema: Schema<INotificationModel> = new Schema(
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     type: {
       type: String,
-      enum: ["low_stock", "payment_due", "leave_approval", "payroll_reminder", "asset_expiry", "budget_overrun"],
+      enum: ["low_stock", "payment_due", "leave_approval", "payroll_reminder", "asset_expiry", "budget_overrun", "asset_depreciation"],
       required: true,
     },
     title: { type: String, required: true },

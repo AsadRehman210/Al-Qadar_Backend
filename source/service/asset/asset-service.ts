@@ -19,7 +19,7 @@ import {
   yearMonthKey,
   toUtcDateOnly,
 } from "../../utility/helper/asset-depreciation";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, postReversal } from "../finance/journal-service";
 import {
   ensureFixedAssetsAccount,
   ensureAccumulatedDepreciation,
@@ -29,6 +29,8 @@ import {
   ensureCashOnHand,
   ensureDepreciationExpense,
   ensureRevaluationReserve,
+  ensureRepairsMaintenance,
+  ensureVatPayable,
 } from "../../utility/helper/finance-accounts";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 
@@ -47,6 +49,14 @@ const populateAll = async (doc: any) => {
 const inTenant = (scope: TenantScope) => ({ adminId: scope.adminId, merchantId: scope.merchantId });
 
 const round2 = (n: number): number => Math.round((n || 0) * 100) / 100;
+
+// Disposed and voided assets are both closed: nothing may change on them.
+const isClosed = (asset: { status?: string | null }) => asset.status === "Disposed" || asset.status === "Voided";
+
+// Payments that still count (a reversed payment stays on record but no
+// longer counts as paid).
+const livePayments = (history: { amount?: number | null; reversedAt?: Date | null }[] | undefined) =>
+  (history || []).filter((p) => !p.reversedAt);
 
 export interface AssetListOptions {
   search?: string;
@@ -139,9 +149,17 @@ const create = async (
   if (data.salvageValue && data.purchaseCost !== undefined && Number(data.salvageValue) > Number(data.purchaseCost)) {
     invalid("Salvage value cannot be more than the purchase cost.");
   }
+  if (data.purchaseDate) notInFuture(data.purchaseDate, "Purchase date");
   const category = await AssetCategoryModel.findOne({ _id: data.categoryId, ...inTenant(scope) }).lean();
   if (!category) {
     return { errorCode: "category_not_found", result: null };
+  }
+  // A newly bought asset goes through Asset Purchases, which records the
+  // supplier and the VAT. Booking it here put a payable with no supplier on
+  // the books and left its VAT out. (Assets already recorded this way keep
+  // working.)
+  if (!data.assetPurchaseId && !data.skipAcquisitionJournal && data.acquisitionType !== "opening") {
+    invalid("Record a newly purchased asset under Assets → Purchases (it records the supplier and the VAT). Use \"Opening\" here only for assets the company already owned.");
   }
 
   const acquisitionType: AssetAcquisitionType =
@@ -256,8 +274,9 @@ const create = async (
     warrantyUntil: data.warrantyUntil ? toDateOnly(data.warrantyUntil) : null,
     currentValue,
     capitalizedAmount,
-    currency: data.currency || (await getTenantCurrency(scope)),
-    status: data.status || "In storage",
+    // Always the company currency.
+    currency: await getTenantCurrency(scope),
+    status: data.status === "In use" || data.status === "Maintenance" ? data.status : "In storage",
     notes: data.notes || null,
     depreciationMethod:
       data.depreciationMethod ||
@@ -434,8 +453,10 @@ const getAll = async (
       location: "location",
     }),
     ...(options.historyEmployeeId ? { "assignmentHistory.employeeId": options.historyEmployeeId } : {}),
-    ...(options.unassignedOnly ? { assignedToId: null, status: { $ne: "Disposed" } } : {}),
+    ...(options.unassignedOnly ? { assignedToId: null, status: { $nin: ["Disposed", "Voided"] } } : {}),
   };
+  // Voided (recorded-by-mistake) assets only show when asked for.
+  if (!options.status && !options.unassignedOnly) (query as any).status = { $ne: "Voided" };
 
   let cursor = AssetModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
@@ -459,7 +480,6 @@ const UPDATABLE_FIELDS: (keyof CreateAssetInput)[] = [
   "purchaseDate",
   "purchaseCost",
   "warrantyUntil",
-  "currency",
   "notes",
   "depreciationMethod",
   "usefulLifeYears",
@@ -475,7 +495,7 @@ const update = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   if (data.currentValue !== undefined) {
@@ -487,6 +507,24 @@ const update = async (
     Number(data.purchaseCost) !== Number(asset.purchaseCost || 0)
   ) {
     return { errorCode: "cost_locked", result: null };
+  }
+  // The purchase date drives the depreciation timeline and dates the
+  // acquisition journal — once either exists it can't move.
+  if (
+    data.purchaseDate !== undefined &&
+    String(data.purchaseDate || "").slice(0, 10) !== (asset.purchaseDate ? new Date(asset.purchaseDate).toISOString().slice(0, 10) : "") &&
+    (asset.acquisitionJournalEntryId || asset.lastDepreciationThrough || (asset.valuationHistory || []).length)
+  ) {
+    invalid("The purchase date can't be changed after the asset is booked or depreciated.");
+  }
+  if (data.purchaseDate) notInFuture(data.purchaseDate, "Purchase date");
+  if (data.salvageValue !== undefined) {
+    nonNegative(data.salvageValue, "Salvage value");
+    const cost = Number(data.purchaseCost ?? asset.purchaseCost ?? 0);
+    if (cost > 0 && Number(data.salvageValue) > cost) invalid("Salvage value cannot be more than the purchase cost.");
+  }
+  if (data.usefulLifeYears !== undefined && data.usefulLifeYears !== null && !(Number(data.usefulLifeYears) > 0)) {
+    invalid("Useful life must be greater than zero.");
   }
   if (data.categoryId !== undefined) {
     const category = await AssetCategoryModel.findOne({ _id: data.categoryId, adminId: asset.adminId, merchantId: asset.merchantId }).lean();
@@ -525,7 +563,7 @@ const assign = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   if (asset.assignedToId) {
@@ -535,6 +573,10 @@ const assign = async (
   if (!employee) {
     return { errorCode: "employee_not_found", result: null };
   }
+  if (employee.status && !["active", "probation"].includes(String(employee.status))) {
+    invalid("Assets can only be assigned to an active employee.");
+  }
+  if (data.assignedDate) notInFuture(data.assignedDate, "Assigned date");
 
   const assignedDate = data.assignedDate ? toDateOnly(data.assignedDate) : new Date();
   asset.assignmentHistory.unshift({
@@ -566,7 +608,7 @@ const returnAsset = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   if (!asset.assignedToId) {
@@ -588,6 +630,7 @@ const returnAsset = async (
 };
 
 interface MaintenanceInput {
+  bankAccountId?: string;
   date?: string;
   type?: string;
   description?: string;
@@ -600,21 +643,56 @@ interface MaintenanceInput {
 const addMaintenance = async (
   id: string,
   data: MaintenanceInput,
-  filter: Record<string, unknown>
+  filter: Record<string, unknown>,
+  actor?: string
 ): Promise<AssetResult> => {
   const asset = await AssetModel.findOne({ _id: id, ...filter });
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
 
+  nonNegative(data.cost, "Maintenance cost");
+  const cost = round2(Number(data.cost) || 0);
+  const maintDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
+  // A maintenance cost is a real expense: it is booked as Repairs &
+  // Maintenance and paid from the chosen bank/cash account (it used to be
+  // written on the record only, never reaching the P&L or the bank).
+  let maintJournalId: unknown = null;
+  let maintBankId: unknown = null;
+  if (cost > 0) {
+    if (data.date) notInFuture(data.date, "Maintenance date");
+    if (!data.bankAccountId) invalid("Choose the bank/cash account the maintenance cost was paid from.");
+    const scope: TenantScope = {
+      adminId: asset.adminId ? String(asset.adminId) : null,
+      merchantId: asset.merchantId ? String(asset.merchantId) : null,
+    };
+    const bank = await BankAccountModel.findOne({ _id: data.bankAccountId, ...inTenant(scope), status: "Active" }).lean();
+    if (!bank?.chartAccountId) return { errorCode: "bank_account_required", result: null };
+    const actorId = actor || String(asset.createdBy || scope.merchantId || scope.adminId);
+    const expense = await ensureRepairsMaintenance(scope, actorId);
+    const journal = await createJournalEntry({
+      tenant: scope,
+      createdBy: actorId,
+      date: maintDate,
+      memo: `Asset maintenance ${asset.assetTag} — ${data.type || data.description || "maintenance"}${data.vendor ? ` (${data.vendor})` : ""}`,
+      lines: [
+        { accountId: String(expense._id), debit: cost, credit: 0 },
+        { accountId: String(bank.chartAccountId), debit: 0, credit: cost },
+      ],
+    });
+    maintJournalId = journal._id;
+    maintBankId = bank._id;
+  }
   asset.maintenanceHistory.unshift({
-    date: data.date ? toDateOnly(data.date) : new Date(),
+    date: maintDate,
     type: data.type || null,
     description: data.description || null,
-    cost: data.cost || 0,
+    cost,
+    bankAccountId: maintBankId as any,
+    journalEntryId: maintJournalId as any,
     vendor: data.vendor || null,
     status: data.status || "Completed",
     nextMaintenanceDate: data.nextMaintenanceDate ? toDateOnly(data.nextMaintenanceDate) : null,
@@ -629,7 +707,7 @@ const addMaintenance = async (
 };
 
 const restoreStatusAfterMaintenance = (asset: { status?: AssetStatus | null; assignedToId?: unknown; maintenanceHistory: { status?: string | null }[] }) => {
-  if (asset.status === "Disposed") return;
+  if (isClosed(asset)) return;
   const stillOpen = (asset.maintenanceHistory || []).some((r) => r.status === "In Progress");
   if (stillOpen) {
     asset.status = "Maintenance";
@@ -655,7 +733,11 @@ const updateMaintenance = async (
   if (data.date !== undefined) record.date = data.date ? toDateOnly(data.date) : null;
   if (data.type !== undefined) record.type = data.type;
   if (data.description !== undefined) record.description = data.description;
-  if (data.cost !== undefined) record.cost = data.cost;
+  if (data.cost !== undefined && round2(Number(data.cost) || 0) !== round2(record.cost || 0)) {
+    // A booked cost is final; a record with no cost yet can't get one here
+    // either (it would never reach the books) — add a new record instead.
+    invalid("The cost of a maintenance record can't be changed. Add a new maintenance record for an extra cost.");
+  }
   if (data.vendor !== undefined) record.vendor = data.vendor;
   if (data.status !== undefined) record.status = data.status;
   if (data.nextMaintenanceDate !== undefined) {
@@ -686,7 +768,7 @@ const updateInsurance = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   asset.insurance = data
@@ -721,7 +803,7 @@ const transferLocation = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   asset.locationHistory.unshift({
@@ -788,6 +870,8 @@ interface DisposeAssetInput {
   // for the default Cash on Hand / Bank - Main. Cash on Hand when omitted.
   bankAccountId?: string;
   receiptMethod?: string;
+  // Output VAT on the sale price (selling a used asset is a taxable supply).
+  taxPercent?: number;
 }
 
 /**
@@ -849,7 +933,7 @@ const dispose = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
 
@@ -868,6 +952,10 @@ const dispose = async (
   await catchUpDepreciation(asset, disposalDate, scope, actor);
   const grossFa = round2(asset.capitalizedAmount || asset.purchaseCost || asset.currentValue || 0);
   const salePrice = round2(data.salePrice || 0);
+  nonNegative(data.taxPercent, "VAT %");
+  const taxPercent = Number(data.taxPercent) || 0;
+  if (taxPercent > 100) invalid("VAT % can't be more than 100.");
+  const saleVat = salePrice > 0 ? round2(salePrice * (taxPercent / 100)) : 0;
   const bookValue = round2(asset.currentValue || 0);
   const accDep = round2(Math.max(0, grossFa - bookValue));
   const gain = round2(salePrice - bookValue);
@@ -894,7 +982,11 @@ const dispose = async (
         const cash = await ensureCashOnHand(scope, actor);
         proceedsAccountId = String(cash._id);
       }
-      lines.push({ accountId: proceedsAccountId, debit: salePrice, credit: 0 });
+      lines.push({ accountId: proceedsAccountId, debit: round2(salePrice + saleVat), credit: 0 });
+      if (saleVat > 0) {
+        const vatPayable = await ensureVatPayable(scope, actor);
+        lines.push({ accountId: String(vatPayable._id), debit: 0, credit: saleVat });
+      }
     }
     if (gain < 0) {
       const lossAccount = await ensureLossOnDisposal(scope, actor);
@@ -936,6 +1028,8 @@ const dispose = async (
     date: disposalDate,
     method: data.method || null,
     salePrice,
+    taxPercent,
+    taxAmount: saleVat,
     reason: data.reason || null,
     approvedBy: actor as any,
     journalEntryId: journalEntryId as any,
@@ -961,7 +1055,7 @@ export interface AssetSummary {
 // whole asset register regardless of the list's own search/status/category
 // filters, same convention Stock's summary cards already follow.
 const getSummary = async (filter: Record<string, unknown>): Promise<AssetSummary> => {
-  const assets = await AssetModel.find(filter, {
+  const assets = await AssetModel.find({ ...filter, status: { $ne: "Voided" } }, {
     purchaseCost: 1,
     currentValue: 1,
     salvageValue: 1,
@@ -1040,7 +1134,12 @@ export const createFromAssetPurchase = async (
   createdBy: string,
   journalEntryId?: string
 ): Promise<void> => {
-  const purchaseDate = invoice.date ? String(invoice.date).slice(0, 10) : undefined;
+  // A Date must go through toISOString (String(date) gives "Tue Dec 15").
+  const purchaseDate = invoice.date
+    ? invoice.date instanceof Date
+      ? invoice.date.toISOString().slice(0, 10)
+      : String(invoice.date).slice(0, 10)
+    : undefined;
   // All-or-nothing: if any unit fails, remove the units this call already
   // created so a failed post leaves no half-made assets behind.
   try {
@@ -1122,7 +1221,7 @@ const postDepreciation = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   const bookBefore = round2(asset.currentValue || 0);
@@ -1137,9 +1236,17 @@ const postDepreciation = async (
     merchantId: asset.merchantId ? String(asset.merchantId) : null,
   };
   if (data.date) notInFuture(data.date, "Depreciation date");
+  const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
+  // Never on or before a day already depreciated (those days would be
+  // counted twice) or before the asset was bought.
+  if (asset.lastDepreciationThrough && toUtcDateOnly(entryDate) <= toUtcDateOnly(asset.lastDepreciationThrough)) {
+    invalid(`Depreciation is already posted up to ${toUtcDateOnly(asset.lastDepreciationThrough).toISOString().slice(0, 10)}. Use a later date.`);
+  }
+  if (asset.purchaseDate && toUtcDateOnly(entryDate) < toUtcDateOnly(asset.purchaseDate)) {
+    invalid("The depreciation date can't be before the purchase date.");
+  }
   const depExpense = await ensureDepreciationExpense(scope, actor);
   const accumulatedDep = await ensureAccumulatedDepreciation(scope, actor);
-  const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
   const journal = await createJournalEntry({
     tenant: scope,
     createdBy: actor,
@@ -1195,7 +1302,7 @@ const postAppreciation = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
   const bookBefore = round2(asset.currentValue || 0);
@@ -1276,20 +1383,23 @@ const addPayment = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
-  if (asset.status === "Disposed") {
+  if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
+  // Only an asset that put an amount in Accounts Payable can be paid: a
+  // purchased asset, or an opening asset recorded as Pending/Partial. An
+  // opening asset with no payment status was booked fully to equity — paying
+  // it took AP below zero.
   const tracksPayment =
     asset.acquisitionType === "purchased" ||
-    asset.acquisitionType === "opening" ||
-    Boolean(asset.paymentStatus) ||
-    (asset.paymentHistory || []).length > 0;
+    (asset.acquisitionType === "opening" && (asset.paymentStatus === "Pending" || asset.paymentStatus === "Partial"));
   if (!tracksPayment) {
     return { errorCode: "payment_not_applicable", result: null };
   }
+  notInFuture(data.date, "Payment date");
 
   const payable = round2(asset.purchaseCost || asset.capitalizedAmount || asset.currentValue || 0);
-  const paidToDate = (asset.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+  const paidToDate = livePayments(asset.paymentHistory).reduce((sum, p) => sum + (p.amount || 0), 0);
   const balanceDue = round2(payable - paidToDate);
   if (amount > balanceDue) {
     return { errorCode: "exceeds_balance", result: null };
@@ -1352,6 +1462,88 @@ const addPayment = async (
   return { errorCode: "success", result: mapDbToDto(asset) };
 };
 
+/**
+ * Reverses one asset payment (with a reason): posts the opposite journal,
+ * keeps the payment on record as reversed and recomputes the status.
+ */
+const reversePayment = async (
+  id: string,
+  paymentId: string,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason: string
+): Promise<AssetResult> => {
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) return { errorCode: "not_found", result: null };
+  if (isClosed(asset)) return { errorCode: "already_disposed", result: null };
+  const payment: any = (asset.paymentHistory || []).find((p: any) => String(p._id) === String(paymentId));
+  if (!payment) invalid("Payment not found.");
+  if (payment.reversedAt) invalid("This payment is already reversed.");
+  if (!payment.journalEntryId) invalid("This payment was recorded without a journal (opening history) and has nothing to reverse.");
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+  const reversal = await postReversal(payment.journalEntryId, scope, actor, new Date(), `Payment reversed — Asset ${asset.assetTag}`, reason);
+  payment.reversedAt = new Date();
+  payment.reverseReason = reason;
+  payment.reverseJournalEntryId = reversal._id;
+  const payable = round2(asset.purchaseCost || asset.capitalizedAmount || asset.currentValue || 0);
+  const paid = round2(livePayments(asset.paymentHistory).reduce((sum, p) => sum + (p.amount || 0), 0));
+  asset.paymentStatus = paid <= 0 ? "Pending" : paid >= payable ? "Cleared" : "Partial";
+  asset.markModified("paymentHistory");
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
+};
+
+/**
+ * Voids an asset recorded by mistake (wrong cost, duplicate import…): its
+ * acquisition journal is reversed and the asset is kept on record as
+ * Voided. Only while nothing else has happened to it — no depreciation or
+ * revaluation, no maintenance cost and no live payment. Assets that came
+ * from an Asset Purchase are voided by voiding that purchase.
+ */
+const voidAsset = async (
+  id: string,
+  filter: Record<string, unknown>,
+  actor: string,
+  reason: string
+): Promise<AssetResult> => {
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) return { errorCode: "not_found", result: null };
+  if (isClosed(asset)) return { errorCode: "already_disposed", result: null };
+  if (asset.assetPurchaseId) invalid("This asset came from an asset purchase — void that purchase instead.");
+  if ((asset.valuationHistory || []).length || asset.lastDepreciationThrough) {
+    invalid("This asset already has depreciation or revaluation posted — dispose of it instead.");
+  }
+  if ((asset.maintenanceHistory || []).some((m: any) => m.journalEntryId)) {
+    invalid("This asset has a booked maintenance cost — dispose of it instead.");
+  }
+  if (livePayments(asset.paymentHistory).some((p: any) => p.journalEntryId)) {
+    invalid("Reverse this asset's payments first.");
+  }
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+  if (asset.acquisitionJournalEntryId) {
+    const reversal = await postReversal(asset.acquisitionJournalEntryId, scope, actor, new Date(), `Asset voided ${asset.assetTag} — ${asset.name}`, reason);
+    asset.voidJournalEntryId = reversal._id as any;
+  }
+  asset.status = "Voided";
+  asset.voidedAt = new Date();
+  asset.voidReason = reason;
+  asset.assignedToId = null;
+  asset.assignedDate = null;
+  for (const entry of asset.assignmentHistory || []) {
+    if (!entry.returnDate) entry.returnDate = new Date();
+  }
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
+};
+
 // Every write path is one all-or-nothing transaction (document + journal +
 // related records commit together or not at all); a non-"success" result rolls back.
 const createTx = transactional(create);
@@ -1368,6 +1560,8 @@ const disposeTx = transactional(dispose);
 const postDepreciationTx = transactional(postDepreciation);
 const postAppreciationTx = transactional(postAppreciation);
 const addPaymentTx = transactional(addPayment);
+const reversePaymentTx = transactional(reversePayment);
+const voidAssetTx = transactional(voidAsset);
 
 export {
   createTx as create,
@@ -1389,5 +1583,7 @@ export {
   postDepreciationTx as postDepreciation,
   postAppreciationTx as postAppreciation,
   addPaymentTx as addPayment,
+  reversePaymentTx as reversePayment,
+  voidAssetTx as voidAsset,
   suggestMonthlyDepreciation,
 };

@@ -127,7 +127,7 @@ export const computeMonthDepreciation = (
   asset: DepAssetSnapshot,
   yearMonth: string
 ): PeriodDepResult => {
-  if (asset.status === "Disposed") {
+  if (asset.status === "Disposed" || asset.status === "Voided") {
     return { skip: true, reason: "disposed" };
   }
   if (asset.lastDepreciationMonth === yearMonth) {
@@ -161,21 +161,36 @@ export const computeMonthDepreciation = (
   let lifeStart = acquired;
   let lifeEndInclusive = resolveLifeEndInclusive(lifeStart, years);
 
-  // Opening / late-recorded NBV: calendar life may already be over while book
-  // value remains. Treat usefulLifeYears as remaining life from the later of
-  // createdAt or day after last depreciation (change in accounting estimate).
-  if (lifeEndInclusive < monthStart && depreciable > 0) {
-    const anchor = asset.lastDepreciationThrough
-      ? addUtcDays(toUtcDateOnly(asset.lastDepreciationThrough), 1)
-      : asset.createdAt
-        ? toUtcDateOnly(asset.createdAt)
-        : monthStart;
-    lifeStart = anchor;
+  // Opening / late-recorded NBV: the calendar life was already over when the
+  // asset was recorded, so usefulLifeYears is read as the remaining life from
+  // the day it was recorded (change in accounting estimate). Anchored on
+  // createdAt, which never moves — re-anchoring on the last depreciation
+  // date used to restart a fresh N-year life every time, so depreciation
+  // never ended.
+  if (asset.createdAt && lifeEndInclusive < toUtcDateOnly(asset.createdAt)) {
+    lifeStart = toUtcDateOnly(asset.createdAt);
     lifeEndInclusive = resolveLifeEndInclusive(lifeStart, years);
   }
 
+  // Life is over but value above residual is still left (rounding, a month
+  // that could not be posted): write the rest off in this month so the
+  // asset ends at its residual value instead of staying above it forever.
   if (lifeEndInclusive < monthStart) {
-    return { skip: true, reason: "life_ended", bookBefore };
+    if (asset.lastDepreciationThrough && toUtcDateOnly(asset.lastDepreciationThrough) >= monthEnd) {
+      return { skip: true, reason: "already_through_period" };
+    }
+    return {
+      skip: false,
+      periodStart: monthStart,
+      periodEnd: monthEnd,
+      days: inclusiveDays(monthStart, monthEnd),
+      amount: depreciable,
+      dailyRate: 0,
+      lifeStart,
+      lifeEndInclusive,
+      bookBefore,
+      bookAfter: salvage,
+    };
   }
 
   let periodStart = monthStart;
@@ -210,10 +225,16 @@ export const computeMonthDepreciation = (
   let dailyRate = 0;
 
   if (method === "declining") {
-    // Double-declining annual rate, pro-rated by days / 365 (IAS 16 allowed systematic basis).
+    // Double-declining annual rate, pro-rated by days / 365 (IAS 16 allowed
+    // systematic basis), switching to straight-line once that is larger —
+    // the usual rule, so the asset reaches its residual value at the end of
+    // its life (pure declining never gets there).
     const annualRate = 2 / years;
-    dailyRate = round2((bookBefore * annualRate) / 365);
-    amount = round2(bookBefore * annualRate * (days / 365));
+    const remainingLifeDays = inclusiveDays(periodStart, lifeEndInclusive);
+    const ddb = bookBefore * annualRate * (days / 365);
+    const sl = remainingLifeDays > 0 ? depreciable * (days / remainingLifeDays) : depreciable;
+    amount = round2(Math.max(ddb, sl));
+    dailyRate = round2(amount / days);
   } else {
     // Straight-line prospective: remaining depreciable ÷ remaining life days (from period start).
     const remainingLifeDays = inclusiveDays(periodStart, lifeEndInclusive);

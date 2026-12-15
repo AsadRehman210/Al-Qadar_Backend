@@ -34,6 +34,7 @@ export interface IProductionOtherCostLine {
 export interface IProductionOrderModel extends Document {
   orderNumber?: string | null;
   status?: ProductionStatus | null;
+  reversalReason?: string | null;
   /** User-entered production / completed date (formerly scheduledDate). */
   completedDate?: Date | null;
   /** Set when status becomes Completed (formerly completedDate system stamp). */
@@ -57,6 +58,8 @@ export interface IProductionOrderModel extends Document {
   consumedBatches?: IProductionConsumedBatch[];
   quarantineLotId?: mongoose.Types.ObjectId | null;
   quarantineQty?: number | null;
+  /** Account credited for labor & overhead at completion — reverse mirrors it. Old orders: null → 2000. */
+  overheadAccountCode?: string | null;
   /** Snapshotted unit cost of the not-for-sale lot consumed on renew. */
   quarantineCostPrice?: number | null;
   totalRawCost?: number | null;
@@ -114,6 +117,7 @@ const productionOrderSchema: Schema<IProductionOrderModel> = new Schema(
   {
     orderNumber: { type: String, required: true },
     status: { type: String, enum: ["Draft", "InProgress", "Completed", "Cancelled", "Reversed"], default: "Draft" },
+    reversalReason: { type: String, default: null },
     scheduledDate: { type: Date, default: null },
     completedDate: { type: Date, default: null },
     finishedAt: { type: Date, default: null },
@@ -132,6 +136,7 @@ const productionOrderSchema: Schema<IProductionOrderModel> = new Schema(
     consumedBatches: { type: [consumedBatchSchema], default: [] },
     quarantineLotId: { type: Schema.Types.ObjectId, ref: "QuarantineLot", default: null },
     quarantineQty: { type: Number, default: null },
+    overheadAccountCode: { type: String, default: null },
     quarantineCostPrice: { type: Number, default: null },
     totalRawCost: { type: Number, default: null },
     totalOtherCost: { type: Number, default: null },

@@ -6,6 +6,7 @@ import {
   get,
   getByEmployee,
   getAllEmployeesHistory,
+  getPeriodReport,
   recomputeLine,
   submitForApproval,
   approve,
@@ -29,6 +30,7 @@ payrollRunRoute
   .get("/", verifyToken, canRead, getAll)
   .get("/summary", verifyToken, canRead, getSummary)
   .get("/employees-history", verifyToken, canRead, getAllEmployeesHistory)
+  .get("/reports/period", verifyToken, canRead, getPeriodReport)
   .get("/employee/:employeeId", verifyToken, canRead, getByEmployee)
   .get("/:id", verifyToken, canRead, get)
   .patch("/:id/line/:employeeId", verifyToken, canWrite, recomputeLine)

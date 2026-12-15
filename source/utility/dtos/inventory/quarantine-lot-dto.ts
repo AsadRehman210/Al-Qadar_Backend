@@ -23,6 +23,9 @@ export interface quarantineLotDto {
   expiryDate?: Date | null;
   currency?: string | null;
   productionOrderId?: string | null;
+  disposedQty?: number | null;
+  disposalReason?: string | null;
+  disposedAt?: Date | null;
   productionOrderNumber?: string | null;
   adminId?: string | null;
   merchantId?: string | null;

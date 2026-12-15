@@ -6,6 +6,7 @@ export interface IOpeningPaymentEntry {
   amount?: number | null;
   method?: string | null;
   reference?: string | null;
+  bankAccountId?: mongoose.Types.ObjectId | string | null;
 }
 
 export interface ISupplierModel extends Document {
@@ -78,6 +79,7 @@ const supplierSchema: Schema<ISupplierModel> = new Schema(
         amount: { type: Number, default: 0 },
         method: { type: String, default: null },
         reference: { type: String, default: null },
+        bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
       },
     ],
     status: { type: String, default: "Active" },

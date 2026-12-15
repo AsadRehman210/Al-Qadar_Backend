@@ -2,7 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
-import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
+import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { customerDto } from "../../utility/dtos/sales/customer-dto";
@@ -205,11 +205,16 @@ export interface InvoiceListOptions {
   paymentStatus?: string;
 }
 
+// Filters on the invoice date (createdAt for older invoices); the end date
+// covers that whole day.
 const buildInvoiceDateFilter = (options: InvoiceListOptions) => {
-  const dateFilter: Record<string, unknown> = {};
-  if (options.fromDate) dateFilter.$gte = new Date(options.fromDate);
-  if (options.toDate) dateFilter.$lte = new Date(options.toDate);
-  return Object.keys(dateFilter).length ? { createdAt: dateFilter } : {};
+  const start = options.fromDate ? toDateOnly(options.fromDate) : null;
+  let end: Date | null = null;
+  if (options.toDate) {
+    end = toDateOnly(options.toDate);
+    end.setUTCHours(23, 59, 59, 999);
+  }
+  return saleDateMatch(start, end);
 };
 
 // GET /:id/invoices — every Sale Invoice for this customer (including
@@ -226,12 +231,15 @@ const getInvoices = async (
   const query: Record<string, unknown> = {
     customerId,
     ...filter,
-    ...buildInvoiceDateFilter(options),
     ...buildExactFilters(options as Record<string, unknown>, {
       deliveryStatus: "deliveryStatus",
       paymentStatus: "paymentStatus",
     }),
-    ...(options.invoiceNumber ? buildSearchCondition(options.invoiceNumber, ["invoiceNumber"]) : {}),
+    // $and: the date filter and the search each use $or.
+    $and: [
+      buildInvoiceDateFilter(options),
+      options.invoiceNumber ? buildSearchCondition(options.invoiceNumber, ["invoiceNumber"]) : {},
+    ],
     ...(options.amount !== undefined && !Number.isNaN(options.amount) ? { total: options.amount } : {}),
   };
   const data = await SaleInvoiceModel.find(query)
@@ -375,7 +383,7 @@ const getLedger = async (
     return { totalCount: 0, openingBalance: 0, result: [] };
   }
 
-  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("invoiceNumber createdAt total paymentHistory refundHistory").lean();
+  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("invoiceNumber invoiceDate createdAt total paymentHistory refundHistory").lean();
   const creditNotes = await CreditNoteModel.find({
     customerId,
     status: "Applied",
@@ -383,7 +391,7 @@ const getLedger = async (
 
   const invoiceEntries = invoices.map((inv) => ({
     id: `inv-${inv._id}`,
-    date: inv.createdAt || null,
+    date: inv.invoiceDate || inv.createdAt || null,
     type: "Invoice" as const,
     reference: inv.invoiceNumber || null,
     debit: Number(inv.total) || 0,
@@ -574,7 +582,7 @@ const update = async (
 
 const addOpeningPayment = async (
   id: string,
-  data: { date: string; amount: number; method?: string; reference?: string },
+  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<CustomerResult> => {
@@ -606,6 +614,7 @@ const addOpeningPayment = async (
     partyName: customer.name || "",
     amount,
     method: data.method,
+    bankAccountId: data.bankAccountId || null,
     date: new Date(data.date),
   });
 
@@ -616,6 +625,7 @@ const addOpeningPayment = async (
       amount,
       method: data.method || null,
       reference: data.reference || null,
+      bankAccountId: data.method !== "Cash" && data.bankAccountId ? data.bankAccountId : null,
     },
   ] as any;
   customer.updatedAt = new Date();

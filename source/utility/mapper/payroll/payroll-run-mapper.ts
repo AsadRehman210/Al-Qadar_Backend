@@ -2,6 +2,18 @@ import { payrollRunDto, payrollLineDto } from "../../dtos/payroll/payroll-run-dt
 import { IPayrollRunModel, IPayrollLine } from "../../../model/payroll/payroll-run-model";
 import { mapAudit } from "../../helper/audit";
 
+const r2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Pay actually earned: gross less the absence / late deductions (this is
+ *  what the payroll journal books to salary expense). */
+const earnedOf = (line: IPayrollLine): number =>
+  r2((line.grossEarnings || 0) - (line.attendanceDeduction || 0) - (line.lateDeduction || 0));
+
+/** Employer cost = earned pay + employer PF. Recomputed here so runs saved
+ *  before the fix (which counted the absence deductions as a cost) read
+ *  right too. */
+const employerCostOf = (line: IPayrollLine): number => r2(earnedOf(line) + (line.pfEmployer || 0));
+
 const mapLine = (line: IPayrollLine): payrollLineDto => ({
   employeeId: line.employeeId ? String(line.employeeId) : null,
   basic: line.basic ?? 0,
@@ -13,6 +25,7 @@ const mapLine = (line: IPayrollLine): payrollLineDto => ({
   travel: line.travel ?? 0,
   otherAllowances: line.otherAllowances ?? 0,
   overtimeHours: line.overtimeHours ?? 0,
+  overtimeOverride: line.overtimeOverride ?? null,
   overtimeRate: line.overtimeRate ?? 0,
   overtime: line.overtime ?? 0,
   bonus: line.bonus ?? 0,
@@ -37,7 +50,12 @@ const mapLine = (line: IPayrollLine): payrollLineDto => ({
   otherDeductions: line.otherDeductions ?? 0,
   totalDeductions: line.totalDeductions ?? 0,
   netPay: line.netPay ?? 0,
-  employerCost: line.employerCost ?? 0,
+  employerCost: employerCostOf(line),
+  earnedGross: earnedOf(line),
+  departmentId: line.departmentId ? String(line.departmentId) : null,
+  bankName: line.bankName || null,
+  bankBranch: line.bankBranch || null,
+  bankAccountNo: line.bankAccountNo || null,
   paymentStatus: line.paymentStatus || "Pending",
   paymentDate: line.paymentDate || null,
   paymentRef: line.paymentRef || null,
@@ -47,12 +65,16 @@ const mapDbToDto = (dbModel: IPayrollRunModel): payrollRunDto => ({
   id: dbModel._id ? String(dbModel._id) : "",
   runNumber: dbModel.runNumber || null,
   month: dbModel.month || null,
+  // The month isn't over yet: absences were counted only up to the day the
+  // lines were computed — the rest of the month is assumed worked.
+  monthInProgress: Boolean(dbModel.month) && String(dbModel.month) >= new Date().toISOString().slice(0, 7),
   status: dbModel.status || null,
   employees: (dbModel.employees || []).map(mapLine),
   totalGross: dbModel.totalGross ?? 0,
   totalDeductions: dbModel.totalDeductions ?? 0,
   totalNet: dbModel.totalNet ?? 0,
-  totalEmployerCost: dbModel.totalEmployerCost ?? 0,
+  totalEmployerCost: r2((dbModel.employees || []).reduce((s, l) => s + employerCostOf(l), 0)),
+  totalEarned: r2((dbModel.employees || []).reduce((s, l) => s + earnedOf(l), 0)),
   notes: dbModel.notes || null,
   approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,
   approvedOn: dbModel.approvedOn || null,
@@ -71,4 +93,4 @@ const mapDbToDto = (dbModel: IPayrollRunModel): payrollRunDto => ({
 
 const mapDbListToDtoList = (dbModels: IPayrollRunModel[]): payrollRunDto[] => dbModels.map(mapDbToDto);
 
-export { mapDbToDto, mapDbListToDtoList, mapLine };
+export { mapDbToDto, mapDbListToDtoList, mapLine, earnedOf, employerCostOf };

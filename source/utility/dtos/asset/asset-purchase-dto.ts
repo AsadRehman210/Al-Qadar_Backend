@@ -13,6 +13,11 @@ export interface assetPurchaseLineDto {
 }
 
 export interface assetPurchasePaymentDto {
+  id?: string;
+  journalEntryId?: string | null;
+  reversedAt?: Date | null;
+  reverseReason?: string | null;
+  reverseJournalEntryId?: string | null;
   date?: string | null;
   amount?: number | null;
   method?: string | null;
@@ -47,6 +52,8 @@ export interface assetPurchaseDto {
   notes?: string | null;
   currency?: string | null;
   journalEntryId?: string | null;
+  voidedAt?: Date | null;
+  voidReason?: string | null;
   createdBy?: string | null;
   createdByName?: string | null;
   updatedBy?: string | null;

@@ -9,6 +9,8 @@ const mapDbToDto = (dbModel: ISpecialPaymentTypeModel): specialPaymentTypeDto =>
   icon: dbModel.icon || null,
   amountMode: dbModel.amountMode || null,
   amountValue: dbModel.amountValue ?? null,
+  taxMode: dbModel.taxMode || "none",
+  taxPercent: dbModel.taxPercent ?? 0,
   adminId: dbModel.adminId ? String(dbModel.adminId) : null,
   merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

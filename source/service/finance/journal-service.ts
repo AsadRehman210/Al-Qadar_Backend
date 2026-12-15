@@ -1,3 +1,6 @@
+import { toCalendarDate } from "../../utility/helper/date-only";
+import { ReconciliationSessionModel } from "../../model/finance/reconciliation-session-model";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { getTenantCurrency } from "../account/account-service";
 import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -11,6 +14,8 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/jou
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../../utility/helper/default-chart-of-accounts";
 import { invalid } from "../../utility/helper/input-guard";
+import { getTenantBooks, toBookingDate } from "../../utility/helper/tenant-books";
+import { VatSettlementModel } from "../../model/finance/vat-settlement-model";
 
 interface JournalLineInput {
   accountId: string;
@@ -26,6 +31,8 @@ interface CreateJournalEntryInput {
   lines: JournalLineInput[];
   isManual?: boolean;
   reversalOfId?: string | null;
+  /** Why this entry reverses / voids / cancels something (shown with the entry). */
+  reversalReason?: string | null;
 }
 
 interface PostAutoJournalInput {
@@ -52,6 +59,7 @@ interface PostMultiLineJournalInput {
   date: Date;
   memo: string;
   lines: CodedLineInput[];
+  reversalReason?: string | null;
 }
 
 const toCents = (value: number): number => Math.round((Number(value) || 0) * 100);
@@ -65,6 +73,88 @@ const generateJournalNo = async (tenant: TenantScope): Promise<string> => {
 // the entry is balanced (this is the "hard-coded offsetting account" bug the
 // frontend's own Journal Entries fake data has, avoided here for real) and
 // fans the header out into individual LedgerLine rows.
+const guardReconciledPeriods = async (
+  lines: { accountId: string }[],
+  tenant: { adminId?: unknown; merchantId?: unknown },
+  date: Date
+): Promise<void> => {
+  const accountIds = [...new Set(lines.map((l) => String(l.accountId)).filter(Boolean))];
+  if (!accountIds.length) return;
+  const banks = await BankAccountModel.find({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    chartAccountId: { $in: accountIds },
+  })
+    .select("_id name")
+    .lean();
+  if (!banks.length) return;
+  const day = toCalendarDate(date);
+  const locked = await ReconciliationSessionModel.findOne({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    bankAccountId: { $in: banks.map((b) => b._id) },
+    status: "Reconciled",
+    periodEnd: { $gte: day },
+  })
+    .select("bankAccountId periodEnd")
+    .lean();
+  if (locked) {
+    const bank = banks.find((b) => String(b._id) === String(locked.bankAccountId));
+    invalid(
+      `${bank?.name || "This bank account"} is reconciled up to ${toCalendarDate(locked.periodEnd as Date).toISOString().slice(0, 10)} — post this entry on a later date.`
+    );
+  }
+};
+
+const dayText = (d: Date) => new Date(d).toISOString().slice(0, 10);
+
+// Settings → Financial "books closed up to": a closed period's reports can't
+// change after the fact. Corrections go on a later date (a reversal is
+// always dated today).
+const guardClosedBooks = (date: Date, lockedUntil: Date | null): void => {
+  if (!lockedUntil) return;
+  if (new Date(date).getTime() <= new Date(lockedUntil).getTime()) {
+    invalid(
+      `The books are closed up to ${dayText(lockedUntil)}. Post this on a later date, ` +
+        "or change the closing date under Settings → Financial."
+    );
+  }
+};
+
+// Once a VAT return is settled, the VAT accounts of that period are final:
+// a VAT line dated inside a settled period would change a return already
+// filed and paid. Settlement journals themselves are exempt.
+const guardSettledVat = async (
+  lines: { accountId: string }[],
+  tenant: TenantScope,
+  date: Date,
+  memo?: string
+): Promise<void> => {
+  if ((memo || "").startsWith("VAT settlement")) return;
+  const ids = [...new Set(lines.map((l) => String(l.accountId)).filter(Boolean))];
+  const vatAccount = await ChartOfAccountModel.exists({
+    _id: { $in: ids },
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    code: { $in: ["2050", "1150"] },
+  });
+  if (!vatAccount) return;
+  const settled = await VatSettlementModel.findOne({
+    adminId: tenant.adminId,
+    merchantId: tenant.merchantId,
+    status: "Posted",
+    periodTo: { $gte: date },
+  })
+    .select("periodTo")
+    .lean();
+  if (settled) {
+    invalid(
+      `VAT is already settled up to ${dayText(settled.periodTo as Date)}. This entry carries VAT, so it must be dated after that ` +
+        "(or reverse the VAT settlement first)."
+    );
+  }
+};
+
 const createJournalEntry = async (input: CreateJournalEntryInput) =>
   // Header + ledger lines are one unit: never a journal without its lines.
   runInTransaction(async () => {
@@ -77,8 +167,18 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
     throw new Error("Journal entry is not balanced: total debit must equal total credit.");
   }
 
+  // Booked on the company's own calendar day, and never inside closed books.
+  const books = await getTenantBooks(input.tenant);
+  input = { ...input, date: toBookingDate(input.date, books.timezone) };
+  guardClosedBooks(input.date, books.lockedUntil);
+  await guardSettledVat(input.lines, input.tenant, input.date, input.memo);
+
   // No overdraft: money may only leave a bank/cash account that has it.
   await guardCashOutflows(input.lines, input.tenant);
+  // Period lock: nothing may be posted to a bank account on a date inside a
+  // period already reconciled for it (that would silently break the
+  // reconciled balance).
+  await guardReconciledPeriods(input.lines, input.tenant, input.date);
 
   const journalNo = await generateJournalNo(input.tenant);
   // Ledger lines are in the tenant's own currency, not a fixed SAR.
@@ -91,6 +191,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
     status: "Posted",
     isManual: Boolean(input.isManual),
     reversalOfId: input.reversalOfId || null,
+    reversalReason: input.reversalReason || null,
     lines: input.lines.map((line) => ({
       accountId: line.accountId,
       debit: line.debit,
@@ -192,6 +293,7 @@ const postMultiLineJournal = async (input: PostMultiLineJournalInput): Promise<v
     date: input.date,
     memo: input.memo,
     lines,
+    reversalReason: input.reversalReason || null,
   });
 };
 
@@ -267,12 +369,27 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<journal
  * `date`, and links the two. Used to void a Business Expense / Income Entry
  * and to reverse a manual journal — the original stays on record.
  */
+/** "memo — Reason: …" when a reason was given. */
+const withReason = (memo: string, reason?: string | null): string => (reason ? `${memo} — Reason: ${reason}` : memo);
+
+/**
+ * Required reason for a reversal / void / cancel: trimmed, 3–500 chars.
+ * Throws a VALIDATION error otherwise.
+ */
+const requireReason = (reason: unknown): string => {
+  const text = typeof reason === "string" ? reason.trim() : "";
+  if (text.length < 3) invalid("Please give a reason (at least 3 characters) — it is saved with the reversing journal entry.");
+  if (text.length > 500) invalid("The reason can be at most 500 characters.");
+  return text;
+};
+
 const postReversal = async (
   journalId: unknown,
   tenant: TenantScope,
   createdBy: string,
   date: Date,
-  memo: string
+  memo: string,
+  reason?: string | null
 ) =>
   runInTransaction(async () => {
     const original = await JournalEntryModel.findOne({
@@ -287,8 +404,9 @@ const postReversal = async (
       tenant,
       createdBy,
       date,
-      memo,
+      memo: withReason(memo, reason),
       reversalOfId: String(original!._id),
+      reversalReason: reason || null,
       lines: (original!.lines || []).map((l) => ({
         accountId: String(l.accountId),
         debit: Number(l.credit) || 0,
@@ -296,12 +414,13 @@ const postReversal = async (
       })),
     });
     original!.reversedById = reversal._id as any;
+    if (reason) original!.reversalReason = reason;
     await original!.save();
     return reversal;
   });
 
-/** Reverses a manual journal entry (Journal Entries screen only). */
-const reverseManual = async (id: string, filter: Record<string, unknown>, actor: string) => {
+/** Reverses an older manual journal entry (Journal Entries screen only); a reason is required. */
+const reverseManual = async (id: string, filter: Record<string, unknown>, actor: string, reason: string) => {
   const journal = await JournalEntryModel.findOne({ _id: id, ...filter }).lean();
   if (!journal) return null;
   if (!journal.isManual) {
@@ -311,7 +430,14 @@ const reverseManual = async (id: string, filter: Record<string, unknown>, actor:
     adminId: journal.adminId ? String(journal.adminId) : null,
     merchantId: journal.merchantId ? String(journal.merchantId) : null,
   };
-  return postReversal(journal._id, tenant, actor, new Date(), `Reversal of ${journal.journalNo}${journal.memo ? ` — ${journal.memo}` : ""}`);
+  return postReversal(
+    journal._id,
+    tenant,
+    actor,
+    new Date(),
+    `Reversal of ${journal.journalNo}${journal.memo ? ` — ${journal.memo}` : ""}`,
+    reason
+  );
 };
 
-export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get };
+export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get, withReason, requireReason };

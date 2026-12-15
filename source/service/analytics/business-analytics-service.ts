@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
-import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
-import { PurchaseInvoiceModel } from "../../model/purchase/purchase-invoice-model";
+import { SaleInvoiceModel, SALE_DATE_EXPR } from "../../model/sales/sale-invoice-model";
+import { CreditNoteModel } from "../../model/sales/credit-note-model";
+import { DebitNoteModel } from "../../model/purchase/debit-note-model";
+import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -38,35 +40,61 @@ export interface BusinessSummary {
   topCustomers: { customerId: string; name: string; invoices: number; total: number }[];
 }
 
-// Sales/Purchases are summed ex-VAT (subtotal) so they match Sales Revenue;
-// Top Customers keep the VAT-inclusive total, i.e. what the customer was billed.
-// Sales = non-cancelled Sale Invoices (dated by createdAt, same as the rest
-// of sales analytics); Purchases = Received Purchase Invoices only, because
-// Draft/Ordered/Transit carry no liability yet (see purchase-invoice-service).
-const salesMatch = (filter: Record<string, unknown>, start?: Date, end?: Date) => ({
-  ...toAggregateFilter(filter),
-  deliveryStatus: { $ne: "Cancelled" },
-  ...(start && end ? { createdAt: { $gte: start, $lt: end } } : {}),
-});
+// Sales/Purchases are summed ex-VAT (subtotal) and net of returns, so they
+// match Sales Revenue and the P&L:
+// - Sales = non-cancelled Sale Invoices by invoice date, minus Applied credit
+//   notes by the credit note's own date.
+// - Purchases = Received Purchase Invoices by the date the goods were
+//   received (that is when the liability and stock are booked), minus
+//   Applied debit notes by their own date. Draft/Ordered/Transit carry no
+//   liability yet (see purchase-invoice-service).
+const PURCHASE_DATE_EXPR = { $ifNull: ["$receivedDate", "$date"] };
 
-const purchaseMatch = (filter: Record<string, unknown>, start?: Date, end?: Date) => ({
-  ...toAggregateFilter(filter),
-  status: "Received",
-  ...(start && end ? { date: { $gte: start, $lt: end } } : {}),
-});
+const rangeExpr = (field: unknown, start?: Date, end?: Date) =>
+  start && end ? [{ $match: { $expr: { $and: [{ $gte: [field, start] }, { $lt: [field, end] }] } } }] : [];
+
+const salesPipeline = (filter: Record<string, unknown>, start?: Date, end?: Date) => [
+  { $match: { ...toAggregateFilter(filter), deliveryStatus: { $ne: "Cancelled" } } },
+  { $addFields: { _d: SALE_DATE_EXPR } },
+  ...rangeExpr("$_d", start, end),
+];
+
+const purchasePipeline = (filter: Record<string, unknown>, start?: Date, end?: Date) => [
+  { $match: { ...toAggregateFilter(filter), status: "Received", ...NOT_OPENING_STOCK } },
+  { $addFields: { _d: PURCHASE_DATE_EXPR } },
+  ...rangeExpr("$_d", start, end),
+];
+
+const notePipeline = (filter: Record<string, unknown>, start?: Date, end?: Date) => [
+  {
+    $match: {
+      ...toAggregateFilter(filter),
+      status: "Applied",
+      ...(start && end ? { date: { $gte: start, $lt: end } } : {}),
+    },
+  },
+  { $addFields: { _d: "$date" } },
+];
+
+const sumOf = async (model: any, pipeline: any[]) => {
+  const [r] = await model.aggregate([...pipeline, { $group: { _id: null, total: { $sum: "$subtotal" }, n: { $sum: 1 } } }]);
+  return { total: r?.total || 0, n: r?.n || 0 };
+};
 
 const periodTotals = async (filter: Record<string, unknown>, offset: number): Promise<PeriodTotals> => {
   const { start, end, fromDate, toDate } = monthRange(offset);
-  const [[s], [p], pnl] = await Promise.all([
-    SaleInvoiceModel.aggregate([{ $match: salesMatch(filter, start, end) }, { $group: { _id: null, total: { $sum: "$subtotal" }, n: { $sum: 1 } } }]),
-    PurchaseInvoiceModel.aggregate([{ $match: purchaseMatch(filter, start, end) }, { $group: { _id: null, total: { $sum: "$subtotal" }, n: { $sum: 1 } } }]),
+  const [s, cn, p, dn, pnl] = await Promise.all([
+    sumOf(SaleInvoiceModel, salesPipeline(filter, start, end)),
+    sumOf(CreditNoteModel, notePipeline(filter, start, end)),
+    sumOf(PurchaseInvoiceModel, purchasePipeline(filter, start, end)),
+    sumOf(DebitNoteModel, notePipeline(filter, start, end)),
     reportsService.getProfitAndLoss(filter, { fromDate, toDate }),
   ]);
   return {
-    sales: round2(s?.total),
-    salesCount: s?.n || 0,
-    purchases: round2(p?.total),
-    purchasesCount: p?.n || 0,
+    sales: round2(s.total - cn.total),
+    salesCount: s.n,
+    purchases: round2(p.total - dn.total),
+    purchasesCount: p.n,
     expenses: round2(pnl.totalExpenses),
   };
 };
@@ -94,25 +122,31 @@ const cashPosition = async (filter: Record<string, unknown>) => {
   return { cash: round2(cash), bank: round2(bank), total: round2(cash + bank) };
 };
 
+const byMonth = async (model: any, pipeline: any[]) => {
+  const rows = await model.aggregate([
+    ...pipeline,
+    { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$_d" } }, total: { $sum: "$subtotal" } } },
+  ]);
+  return new Map<string, number>(rows.map((r: any) => [r._id, r.total || 0]));
+};
+
 const monthlySalesPurchases = async (filter: Record<string, unknown>, months: number) => {
   const { start } = monthRange(-(months - 1));
   const { end } = monthRange(0);
-  const [sales, purchases] = await Promise.all([
-    SaleInvoiceModel.aggregate([
-      { $match: salesMatch(filter, start, end) },
-      { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$createdAt" } }, total: { $sum: "$subtotal" } } },
-    ]),
-    PurchaseInvoiceModel.aggregate([
-      { $match: purchaseMatch(filter, start, end) },
-      { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$date" } }, total: { $sum: "$subtotal" } } },
-    ]),
+  const [s, cn, p, dn] = await Promise.all([
+    byMonth(SaleInvoiceModel, salesPipeline(filter, start, end)),
+    byMonth(CreditNoteModel, notePipeline(filter, start, end)),
+    byMonth(PurchaseInvoiceModel, purchasePipeline(filter, start, end)),
+    byMonth(DebitNoteModel, notePipeline(filter, start, end)),
   ]);
-  const s = new Map(sales.map((r) => [r._id, r.total]));
-  const p = new Map(purchases.map((r) => [r._id, r.total]));
   const out: BusinessSummary["monthly"] = [];
   for (let i = months - 1; i >= 0; i--) {
     const month = monthRange(-i).fromDate.slice(0, 7);
-    out.push({ month, sales: round2(s.get(month) || 0), purchases: round2(p.get(month) || 0) });
+    out.push({
+      month,
+      sales: round2((s.get(month) || 0) - (cn.get(month) || 0)),
+      purchases: round2((p.get(month) || 0) - (dn.get(month) || 0)),
+    });
   }
   return out;
 };
@@ -131,21 +165,35 @@ const expenseBreakdown = async (filter: Record<string, unknown>) => {
   return [...rows.slice(0, 5), { name: "Other", amount: round2(other) }];
 };
 
-const topCustomers = async (filter: Record<string, unknown>, limit = 5) => {
-  const grouped = await SaleInvoiceModel.aggregate([
-    { $match: salesMatch(filter) },
-    { $group: { _id: "$customerId", total: { $sum: "$total" }, invoices: { $sum: 1 } } },
-    { $sort: { total: -1 } },
-    { $limit: limit },
+// Top customers over the same window as the monthly chart, ex-VAT and net
+// of credit notes — the same basis as the Sales figures above, so the two
+// can be compared. (It used to be all-time and VAT-inclusive.)
+const topCustomers = async (filter: Record<string, unknown>, months: number, limit = 5) => {
+  const { start } = monthRange(-(months - 1));
+  const { end } = monthRange(0);
+  const [sales, returns] = await Promise.all([
+    SaleInvoiceModel.aggregate([
+      ...salesPipeline(filter, start, end),
+      { $group: { _id: "$customerId", total: { $sum: "$subtotal" }, invoices: { $sum: 1 } } },
+    ]),
+    CreditNoteModel.aggregate([
+      ...notePipeline(filter, start, end),
+      { $group: { _id: "$customerId", total: { $sum: "$subtotal" } } },
+    ]),
   ]);
-  const customers = await CustomerModel.find({ _id: { $in: grouped.map((g) => g._id) } }, { name: 1, companyName: 1 }).lean();
+  const returned = new Map(returns.map((r: any) => [String(r._id), r.total || 0]));
+  const grouped = sales
+    .map((g: any) => ({ id: String(g._id), invoices: g.invoices || 0, total: (g.total || 0) - (returned.get(String(g._id)) || 0) }))
+    .sort((a: any, b: any) => b.total - a.total)
+    .slice(0, limit);
+  const customers = await CustomerModel.find({ _id: { $in: grouped.map((g) => g.id) } }, { name: 1, companyName: 1 }).lean();
   const byId = new Map(customers.map((c: any) => [String(c._id), c]));
   return grouped.map((g) => {
-    const c: any = byId.get(String(g._id));
+    const c: any = byId.get(g.id);
     return {
-      customerId: String(g._id),
+      customerId: g.id,
       name: c?.companyName || c?.name || "—",
-      invoices: g.invoices || 0,
+      invoices: g.invoices,
       total: round2(g.total),
     };
   });
@@ -158,7 +206,7 @@ const getBusinessSummaryImpl = async (filter: Record<string, unknown>, months: n
     periodTotals(filter, -1),
     monthlySalesPurchases(filter, months),
     expenseBreakdown(filter),
-    topCustomers(filter),
+    topCustomers(filter, months),
   ]);
   return { cash, thisMonth, lastMonth, monthly, expenseBreakdown: expenses, topCustomers: customers };
 };

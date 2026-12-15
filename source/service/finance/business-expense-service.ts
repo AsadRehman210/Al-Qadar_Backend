@@ -1,3 +1,5 @@
+import { isExplicitlyNotVatRegistered } from "./vat-config-service";
+import { ensureVatReceivable } from "../../utility/helper/finance-accounts";
 import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
@@ -23,6 +25,8 @@ interface CreateBusinessExpenseInput {
   category: string;
   description?: string;
   amount: number;
+  /** Optional input VAT included in amount. */
+  taxAmount?: number;
   currency?: string;
   bankAccountId: string;
   expenseAccountId: string;
@@ -59,13 +63,29 @@ const create = async (
   // No overdraft: neither a cash nor a bank account may go below zero.
   await assertBankFunds(bankAccount, Number(data.amount), scope);
 
+  // Input VAT on the bill (optional, included in the amount): reclaimable,
+  // so it goes to VAT Receivable instead of the expense — only for a
+  // VAT-registered business.
+  const taxAmount = Math.round((Number(data.taxAmount) || 0) * 100) / 100;
+  if (taxAmount < 0 || taxAmount >= Number(data.amount)) invalid("VAT must be 0 or more and less than the amount.");
+  const vatLines = [];
+  if (taxAmount > 0) {
+    if (await isExplicitlyNotVatRegistered(scope)) {
+      invalid("This business is set up as not VAT-registered, so it can't reclaim VAT on expenses.");
+    }
+    const vatReceivable = await ensureVatReceivable(scope, createdBy);
+    vatLines.push({ accountId: String(vatReceivable._id), debit: taxAmount, credit: 0 });
+  }
+  const expenseNet = Math.round((Number(data.amount) - taxAmount) * 100) / 100;
+
   const journal = await createJournalEntry({
     tenant: scope,
     createdBy,
     date: new Date(data.date),
     memo: data.description || data.category,
     lines: [
-      { accountId: data.expenseAccountId, debit: data.amount, credit: 0 },
+      { accountId: data.expenseAccountId, debit: expenseNet, credit: 0 },
+      ...vatLines,
       { accountId: String(bankAccount.chartAccountId), debit: 0, credit: data.amount },
     ],
   });
@@ -75,6 +95,7 @@ const create = async (
     category: data.category,
     description: data.description || null,
     amount: data.amount,
+    taxAmount,
     currency: data.currency || (await getTenantCurrency(scope)),
     bankAccountId: bankAccount._id,
     expenseAccountId: data.expenseAccountId,
@@ -132,7 +153,7 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<busines
  * Voids a posted entry: posts the exact opposite journal (dated today) and
  * marks the record Voided. The original and its journal stay on record.
  */
-const voidEntry = async (id: string, filter: Record<string, unknown>, actor: string): Promise<BusinessExpenseResult> => {
+const voidEntry = async (id: string, filter: Record<string, unknown>, actor: string, reason: string): Promise<BusinessExpenseResult> => {
   const entry = await BusinessExpenseModel.findOne({ _id: id, ...filter });
   if (!entry) return { errorCode: "not_found", result: null };
   if (entry.status === "Voided") invalid("This entry is already voided.");
@@ -146,11 +167,13 @@ const voidEntry = async (id: string, filter: Record<string, unknown>, actor: str
     scope,
     actor,
     new Date(),
-    `Void — ${entry.description || (entry as any).category || "Business expense"}`
+    `Void — ${entry.description || (entry as any).category || "Business expense"}`,
+    reason
   );
   entry.status = "Voided";
   entry.voidedAt = new Date();
   entry.voidedBy = actor as any;
+  entry.voidReason = reason;
   entry.voidJournalEntryId = reversal._id as any;
   await entry.save();
   await entry.populate("bankAccountId", "name");

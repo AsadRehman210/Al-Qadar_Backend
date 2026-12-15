@@ -107,7 +107,7 @@ const pagination = <T>(
   response.message = message.Messages.MSG_DATA_FOUND;
   response.total_records = total_records;
   response.page_number = page;
-  response.total_pages = Math.ceil(total_records / limit);
+  response.total_pages = limit > 0 ? Math.ceil(total_records / limit) : 1;
   response.result = stripUnchangedUpdatedAt(data);
   if (misc_data !== undefined) response.misc_data = misc_data;
   return response;

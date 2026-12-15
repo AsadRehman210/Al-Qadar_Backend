@@ -46,8 +46,10 @@ export const PERMISSIONS = {
   expense: { ...crud("expense"), approve: "expense.approve" },
   leave: { ...crud("leave"), approve: "leave.approve" },
   leaveType: crud("leave-type"),
-  payrollRun: { ...crud("payroll-run"), process: "payroll-run.process" },
-  specialPayment: crud("special-payment"),
+  // Approving a run / special payment is its own permission (it used to be
+  // plain Edit, so whoever could edit a run could also approve it).
+  payrollRun: { ...crud("payroll-run"), approve: "payroll-run.approve", process: "payroll-run.process" },
+  specialPayment: { ...crud("special-payment"), approve: "special-payment.approve", process: "special-payment.process" },
   specialPaymentType: crud("special-payment-type"),
   providentFund: crud("provident-fund"),
   employeeRequest: { ...crud("employee-request"), approve: "employee-request.approve" },
@@ -71,6 +73,7 @@ export const PERMISSIONS = {
   incomeEntry: crud("finance-income"),
   businessExpense: crud("finance-expense"),
   vatConfig: crud("finance-vat"),
+  vatSettlement: crud("finance-vat-settlement"),
   bankStatementLine: crud("finance-bank-statement"),
   reconciliationSession: crud("finance-reconciliation"),
   budget: crud("finance-budget"),
@@ -87,7 +90,8 @@ export const PERMISSIONS = {
   // Warehouse
   warehouse: crud("warehouse"),
   stock: crud("warehouse-stock"),
-  stockTransfer: crud("warehouse-transfer"),
+  // Approving moves the stock — its own permission, not "create" (maker-checker).
+  stockTransfer: { ...crud("warehouse-transfer"), approve: "warehouse-transfer.approve" },
   stockIssue: crud("warehouse-issue"),
 
   // Sales
@@ -202,6 +206,7 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/finance/income-entry": { base: "incomeEntry" },
   "/finance/business-expense": { base: "businessExpense" },
   "/finance/vat-config": { base: "vatConfig" },
+  "/finance/vat-settlement": { base: "vatSettlement" },
   // Settings → Company (GET view, PUT edit).
   "/tenant-profile": { base: "settings" },
   "/tenant-settings": { base: "settings" },
@@ -280,7 +285,8 @@ export const permissionForRoute = (method: string, path: string): string | null 
   // they fell through to `.edit`, so the "Approve Leave/Loan/…" permission
   // shown on the Roles screen gated nothing.
   const isApprovalPath = /\/(manager-|hr-)?(approve|reject)(\/|$)/.test(path);
-  if (isApprovalPath && method.toUpperCase() === "PATCH" && group.approve) {
+  // Stock Transfer approves with POST — same rule for either verb.
+  if (isApprovalPath && ["PATCH", "POST"].includes(method.toUpperCase()) && group.approve) {
     return group.approve;
   }
 
@@ -294,7 +300,8 @@ export const permissionForRoute = (method: string, path: string): string | null 
 
   // Voiding a finance entry / reversing a manual journal undoes a posting,
   // so it needs the module's delete permission, not create.
-  if (method.toUpperCase() === "POST" && /\/(void|reverse)$/.test(path) && group.delete) {
+  // Disposing a quarantine lot writes the goods off for good — same rule.
+  if (method.toUpperCase() === "POST" && /\/(void|reverse|dispose)$/.test(path) && group.delete) {
     return group.delete;
   }
 

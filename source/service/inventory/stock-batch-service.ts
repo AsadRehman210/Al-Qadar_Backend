@@ -68,14 +68,18 @@ const consumeFefoBatches = async (
   scope: TenantScope,
   variantId: string,
   warehouseId: string,
-  qty: number
+  qty: number,
+  options: { skipExpired?: boolean } = {}
 ): Promise<number> => {
+  // Sales skip expired batches (they stay on hand for a write-off); a return
+  // to the supplier may take them.
   const batches = await StockBatchModel.find({
     variantId,
     warehouseId,
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     remainingQty: { $gt: 0 },
+    ...(options.skipExpired ? { $or: [{ expiryDate: null }, { expiryDate: { $gte: toDateOnly(new Date()) } }] } : {}),
   }).lean();
   const time = (d: unknown) => (d ? new Date(d as Date).getTime() : Number.POSITIVE_INFINITY);
   batches.sort(

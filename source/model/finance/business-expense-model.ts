@@ -11,6 +11,8 @@ export interface IBusinessExpenseModel extends Document {
   category?: string | null;
   description?: string | null;
   amount?: number | null;
+  /** Input VAT included in `amount` (reclaimable — posted to VAT Receivable). */
+  taxAmount?: number | null;
   currency?: string | null;
   bankAccountId?: mongoose.Types.ObjectId | null;
   expenseAccountId?: mongoose.Types.ObjectId | null;
@@ -19,6 +21,7 @@ export interface IBusinessExpenseModel extends Document {
   status?: "Posted" | "Voided" | null;
   voidedAt?: Date | null;
   voidedBy?: mongoose.Types.ObjectId | null;
+  voidReason?: string | null;
   voidJournalEntryId?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
@@ -33,6 +36,7 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
     category: { type: String, required: true },
     description: { type: String, default: null },
     amount: { type: Number, required: true },
+    taxAmount: { type: Number, default: 0 },
     currency: { type: String, default: "SAR" },
     bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", required: true },
     expenseAccountId: { type: Schema.Types.ObjectId, ref: "ChartOfAccount", required: true },
@@ -40,6 +44,7 @@ const businessExpenseSchema: Schema<IBusinessExpenseModel> = new Schema(
     status: { type: String, enum: ["Posted", "Voided"], default: "Posted" },
     voidedAt: { type: Date, default: null },
     voidedBy: { type: Schema.Types.ObjectId, default: null },
+    voidReason: { type: String, default: null },
     voidJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

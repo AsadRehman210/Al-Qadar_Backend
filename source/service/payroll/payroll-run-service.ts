@@ -3,6 +3,9 @@ import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
 import { PayrollRunModel, IPayrollRunModel, IPayrollLine } from "../../model/payroll/payroll-run-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { DepartmentModel } from "../../model/department/department-model";
+import { SalaryModel } from "../../model/salary/salary-model";
+import { invalid } from "../../utility/helper/input-guard";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { getSalaryForMonth } from "../salary/salary-service";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
@@ -26,6 +29,7 @@ import {
 } from "../loan/loan-service";
 import { payrollRunDto, payrollEmployeeHistoryDto } from "../../utility/dtos/payroll/payroll-run-dto";
 import { mapDbToDto, mapDbListToDtoList, mapLine } from "../../utility/mapper/payroll/payroll-run-mapper";
+import { payrollLineDto } from "../../utility/dtos/payroll/payroll-run-dto";
 import { lookupActorName } from "../../utility/helper/audit";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { postMultiLineJournal } from "../finance/journal-service";
@@ -66,7 +70,10 @@ type RunErrorCode =
   | "negative_net_pay"
   | "not_reversible"
   | "pf_already_withdrawn"
-  | "maker_checker";
+  | "maker_checker"
+  | "invalid_month"
+  | "invalid_override"
+  | "settled_exit";
 
 interface RunResult {
   errorCode: RunErrorCode;
@@ -111,6 +118,143 @@ const getPolicyForMonth = async (month: string, scope: TenantScope) => {
       .lean()) ||
     (await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean())
   );
+};
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** "YYYY-MM", and not a month that hasn't started yet. */
+const validMonth = (month: unknown): boolean =>
+  typeof month === "string" && MONTH_RE.test(month) && month <= todayCalendarDate().toISOString().slice(0, 7);
+
+/** Bonus / arrears / overtime hours typed by HR: absent, or a finite number >= 0. */
+const validOverride = (o: unknown): boolean => {
+  if (o === undefined || o === null) return true;
+  if (typeof o !== "object") return false;
+  return (["bonus", "arrears", "overtimeHours"] as const).every((k) => {
+    const v = (o as Record<string, unknown>)[k];
+    return v === undefined || v === null || (typeof v === "number" ? Number.isFinite(v) && v >= 0 : v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0);
+  });
+};
+
+const numOrUndef = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
+
+/**
+ * A completed exit whose full & final settlement already paid this month's
+ * salary (pendingSalaryDays > 0) — that person must not be paid again by a
+ * payroll run for the same month.
+ */
+const settledSalaryInSettlement = (
+  exit: { status?: string | null; lastWorkingDay?: Date | null; settlement?: { pendingSalaryDays?: number | null } | null } | null,
+  month: string
+): boolean =>
+  Boolean(
+    exit &&
+      exit.status === "Completed" &&
+      exit.lastWorkingDay &&
+      toCalendarDate(exit.lastWorkingDay).toISOString().slice(0, 7) === month &&
+      Number(exit.settlement?.pendingSalaryDays || 0) > 0
+  );
+
+/**
+ * Employees of this run whose completed settlement skipped this month's
+ * salary because this run existed — cancelling / reversing the run would
+ * leave them unpaid for the month.
+ */
+const employeesRelyingOnRun = async (run: IPayrollRunModel): Promise<boolean> => {
+  const ids = (run.employees || []).map((l) => l.employeeId).filter(Boolean);
+  if (!ids.length) return false;
+  const exits = await ExitModel.find({
+    employeeId: { $in: ids },
+    adminId: run.adminId,
+    merchantId: run.merchantId,
+    isDeleted: { $ne: true },
+    status: "Completed",
+  })
+    .select("lastWorkingDay settlement.pendingSalaryDays")
+    .lean();
+  return exits.some(
+    (e) =>
+      e.lastWorkingDay &&
+      toCalendarDate(e.lastWorkingDay).toISOString().slice(0, 7) === run.month &&
+      Number(e.settlement?.pendingSalaryDays || 0) === 0
+  );
+};
+
+type PolicyDoc = Awaited<ReturnType<typeof getPolicyForMonth>>;
+
+/**
+ * The attendance policy in effect on each day (a policy implemented in the
+ * middle of a month used to apply to the whole month). Days before the
+ * first policy use the earliest one.
+ */
+const loadPolicyPicker = async (to: Date, scope: TenantScope): Promise<(day: Date) => PolicyDoc> => {
+  const all = await AttendancePolicyModel.find({ ...inTenant(scope), implementedDate: { $lte: to } })
+    .sort({ implementedDate: 1 })
+    .lean();
+  const fallback = all.length ? null : await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean();
+  return (day: Date) => {
+    let picked: PolicyDoc = all.length ? all[0] : fallback;
+    const t = toCalendarDate(day).getTime();
+    for (const p of all) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
+    return picked;
+  };
+};
+
+export interface AbsenceCount {
+  absentDays: number;
+  unpaidLeaveDays: number;
+  halfDays: number;
+  /** Sum of (deducted day units / that day's salary calculation days) — multiply by monthly pay for the deduction. */
+  deductionFactor: number;
+}
+
+/**
+ * Deductible absence on the employee's working days in [from, until]:
+ *   no record ............ absent (unless that day's policy is "Always Present")
+ *   Absent ............... 1 day
+ *   Leave (unpaid type) .. 1 day;  paid leave .. 0
+ *   Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ * Shared by payroll and the final settlement.
+ */
+const countAbsence = async (
+  employee: Parameters<typeof isWorkingDay>[0],
+  employeeId: unknown,
+  from: Date,
+  until: Date,
+  scope: TenantScope,
+  policyOn: (day: Date) => PolicyDoc
+): Promise<AbsenceCount> => {
+  const out: AbsenceCount = { absentDays: 0, unpaidLeaveDays: 0, halfDays: 0, deductionFactor: 0 };
+  if (from > until) return out;
+  const records = await AttendanceModel.find({ employeeId, ...inTenant(scope), date: { $gte: from, $lte: until } }).lean();
+  const byDay = new Map(records.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
+  const holidays = await loadHolidayKeys(scope, from, until);
+  for (const day of eachDay(from, until)) {
+    if (!isWorkingDay(employee, day, holidays)) continue;
+    const policy = policyOn(day);
+    const perDay = 1 / (policy?.salaryCalculationDays || 30);
+    const rec = byDay.get(dateKey(day));
+    if (!rec) {
+      if (!policy?.rules?.alwaysPresent) {
+        out.absentDays += 1;
+        out.deductionFactor += perDay;
+      }
+      continue;
+    }
+    if (rec.status === "Absent") {
+      out.absentDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) {
+      out.unpaidLeaveDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Half-day") {
+      if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
+      if (rec.leaveId) out.unpaidLeaveDays += 0.5;
+      else out.halfDays += 1;
+      out.deductionFactor += perDay * 0.5;
+    }
+  }
+  return out;
 };
 
 const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
@@ -161,8 +305,10 @@ const computeLine = async (
   // Employment window inside the month.
   const exit = await ExitModel.findOne({ employeeId, ...inTenant(scope), status: { $ne: "Cancelled" } })
     .sort({ _id: -1 })
-    .select("lastWorkingDay")
+    .select("lastWorkingDay status settlement.pendingSalaryDays")
     .lean();
+  // Already paid for this month by the final settlement.
+  if (settledSalaryInSettlement(exit, month)) return null;
   const exitDay = exit?.lastWorkingDay ? toCalendarDate(exit.lastWorkingDay) : null;
   if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || "")) && !exitDay) return null;
   const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
@@ -173,11 +319,13 @@ const computeLine = async (
   const employedFactor = employedDays / daysInMonth;
 
   const salary = await getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
+  // No Salary record in effect for the month — left out (and reported as
+  // skipped) instead of a silent zero-pay line marked "Paid".
+  if (!salary.found) return null;
   const designation = employee?.designationId
     ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
     : null;
-  const policy = await getPolicyForMonth(month, scope);
-  const rules = policy?.rules || {};
+  const policyOn = await loadPolicyPicker(lastDay, scope);
 
   const prorate = (v: number) => r2((Number(v) || 0) * employedFactor);
   const basic = prorate(salary.basic);
@@ -195,63 +343,42 @@ const computeLine = async (
     ...inTenant(scope),
     date: { $gte: windowStart, $lte: windowEnd },
   }).lean();
-  const byDay = new Map(monthAttendance.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
 
-  // Absence over the working days already past (future days can't be absent).
+  // Absence over the working days already past (future days can't be
+  // absent), each day under the policy in effect that day.
   const today = todayCalendarDate();
   const countUntil = windowEnd < today ? windowEnd : today;
-  let absentDays = 0;
-  let unpaidLeaveDays = 0;
-  let halfDays = 0;
-  if (windowStart <= countUntil) {
-    const holidays = await loadHolidayKeys(scope, windowStart, countUntil);
-    for (const day of eachDay(windowStart, countUntil)) {
-      if (!isWorkingDay(employee, day, holidays)) continue;
-      const rec = byDay.get(dateKey(day));
-      if (!rec) {
-        // Under an "Always Present" policy attendance isn't marked, so a
-        // day without a record is a worked day — only an explicit Absent
-        // or unpaid leave record deducts.
-        if (!rules.alwaysPresent) absentDays += 1;
-        continue;
-      }
-      if (rec.status === "Absent") absentDays += 1;
-      else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) unpaidLeaveDays += 1;
-      else if (rec.status === "Half-day") {
-        if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
-        if (rec.leaveId) unpaidLeaveDays += 0.5;
-        else halfDays += 1;
-      }
-    }
-  }
+  const absence = await countAbsence(employee, employeeId, windowStart, countUntil, scope, policyOn);
+  const { absentDays, unpaidLeaveDays, halfDays } = absence;
+  const attendanceDeduction = r2(absence.deductionFactor * salary.basic);
 
-  const salaryCalculationDays = policy?.salaryCalculationDays || 30;
-  const dailyRate = salaryCalculationDays ? salary.basic / salaryCalculationDays : 0;
-  const attendanceDeduction = r2((absentDays + unpaidLeaveDays + halfDays * 0.5) * dailyRate);
-
-  // Late / early beyond grace. A manager-approved day is excused when the
-  // policy turns approval into a full day.
+  // Late / early beyond grace, at the rate of the policy in effect that day.
+  // A manager-approved day is excused when that policy turns approval into
+  // a full day.
   let lateMinutes = 0;
-  if (!rules.alwaysPresent) {
-    for (const rec of monthAttendance) {
-      // Only Present days: a Half-day is already deducted as half a day, so
-      // its short hours must not be charged again as early leave.
-      if (rec.leaveId || rec.status !== "Present") continue;
-      const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
-      const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
-      if (!lateExcused) lateMinutes += rec.lateMinutes || 0;
-      if (!earlyExcused) lateMinutes += rec.earlyLeaveMinutes || 0;
-    }
+  let lateDeduction = 0;
+  for (const rec of monthAttendance) {
+    // Only Present days: a Half-day is already deducted as half a day, so
+    // its short hours must not be charged again as early leave.
+    if (rec.leaveId || rec.status !== "Present") continue;
+    const rules = policyOn(toCalendarDate(rec.date as Date))?.rules || {};
+    if (rules.alwaysPresent) continue;
+    const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
+    const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
+    const minutes = (lateExcused ? 0 : rec.lateMinutes || 0) + (earlyExcused ? 0 : rec.earlyLeaveMinutes || 0);
+    lateMinutes += minutes;
+    lateDeduction += minutes * (rules.deductionPerMinute || 0);
   }
-  const lateDeduction = r2(lateMinutes * (rules.deductionPerMinute || 0));
+  lateDeduction = r2(lateDeduction);
 
   const overtimeRate = designation?.overtimeRate || 0;
+  const overtimeOverride = numOrUndef(override.overtimeHours);
   const overtimeHours =
-    override.overtimeHours ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
+    overtimeOverride ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
   const overtime = Math.round(overtimeHours * overtimeRate);
 
-  const bonus = override.bonus || 0;
-  const arrears = override.arrears || 0;
+  const bonus = Number(override.bonus) || 0;
+  const arrears = Number(override.arrears) || 0;
   const grossEarnings = r2(basic + hra + medical + transport + food + mobile + travel + otherAllowances + overtime + bonus + arrears);
   const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
 
@@ -300,12 +427,15 @@ const computeLine = async (
 
   const totalDeductions = r2(otherTotal + loanDeduction);
   const netPay = r2(grossEarnings - totalDeductions);
-  const employerCost = r2(grossEarnings + pfEmployer);
+  // What the month really costs the company: pay actually earned (absence
+  // and late deductions are not paid out — the journal books exactly this
+  // to salary expense) plus the employer's PF share.
+  const employerCost = r2(earned + pfEmployer);
 
   return {
     employeeId,
     basic, hra, medical, transport, food, mobile, travel, otherAllowances,
-    overtimeHours, overtimeRate, overtime, bonus, arrears,
+    overtimeHours, overtimeOverride: overtimeOverride ?? null, overtimeRate, overtime, bonus, arrears,
     grossEarnings,
     pfEmployee, pfEmployer, pfPercentage, pfEmployerMultiplier,
     incomeTax, insurance, loanDeduction, advance, attendanceDeduction, otherDeductions,
@@ -317,6 +447,10 @@ const computeLine = async (
     paymentStatus: "Pending",
     paymentDate: null,
     paymentRef: null,
+    departmentId: (employee.departmentId as mongoose.Types.ObjectId) || null,
+    bankName: salary.bank_name,
+    bankBranch: salary.branch_name,
+    bankAccountNo: salary.account_no,
   };
 };
 
@@ -349,6 +483,10 @@ const hasOverlappingRun = async (
 
 const create = async (data: CreateRunInput, scope: TenantScope, createdBy: string): Promise<RunResult> => {
   if (!data.employeeIds?.length) return { errorCode: "no_employees", result: null };
+  if (!validMonth(data.month)) return { errorCode: "invalid_month", result: null };
+  if (data.overrides && (typeof data.overrides !== "object" || !Object.values(data.overrides).every(validOverride))) {
+    return { errorCode: "invalid_override", result: null };
+  }
   if (await hasOverlappingRun(data.month, data.employeeIds, scope)) {
     return { errorCode: "duplicate_run", result: null };
   }
@@ -401,8 +539,20 @@ const recomputeLine = async (
   const run = await findRun(id, filter);
   if (!run) return { errorCode: "not_found", result: null };
   if (run.status !== "Draft") return { errorCode: "invalid_status", result: null };
+  if (!mongoose.Types.ObjectId.isValid(employeeId)) return { errorCode: "not_found", result: null };
+  if (!validOverride(override)) return { errorCode: "invalid_override", result: null };
+  const current = (run.employees || []).find((l) => String(l.employeeId) === employeeId);
+  if (!current) return { errorCode: "not_found", result: null };
 
-  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, override);
+  // Keep what HR already entered on this line — editing overtime used to
+  // wipe the bonus (and vice versa) because only the field just sent was
+  // passed to the recompute.
+  const merged: LineOverride = {
+    bonus: numOrUndef(override.bonus) ?? (current.bonus || 0),
+    arrears: numOrUndef(override.arrears) ?? (current.arrears || 0),
+    overtimeHours: numOrUndef(override.overtimeHours) ?? (current.overtimeOverride ?? undefined),
+  };
+  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, merged);
   if (!newLine) return { errorCode: "no_employees", result: null };
   const negative = await negativeNetNames([newLine]);
   if (negative.length) return { errorCode: "negative_net_pay", result: null, negativeEmployees: negative };
@@ -645,6 +795,7 @@ const reverse = async (
   if (!before) return { errorCode: "not_found", result: null };
   if (before.status !== "Paid") return { errorCode: "invalid_status", result: null };
   if (!before.postedJournal?.length) return { errorCode: "not_reversible", result: null };
+  if (await employeesRelyingOnRun(before)) return { errorCode: "settled_exit", result: null };
 
   const tenant = { adminId: before.adminId ? String(before.adminId) : null, merchantId: before.merchantId ? String(before.merchantId) : null };
   const month = before.month || "";
@@ -683,7 +834,8 @@ const reverse = async (
       tenant,
       createdBy: actorId,
       date: now,
-      memo: `Reversal of Payroll Run ${run.runNumber || ""} (${month})`,
+      memo: `Reversal of Payroll Run ${run.runNumber || ""} (${month})${reason ? ` — Reason: ${reason}` : ""}`,
+      reversalReason: reason || null,
       lines: (run.postedJournal || []).map((l) => ({ code: l.code || "", debit: l.credit || 0, credit: l.debit || 0 })),
     });
   } catch (err) {
@@ -721,6 +873,9 @@ const reverse = async (
 };
 
 const cancel = async (id: string, filter: Record<string, unknown>): Promise<RunResult> => {
+  const existing = await findRun(id, filter);
+  if (!existing) return { errorCode: "not_found", result: null };
+  if (await employeesRelyingOnRun(existing)) return { errorCode: "settled_exit", result: null };
   // Atomic so a cancel racing a markAsPaid can never overwrite "Paid" after
   // its journal has already posted.
   const claim = await claimTransition<IPayrollRunModel>(
@@ -756,7 +911,56 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<payroll
   if (!data) return null;
   const dto = mapDbToDto(data) as payrollRunDto & { approvedByName?: string | null };
   dto.approvedByName = dto.approvedBy ? await lookupActorName(String(dto.approvedBy)) : null;
+  await enrichLines(dto.employees || [], {
+    adminId: data.adminId ? String(data.adminId) : null,
+    merchantId: data.merchantId ? String(data.merchantId) : null,
+  });
   return dto;
+};
+
+/**
+ * Fills each line's employee name / code, department name and bank details
+ * on the server — the pages used to match lines against a client-side
+ * employee list capped at 1000. The department is the one saved on the line
+ * when it was computed (older lines: the employee's current one); bank
+ * details likewise fall back to the employee's current salary record.
+ */
+const enrichLines = async (lines: payrollLineDto[], scope: TenantScope): Promise<void> => {
+  const ids = lines.map((l) => l.employeeId).filter(Boolean) as string[];
+  if (!ids.length) return;
+  const employees = await EmployeeModel.find({ _id: { $in: ids }, ...inTenant(scope) })
+    .select("first_name last_name employeeCode departmentId")
+    .lean();
+  const empById = new Map(employees.map((e) => [String(e._id), e]));
+  const deptIds = new Set<string>();
+  for (const l of lines) {
+    const dept = l.departmentId || (empById.get(String(l.employeeId))?.departmentId ? String(empById.get(String(l.employeeId))!.departmentId) : null);
+    if (dept) deptIds.add(dept);
+  }
+  const departments = await DepartmentModel.find({ _id: { $in: [...deptIds] }, ...inTenant(scope) }).select("name").lean();
+  const deptName = new Map(departments.map((d) => [String(d._id), d.name || null]));
+  const missingBank = lines.filter((l) => !l.bankAccountNo).map((l) => l.employeeId);
+  const salaries = missingBank.length
+    ? await SalaryModel.find({ employeeId: { $in: missingBank }, ...inTenant(scope) })
+        .sort({ effective_from: -1, _id: -1 })
+        .select("employeeId bank_name branch_name account_no")
+        .lean()
+    : [];
+  const bankByEmp = new Map<string, (typeof salaries)[number]>();
+  for (const sRec of salaries) if (!bankByEmp.has(String(sRec.employeeId))) bankByEmp.set(String(sRec.employeeId), sRec);
+  for (const l of lines) {
+    const emp = empById.get(String(l.employeeId));
+    l.employeeName = emp ? `${emp.first_name || ""} ${emp.last_name || ""}`.trim() || null : null;
+    l.employeeCode = emp?.employeeCode || null;
+    if (!l.departmentId && emp?.departmentId) l.departmentId = String(emp.departmentId);
+    l.departmentName = l.departmentId ? deptName.get(l.departmentId) || null : null;
+    if (!l.bankAccountNo) {
+      const bank = bankByEmp.get(String(l.employeeId));
+      l.bankName = bank?.bank_name || null;
+      l.bankBranch = bank?.branch_name || null;
+      l.bankAccountNo = bank?.account_no || null;
+    }
+  }
 };
 
 // One employee's line across every real payroll run that included them —
@@ -773,7 +977,9 @@ const getByEmployee = async (
     // Draft (not yet submitted, numbers can still change) and Cancelled
     // (voided, never actually processed) aren't real salary history — only
     // runs that at least reached approval represent genuine paid/pending pay.
-    status: { $nin: ["Draft", "Cancelled"] },
+    // Reversed runs are undone (the month is usually run again) — listing
+    // them showed the same month twice.
+    status: { $in: REAL_RUN_STATUSES },
   }).sort({ month: -1 }).lean();
 
   const history: payrollEmployeeHistoryDto[] = [];
@@ -798,39 +1004,209 @@ export interface FlattenedPayrollLine {
   line: ReturnType<typeof mapLine>;
 }
 
-// Every employee's line across every real run, flattened and paginated —
-// backs the Salary module's "no employee filter picked" view. Runs
-// themselves are few (one per month), so building the flattened list in
-// memory and slicing it (same approach getExpiryBucketDetail/getStockView
-// already use for other derived-list endpoints) is simpler than a raw
-// Mongo $unwind pipeline and stays within the same bounds getByEmployee
-// already accepts for a single employee.
+// Runs that stand for real pay: submitted at least, and not cancelled or
+// reversed.
+const REAL_RUN_STATUSES = ["Pending Approval", "Approved", "Processing", "Paid"];
+
+export interface PayrollLineFilter {
+  fromMonth?: string;
+  toMonth?: string;
+  departmentId?: string;
+  employeeId?: string;
+  /** Only runs that were actually paid. */
+  paidOnly?: boolean;
+}
+
+const MONTH_ONLY = /^\d{4}-(0[1-9]|1[0-2])$/;
+const toObjectId = (id: string, label: string) => {
+  if (!mongoose.Types.ObjectId.isValid(id)) invalid(`${label} is not valid.`);
+  return new mongoose.Types.ObjectId(id);
+};
+
+/**
+ * Pipeline: one row per employee line of every real run in range, with the
+ * employee and the department the line belongs to (saved on the line,
+ * else the employee's current one).
+ */
+const linePipeline = (filter: Record<string, unknown>, opts: PayrollLineFilter): mongoose.PipelineStage[] => {
+  if (opts.fromMonth && !MONTH_ONLY.test(opts.fromMonth)) invalid("From month must be YYYY-MM.");
+  if (opts.toMonth && !MONTH_ONLY.test(opts.toMonth)) invalid("To month must be YYYY-MM.");
+  if (opts.fromMonth && opts.toMonth && opts.fromMonth > opts.toMonth) invalid("From month must be on or before To month.");
+  const month: Record<string, string> = {};
+  if (opts.fromMonth) month.$gte = opts.fromMonth;
+  if (opts.toMonth) month.$lte = opts.toMonth;
+  const stages: mongoose.PipelineStage[] = [
+    {
+      $match: {
+        ...toAggregateFilter({ ...filter }),
+        isDeleted: { $ne: true },
+        status: opts.paidOnly ? "Paid" : { $in: REAL_RUN_STATUSES },
+        ...(Object.keys(month).length ? { month } : {}),
+      },
+    },
+    { $unwind: "$employees" },
+  ];
+  if (opts.employeeId) stages.push({ $match: { "employees.employeeId": toObjectId(opts.employeeId, "Employee") } });
+  stages.push(
+    { $lookup: { from: "employee", localField: "employees.employeeId", foreignField: "_id", as: "emp" } },
+    { $addFields: { emp: { $arrayElemAt: ["$emp", 0] } } },
+    { $addFields: { lineDepartmentId: { $ifNull: ["$employees.departmentId", "$emp.departmentId"] } } }
+  );
+  if (opts.departmentId) stages.push({ $match: { lineDepartmentId: toObjectId(opts.departmentId, "Department") } });
+  return stages;
+};
+
+export interface FlattenedPayrollLine {
+  runId: string;
+  rowId: string;
+  runNumber: string | null;
+  month: string | null;
+  runStatus: string | null;
+  employeeId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  departmentId: string | null;
+  departmentName: string | null;
+  line: ReturnType<typeof mapLine>;
+}
+
+// Every employee's line across every real run, flattened, filtered and
+// paginated in the database (it used to load every run into memory).
 const getAllEmployeesHistory = async (
   filter: Record<string, unknown>,
   page: number,
-  limit: number
+  limit: number,
+  opts: PayrollLineFilter = {}
 ): Promise<{ totalCount: number; result: FlattenedPayrollLine[] }> => {
-  const runs = await PayrollRunModel.find({
-    ...filter,
-    isDeleted: { $ne: true },
-    status: { $nin: ["Draft", "Cancelled"] },
-  }).sort({ month: -1 }).lean();
-
-  const flattened: FlattenedPayrollLine[] = [];
-  for (const run of runs) {
-    for (const line of run.employees || []) {
-      if (!line.employeeId) continue;
-      flattened.push({
-        runId: `${String(run._id)}-${String(line.employeeId)}`,
-        month: run.month || null,
-        employeeId: String(line.employeeId),
-        line: mapLine(line),
-      });
-    }
-  }
-
   const startIndex = (page - 1) * limit;
-  return { totalCount: flattened.length, result: flattened.slice(startIndex, startIndex + limit) };
+  const [out] = await PayrollRunModel.aggregate([
+    ...linePipeline(filter, opts),
+    { $lookup: { from: "department", localField: "lineDepartmentId", foreignField: "_id", as: "dept" } },
+    { $sort: { month: -1, "emp.first_name": 1, _id: 1 } },
+    {
+      $facet: {
+        rows: [{ $skip: startIndex }, { $limit: limit }],
+        count: [{ $count: "n" }],
+      },
+    },
+  ]);
+  const rows = (out?.rows || []) as any[];
+  return {
+    totalCount: out?.count?.[0]?.n || 0,
+    result: rows.map((r) => ({
+      runId: String(r._id),
+      rowId: `${String(r._id)}-${String(r.employees.employeeId)}`,
+      runNumber: r.runNumber || null,
+      month: r.month || null,
+      runStatus: r.status || null,
+      employeeId: String(r.employees.employeeId),
+      employeeName: r.emp ? `${r.emp.first_name || ""} ${r.emp.last_name || ""}`.trim() || null : null,
+      employeeCode: r.emp?.employeeCode || null,
+      departmentId: r.lineDepartmentId ? String(r.lineDepartmentId) : null,
+      departmentName: r.dept?.[0]?.name || null,
+      line: mapLine(r.employees),
+    })),
+  };
+};
+
+// Totals of one group of payroll lines (employer cost = earned + employer
+// PF, the same rule as the mapper).
+const TOTALS_GROUP = {
+  lines: { $sum: 1 },
+  gross: { $sum: { $ifNull: ["$employees.grossEarnings", 0] } },
+  absenceLate: { $sum: { $add: [{ $ifNull: ["$employees.attendanceDeduction", 0] }, { $ifNull: ["$employees.lateDeduction", 0] }] } },
+  pfEmployee: { $sum: { $ifNull: ["$employees.pfEmployee", 0] } },
+  pfEmployer: { $sum: { $ifNull: ["$employees.pfEmployer", 0] } },
+  incomeTax: { $sum: { $ifNull: ["$employees.incomeTax", 0] } },
+  insurance: { $sum: { $ifNull: ["$employees.insurance", 0] } },
+  loanDeduction: { $sum: { $ifNull: ["$employees.loanDeduction", 0] } },
+  advance: { $sum: { $ifNull: ["$employees.advance", 0] } },
+  otherDeductions: { $sum: { $ifNull: ["$employees.otherDeductions", 0] } },
+  totalDeductions: { $sum: { $ifNull: ["$employees.totalDeductions", 0] } },
+  netPay: { $sum: { $ifNull: ["$employees.netPay", 0] } },
+};
+
+const finishTotals = (g: any) => {
+  const r = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100;
+  const earned = r(g.gross - g.absenceLate);
+  return {
+    lines: g.lines || 0,
+    gross: r(g.gross),
+    absenceLate: r(g.absenceLate),
+    earned,
+    pfEmployee: r(g.pfEmployee),
+    pfEmployer: r(g.pfEmployer),
+    incomeTax: r(g.incomeTax),
+    insurance: r(g.insurance),
+    loanDeduction: r(g.loanDeduction),
+    advance: r(g.advance),
+    otherDeductions: r(g.otherDeductions),
+    totalDeductions: r(g.totalDeductions),
+    netPay: r(g.netPay),
+    employerCost: r(earned + (Number(g.pfEmployer) || 0)),
+  };
+};
+
+/**
+ * Payroll reports for a month range: totals per month (cost trend), per
+ * department, per employee (year-to-date style statement, incl. tax and
+ * PF withheld) and the grand total.
+ */
+const getPeriodReport = async (filter: Record<string, unknown>, opts: PayrollLineFilter) => {
+  if (!opts.fromMonth || !opts.toMonth) invalid("Choose a from and to month.");
+  const [fy, fm] = opts.fromMonth!.split("-").map(Number);
+  const [ty, tm] = opts.toMonth!.split("-").map(Number);
+  if ((ty - fy) * 12 + (tm - fm) > 35) invalid("The range can be at most 36 months.");
+  const [out] = await PayrollRunModel.aggregate([
+    ...linePipeline(filter, opts),
+    {
+      $facet: {
+        byMonth: [{ $group: { _id: "$month", ...TOTALS_GROUP, employees: { $addToSet: "$employees.employeeId" } } }, { $sort: { _id: 1 } }],
+        byDepartment: [
+          { $group: { _id: "$lineDepartmentId", ...TOTALS_GROUP, employees: { $addToSet: "$employees.employeeId" } } },
+          { $lookup: { from: "department", localField: "_id", foreignField: "_id", as: "dept" } },
+        ],
+        byEmployee: [
+          {
+            $group: {
+              _id: "$employees.employeeId",
+              ...TOTALS_GROUP,
+              months: { $addToSet: "$month" },
+              first_name: { $first: "$emp.first_name" },
+              last_name: { $first: "$emp.last_name" },
+              employeeCode: { $first: "$emp.employeeCode" },
+            },
+          },
+          { $sort: { first_name: 1, last_name: 1 } },
+        ],
+        total: [{ $group: { _id: null, ...TOTALS_GROUP, employees: { $addToSet: "$employees.employeeId" } } }],
+      },
+    },
+  ]);
+  return {
+    fromMonth: opts.fromMonth,
+    toMonth: opts.toMonth,
+    paidOnly: Boolean(opts.paidOnly),
+    byMonth: (out?.byMonth || []).map((g: any) => ({ month: g._id, headcount: (g.employees || []).length, ...finishTotals(g) })),
+    byDepartment: (out?.byDepartment || [])
+      .map((g: any) => ({
+        departmentId: g._id ? String(g._id) : null,
+        departmentName: g.dept?.[0]?.name || null,
+        headcount: (g.employees || []).length,
+        ...finishTotals(g),
+      }))
+      .sort((a: any, b: any) => b.employerCost - a.employerCost),
+    byEmployee: (out?.byEmployee || []).map((g: any) => ({
+      employeeId: String(g._id),
+      employeeName: `${g.first_name || ""} ${g.last_name || ""}`.trim() || null,
+      employeeCode: g.employeeCode || null,
+      months: (g.months || []).length,
+      ...finishTotals(g),
+    })),
+    total: out?.total?.[0]
+      ? { headcount: (out.total[0].employees || []).length, ...finishTotals(out.total[0]) }
+      : { headcount: 0, ...finishTotals({}) },
+  };
 };
 
 interface PayrollRunSummary {
@@ -845,7 +1221,8 @@ interface PayrollRunSummary {
 const getSummary = async (filter: Record<string, unknown>): Promise<PayrollRunSummary> => {
   const base = { ...filter, isDeleted: { $ne: true } };
   const [totalRuns, pendingApproval, paidAgg] = await Promise.all([
-    PayrollRunModel.countDocuments(base),
+    // Cancelled and reversed runs are not real runs.
+    PayrollRunModel.countDocuments({ ...base, status: { $nin: ["Cancelled", "Reversed"] } }),
     PayrollRunModel.countDocuments({ ...base, status: "Pending Approval" }),
     PayrollRunModel.aggregate([
       { $match: { ...toAggregateFilter(base), status: "Paid" } },
@@ -883,6 +1260,9 @@ export {
   get,
   getByEmployee,
   getAllEmployeesHistory,
+  getPeriodReport,
   getPolicyForMonth,
+  loadPolicyPicker,
+  countAbsence,
   buildPayrollJournalLines,
 };

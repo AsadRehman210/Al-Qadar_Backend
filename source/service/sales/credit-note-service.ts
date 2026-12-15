@@ -1,3 +1,4 @@
+import { blockedByMakerChecker } from "../account/account-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -11,7 +12,7 @@ import { creditNoteDto } from "../../utility/dtos/sales/credit-note-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/credit-note-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
-import { releaseBatch } from "../inventory/stock-batch-service";
+import { releaseBatch, addStockBatch } from "../inventory/stock-batch-service";
 import { addLots } from "../inventory/quarantine-lot-service";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
@@ -92,6 +93,7 @@ interface CreditNoteResult {
     | "success"
     | "not_found"
     | "invalid_status"
+    | "maker_checker"
     | "invoice_not_found"
     | "customer_mismatch"
     | "exceeds_line_qty";
@@ -270,7 +272,8 @@ const create = async (
     taxPercent: data.taxPercent || 0,
     taxAmount,
     total,
-    currency: data.currency || (await getTenantCurrency(scope)),
+    // The ledger is single-currency: every document is in the business currency.
+    currency: await getTenantCurrency(scope),
     status: "Draft",
     notes: data.notes || null,
     stockApplied: false,
@@ -399,6 +402,15 @@ const updateStatus = async (
   if (!allowed.includes(status)) {
     return { errorCode: "invalid_status", result: null };
   }
+  // With maker-checker on, whoever created the note can't also approve or
+  // apply it.
+  if (
+    (status === "Approved" || status === "Applied") &&
+    status !== cn.status &&
+    (await blockedByMakerChecker(cn, cn.createdBy, actor))
+  ) {
+    return { errorCode: "maker_checker", result: null };
+  }
 
   const scope: TenantScope = {
     adminId: cn.adminId ? String(cn.adminId) : null,
@@ -435,6 +447,23 @@ const updateStatus = async (
         // warehouse total already went up.
         if (line.batchId) {
           await releaseBatch(String(line.batchId), line.qty);
+        } else {
+          // The sale took this qty from batches by FEFO without recording
+          // which, so the returned goods get a batch of their own (at the
+          // snapshotted cost) — otherwise batch totals stay below the
+          // warehouse total and expiry/batch reports miss the stock.
+          await addStockBatch(
+            {
+              variantId: String(line.variantId),
+              warehouseId: String(cn.warehouseId),
+              qty: Number(line.qty) || 0,
+              unitCost: Number(line.costPrice) || 0,
+              expiryDate: line.expiryDate ? new Date(line.expiryDate).toISOString() : undefined,
+              sourceType: "Credit Note",
+              sourceRef: cn.cnNumber || undefined,
+            },
+            scope
+          );
         }
       }
     } else if (shouldQuarantine && cn.warehouseId) {
@@ -492,7 +521,9 @@ const updateStatus = async (
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
-      date: toDateOnly(new Date()),
+      // Posted on the note's own date (never a future one), not the day it
+      // happened to be applied.
+      date: cn.date && new Date(cn.date) <= new Date() ? toDateOnly(cn.date) : toDateOnly(new Date()),
       memo: `Credit Note ${cn.cnNumber} — ${cn.reason || "return"}`,
       lines: [
         { accountId: String(revenueAccount._id), debit: cn.subtotal || 0, credit: 0 },

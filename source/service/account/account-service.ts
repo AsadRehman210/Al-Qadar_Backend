@@ -35,17 +35,41 @@ const getTenantThemeColor = async (scope: TenantScope): Promise<string> => {
 // HR settings live on the tenant owner account (Merchant, else Admin).
 const tenantOwnerId = (scope: TenantScope): string | null => scope.merchantId || scope.adminId || null;
 
-const getHrSettings = async (scope: TenantScope): Promise<{ hrMakerChecker: boolean }> => {
+export type LoanInterestMethod = "flat_total" | "flat_annual" | "reducing_balance";
+export const LOAN_INTEREST_METHODS: LoanInterestMethod[] = ["flat_total", "flat_annual", "reducing_balance"];
+
+export interface HrSettings {
+  hrMakerChecker: boolean;
+  loanInterestMethod: LoanInterestMethod;
+}
+
+const asLoanInterestMethod = (v: unknown): LoanInterestMethod =>
+  LOAN_INTEREST_METHODS.includes(v as LoanInterestMethod) ? (v as LoanInterestMethod) : "flat_total";
+
+const getHrSettings = async (scope: TenantScope): Promise<HrSettings> => {
   const ownerId = tenantOwnerId(scope);
-  if (!ownerId) return { hrMakerChecker: false };
-  const owner = await AccountModel.findById(ownerId).select("hrMakerChecker").lean();
-  return { hrMakerChecker: Boolean(owner?.hrMakerChecker) };
+  if (!ownerId) return { hrMakerChecker: false, loanInterestMethod: "flat_total" };
+  const owner = await AccountModel.findById(ownerId).select("hrMakerChecker loanInterestMethod").lean();
+  return {
+    hrMakerChecker: Boolean(owner?.hrMakerChecker),
+    loanInterestMethod: asLoanInterestMethod(owner?.loanInterestMethod),
+  };
 };
 
-const setHrSettings = async (scope: TenantScope, data: { hrMakerChecker?: boolean }): Promise<{ hrMakerChecker: boolean }> => {
+/** Returns "invalid_loan_interest_method" for an unknown method, else the saved settings. */
+const setHrSettings = async (
+  scope: TenantScope,
+  data: { hrMakerChecker?: boolean; loanInterestMethod?: string }
+): Promise<HrSettings | "invalid_loan_interest_method"> => {
   const ownerId = tenantOwnerId(scope);
-  if (ownerId && data.hrMakerChecker !== undefined) {
-    await AccountModel.updateOne({ _id: ownerId }, { $set: { hrMakerChecker: Boolean(data.hrMakerChecker) } });
+  const set: Record<string, unknown> = {};
+  if (data.hrMakerChecker !== undefined) set.hrMakerChecker = Boolean(data.hrMakerChecker);
+  if (data.loanInterestMethod !== undefined) {
+    if (!LOAN_INTEREST_METHODS.includes(data.loanInterestMethod as LoanInterestMethod)) return "invalid_loan_interest_method";
+    set.loanInterestMethod = data.loanInterestMethod;
+  }
+  if (ownerId && Object.keys(set).length) {
+    await AccountModel.updateOne({ _id: ownerId }, { $set: set });
   }
   return getHrSettings(scope);
 };

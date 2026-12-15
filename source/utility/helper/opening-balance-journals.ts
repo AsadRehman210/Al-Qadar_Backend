@@ -2,8 +2,23 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { createJournalEntry } from "../../service/finance/journal-service";
 import { ensureAccountsPayable, ensureAccountsReceivable } from "./finance-accounts";
 import { TenantScope } from "./tenant-scope";
+import { BankAccountModel } from "../../model/finance/bank-account-model";
+import { invalid } from "./input-guard";
 
-const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined) => {
+const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
+  // A chosen bank account posts to its own ledger account (same rule as
+  // invoice payments); otherwise Cash -> 1000, anything else -> 1010.
+  if (bankAccountId && method !== "Cash") {
+    const bank = await BankAccountModel.findOne({
+      _id: bankAccountId,
+      adminId: scope.adminId,
+      merchantId: scope.merchantId,
+      status: "Active",
+    }).lean();
+    const chart = bank?.chartAccountId ? await ChartOfAccountModel.findById(bank.chartAccountId).lean() : null;
+    if (!chart) invalid("The selected bank account was not found, is inactive, or has no ledger account.");
+    return chart!;
+  }
   const code = method === "Cash" ? "1000" : "1010";
   const account = await ChartOfAccountModel.findOne({
     adminId: scope.adminId,
@@ -102,10 +117,11 @@ export const postSupplierOpeningPayment = async (params: {
   partyName: string;
   amount: number;
   method?: string;
+  bankAccountId?: string | null;
   date: Date;
 }) => {
   const payable = await ensureAccountsPayable(params.scope, params.createdBy);
-  const cashOrBank = await getCashOrBankAccount(params.scope, params.method);
+  const cashOrBank = await getCashOrBankAccount(params.scope, params.method, params.bankAccountId);
   await createJournalEntry({
     tenant: params.scope,
     createdBy: params.createdBy,
@@ -125,10 +141,11 @@ export const postCustomerOpeningPayment = async (params: {
   partyName: string;
   amount: number;
   method?: string;
+  bankAccountId?: string | null;
   date: Date;
 }) => {
   const receivable = await ensureAccountsReceivable(params.scope, params.createdBy);
-  const cashOrBank = await getCashOrBankAccount(params.scope, params.method);
+  const cashOrBank = await getCashOrBankAccount(params.scope, params.method, params.bankAccountId);
   await createJournalEntry({
     tenant: params.scope,
     createdBy: params.createdBy,

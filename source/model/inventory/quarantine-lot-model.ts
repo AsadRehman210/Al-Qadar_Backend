@@ -1,6 +1,6 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 
-export type QuarantineLotStatus = "Open" | "Partial" | "Consumed";
+export type QuarantineLotStatus = "Open" | "Partial" | "Consumed" | "Disposed";
 
 export interface IQuarantineLotModel extends Document {
   lotNumber?: string | null;
@@ -21,6 +21,10 @@ export interface IQuarantineLotModel extends Document {
   expiryDate?: Date | null;
   currency?: string | null;
   productionOrderId?: mongoose.Types.ObjectId | null;
+  disposedQty?: number | null;
+  disposalReason?: string | null;
+  disposedAt?: Date | null;
+  disposedBy?: mongoose.Types.ObjectId | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdAt?: Date | null;
@@ -30,7 +34,7 @@ export interface IQuarantineLotModel extends Document {
 const quarantineLotSchema: Schema<IQuarantineLotModel> = new Schema(
   {
     lotNumber: { type: String, required: true },
-    status: { type: String, enum: ["Open", "Partial", "Consumed"], default: "Open" },
+    status: { type: String, enum: ["Open", "Partial", "Consumed", "Disposed"], default: "Open" },
     variantId: { type: Schema.Types.ObjectId, ref: "Variant", required: true },
     warehouseId: { type: Schema.Types.ObjectId, ref: "Warehouse", required: true },
     qty: { type: Number, required: true },
@@ -47,6 +51,10 @@ const quarantineLotSchema: Schema<IQuarantineLotModel> = new Schema(
     expiryDate: { type: Date, default: null },
     currency: { type: String, default: "SAR" },
     productionOrderId: { type: Schema.Types.ObjectId, ref: "ProductionOrder", default: null },
+    disposedQty: { type: Number, default: 0 },
+    disposalReason: { type: String, default: null },
+    disposedAt: { type: Date, default: null },
+    disposedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
   },

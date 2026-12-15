@@ -18,6 +18,8 @@ import {
   postDepreciation,
   postAppreciation,
   addPayment,
+  reversePayment,
+  voidAsset,
 } from "../../controller/asset/asset-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
@@ -46,6 +48,8 @@ assetRoute
   .post("/:id/dispose", verifyToken, canWrite, dispose)
   .post("/:id/post-depreciation", verifyToken, canWrite, postDepreciation)
   .post("/:id/post-appreciation", verifyToken, canWrite, postAppreciation)
-  .post("/:id/payments", verifyToken, canWrite, addPayment);
+  .post("/:id/payments", verifyToken, canWrite, addPayment)
+  .post("/:id/payments/:paymentId/reverse", verifyToken, canWrite, reversePayment)
+  .post("/:id/void", verifyToken, canWrite, voidAsset);
 
 export default assetRoute;

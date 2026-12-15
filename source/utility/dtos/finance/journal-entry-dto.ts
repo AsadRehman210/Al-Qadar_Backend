@@ -14,6 +14,7 @@ export interface journalEntryDto {
   isManual?: boolean;
   reversalOfId?: string | null;
   reversedById?: string | null;
+  reversalReason?: string | null;
   status?: string | null;
   lines: journalLineDto[];
   totalDebit: number;

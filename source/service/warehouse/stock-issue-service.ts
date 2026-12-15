@@ -1,5 +1,7 @@
 import { attachApproverNames } from "../../utility/helper/approver-names";
-import { transactional } from "../../utility/helper/transaction";
+import { transactional, inTransaction } from "../../utility/helper/transaction";
+import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { assertActiveVariants } from "./active-guard";
 import { nextCode } from "../../utility/helper/sequence";
 import { validateLines, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
 import { StockIssueModel } from "../../model/warehouse/stock-issue-model";
@@ -14,7 +16,7 @@ import { adjustStock } from "./stock-level-service";
 import { getAvailableByBatch, getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { consumeBatch, releaseBatch } from "../inventory/stock-batch-service";
 import { toDateOnly } from "../../utility/helper/date-only";
-import { createJournalEntry } from "../finance/journal-service";
+import { createJournalEntry, withReason } from "../finance/journal-service";
 import {
   ensureInventory,
   ensureInventoryLossExpense,
@@ -28,6 +30,9 @@ import {
 // is credited and a typed expense is debited.
 const ISSUE_TYPE_EXPENSE_ACCOUNT: Record<string, typeof ensureInventoryLossExpense> = {
   Damage: ensureInventoryLossExpense,
+  // Write-off of stock past its expiry date — the only way expired batches
+  // leave the books (sales and production skip them).
+  Expired: ensureInventoryLossExpense,
   "Internal Use": ensureInternalUseExpense,
   Sample: ensureSamplesExpense,
 };
@@ -195,6 +200,11 @@ const create = async (
   validateLines(data.items as any);
   notInFuture(data.date, "Issue date");
   await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), scope, "Product variant");
+  // Inactive warehouses/products may still be written off (that's how they
+  // get emptied), but internal use and samples need an active product.
+  if (!["Damage", "Expired", "Other"].includes(String(data.issueType || "Internal Use"))) {
+    await assertActiveVariants(scope, (data.items || []).map((i) => i.variantId));
+  }
   const warehouse = await WarehouseModel.findOne({
     _id: data.warehouseId,
     adminId: scope.adminId,
@@ -305,19 +315,48 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<stockIs
 const reverse = async (
   id: string,
   filter: Record<string, unknown>,
-  actor: string
+  actor: string,
+  reason: string
 ): Promise<StockIssueResult> => {
-  const issue = await StockIssueModel.findOne({ _id: id, ...filter });
-  if (!issue) {
+  const current = await StockIssueModel.findOne({ _id: id, ...filter }).lean();
+  if (!current) {
     return { errorCode: "not_found", result: null };
   }
-
-  const status = issue.status || "Issued";
-  if (status !== "Issued") {
+  if ((current.status || "Issued") !== "Issued") {
     return { errorCode: "invalid_status", result: null };
   }
+  if ((current.items || []).some((it: any) => !it.batchId)) {
+    return { errorCode: "missing_batch", result: null };
+  }
+  // Claim Issued -> Reversed in one conditional update so a double click
+  // can't put the stock back (and post the journal) twice.
+  const claim = await claimTransition<any>(StockIssueModel, { _id: id, ...filter }, ["Issued", null as any], {
+    status: "Reversed",
+    reversedAt: new Date(),
+    reversedBy: actor,
+    reversalReason: reason,
+  });
+  if (!claim.ok) {
+    return { errorCode: claim.reason === "not_found" ? "not_found" : "invalid_status", result: null };
+  }
+  let result: StockIssueResult | null = null;
+  try {
+    result = await reverseClaimed(claim.doc, id, actor, reason);
+    return result;
+  } finally {
+    if ((!result || result.errorCode !== "success") && !inTransaction()) {
+      await releaseTransition(StockIssueModel, claim.doc._id, {
+        status: "Issued",
+        reversedAt: null,
+        reversedBy: null,
+        reversalReason: null,
+      });
+    }
+  }
+};
 
-  const items = issue.items || [];
+const reverseClaimed = async (issue: any, id: string, actor: string, reason: string): Promise<StockIssueResult> => {
+  const items: any[] = issue.items || [];
   if (items.some((it) => !it.batchId)) {
     return { errorCode: "missing_batch", result: null };
   }
@@ -361,7 +400,8 @@ const reverse = async (
       tenant: scope,
       createdBy: actor,
       date: toDateOnly(new Date()),
-      memo: `Stock Issue ${issueNo} — reverse`,
+      memo: withReason(`Stock Issue ${issueNo} — reverse`, reason),
+      reversalReason: reason,
       lines: [
         { accountId: String(inventoryAccount._id), debit: issuedValue, credit: 0 },
         { accountId: String(expenseAccount._id), debit: 0, credit: issuedValue },
@@ -372,6 +412,7 @@ const reverse = async (
   issue.status = "Reversed";
   issue.reversedAt = new Date();
   issue.reversedBy = actor as any;
+  issue.reversalReason = reason;
   await issue.save();
 
   await populateAll(issue);

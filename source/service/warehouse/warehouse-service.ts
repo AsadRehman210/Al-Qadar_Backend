@@ -6,6 +6,8 @@ import { warehouseDto } from "../../utility/dtos/warehouse/warehouse-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/warehouse-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { hasWarehouseStock } from "./stock-level-service";
+import { warehouseInUse } from "../inventory/reference-guard";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface WarehouseListOptions {
   search?: string;
@@ -171,6 +173,12 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const hasStock = await hasWarehouseStock(scope, id);
   if (hasStock) {
     return { errorCode: "has_stock", result: null };
+  }
+  // Stock history and documents still point at this warehouse — deleting it
+  // would leave them with a blank location. Inactive hides it from new entries.
+  const usedIn = await warehouseInUse(id, { adminId: warehouse.adminId ?? null, merchantId: warehouse.merchantId ?? null });
+  if (usedIn) {
+    invalid(`This warehouse is used on a ${usedIn} and can't be deleted. Set it to Inactive instead.`);
   }
   await WarehouseModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(warehouse) };

@@ -4,6 +4,7 @@ import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { requireReason } from "../../service/finance/journal-service";
 
 const getAll = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -51,4 +52,22 @@ const get = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { getAll, get };
+// Write off the rest of a not-for-sale lot (scrapped / destroyed) with a reason.
+const dispose = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await quarantineLotService.dispose(req.params.id, requireReason(req.body?.reason), filter, user.id);
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_QUARANTINE_LOT_NOT_EXIST, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "insufficient") {
+      return res.json(error(Messages.MSG_QUARANTINE_NOTHING_TO_DISPOSE, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { getAll, get, dispose };

@@ -60,6 +60,7 @@ const mapDbToDto = (dbModel: IProductionOrderModel): productionOrderDto => {
     id: dbModel._id ? String(dbModel._id) : "",
     orderNumber: dbModel.orderNumber || null,
     status: dbModel.status || null,
+    reversalReason: dbModel.reversalReason || null,
     // User date: new docs use completedDate; legacy used scheduledDate.
     // finishedAt: new docs; legacy stamped the finish time into completedDate while scheduledDate held the form date.
     completedDate: formatDateOnly((dbModel as any).scheduledDate ?? dbModel.completedDate),

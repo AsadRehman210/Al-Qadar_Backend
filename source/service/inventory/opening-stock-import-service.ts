@@ -18,7 +18,7 @@ export interface OpeningStockRowInput {
   qty?: unknown;
   unitCost?: unknown;
   expiryDate?: unknown;
-  /** Unique supplier identity (no supplier code in the system). Required. */
+  /** Supplier phone. Optional — blank rows go to the "Opening Stock" supplier. */
   supplierPhone?: unknown;
 }
 
@@ -172,7 +172,6 @@ const normalizeRows = (rows: OpeningStockRowInput[]): { normalized: NormalizedRo
     const rowErrors: string[] = [];
     if (!sku) rowErrors.push("sku is required.");
     if (!warehouseCode) rowErrors.push("warehouseCode is required.");
-    if (!supplierPhone) rowErrors.push("supplierPhone is required.");
     if (!Number.isFinite(qty) || qty <= 0) rowErrors.push("qty must be a number greater than zero.");
     if (!Number.isFinite(unitCost) || unitCost < 0) rowErrors.push("unitCost must be a number zero or greater.");
     if (expiryRaw !== "" && expiryRaw !== null && expiryRaw !== undefined && expiryDate === "") {
@@ -196,6 +195,36 @@ const normalizeRows = (rows: OpeningStockRowInput[]): { normalized: NormalizedRo
   });
 
   return { normalized, errors };
+};
+
+// Placeholder supplier for opening stock with no real supplier behind it.
+// Found by its fixed phone, created once per tenant.
+const OPENING_SUPPLIER_PHONE = "OPENING-STOCK";
+let openingSupplierCache: Map<string, string> | null = null;
+const getOpeningStockSupplier = async (scope: TenantScope, actor: string): Promise<string> => {
+  const key = `${scope.adminId}|${scope.merchantId}`;
+  openingSupplierCache = openingSupplierCache || new Map();
+  const cached = openingSupplierCache.get(key);
+  if (cached && (await SupplierModel.exists({ _id: cached }))) return cached;
+  const existing = await SupplierModel.findOne({ ...tenantQuery(scope), phone: OPENING_SUPPLIER_PHONE }).select("_id").lean();
+  const id = existing
+    ? String(existing._id)
+    : String(
+        (
+          await SupplierModel.create({
+            name: "Opening Stock",
+            phone: OPENING_SUPPLIER_PHONE,
+            supplierType: "Opening Stock",
+            status: "Active",
+            openingBalance: 0,
+            adminId: scope.adminId,
+            merchantId: scope.merchantId,
+            createdBy: actor,
+          })
+        )._id
+      );
+  openingSupplierCache.set(key, id);
+  return id;
 };
 
 const resolveSupplierByPhone = (
@@ -353,6 +382,8 @@ const importRows = async (
     }
   }
   for (const row of normalized) {
+    // No phone = goods already owned at go-live, booked to the "Opening Stock" supplier.
+    if (!row.supplierPhone) continue;
     const digits = phoneDigits(row.supplierPhone);
     if (!digits || !supplierByDigits.has(digits)) {
       lookupErrors.push({
@@ -393,7 +424,9 @@ const importRows = async (
         errors: [{ row: row.excelRow, message: `SKU "${row.sku}" has no linked product.` }],
       };
     }
-    const supplier = resolveSupplierByPhone(supplierByDigits, supplierCache, row.supplierPhone);
+    const supplier = row.supplierPhone
+      ? resolveSupplierByPhone(supplierByDigits, supplierCache, row.supplierPhone)
+      : { id: await getOpeningStockSupplier(scope, actor), error: undefined };
     if (!supplier.id) {
       return {
         errorCode: "invalid",
@@ -420,7 +453,10 @@ const importRows = async (
   // After an unlock the import can run again (e.g. for a new warehouse), but
   // an item already brought in as opening stock in a warehouse must not be
   // imported there twice — that doubled its stock and value.
-  const earlier = await PurchaseInvoiceModel.find({ ...tenantQuery(scope), notes: OPENING_NOTES })
+  const earlier = await PurchaseInvoiceModel.find({
+    ...tenantQuery(scope),
+    $or: [{ isOpeningStock: true }, { notes: OPENING_NOTES }],
+  })
     .select("warehouseId products.variantId")
     .lean();
   const alreadyImported = new Set<string>();
@@ -492,6 +528,7 @@ const importRows = async (
         errors: [{ row: first.excelRow, message: "Could not receive the opening purchase invoice." }],
       };
     }
+    await PurchaseInvoiceModel.updateOne({ _id: invoiceId }, { $set: { isOpeningStock: true } });
     await settleOpeningInvoice(invoiceId, scope, actor, invoiceDate);
     invoiceCount += 1;
   }

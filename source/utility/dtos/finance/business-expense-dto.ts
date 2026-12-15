@@ -4,6 +4,7 @@ export interface businessExpenseDto {
   category?: string | null;
   description?: string | null;
   amount: number;
+  taxAmount: number;
   currency?: string | null;
   bankAccountId?: string | null;
   bankAccountName?: string | null;
@@ -13,6 +14,7 @@ export interface businessExpenseDto {
   journalEntryId?: string | null;
   status?: string | null;
   voidedAt?: Date | null;
+  voidReason?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

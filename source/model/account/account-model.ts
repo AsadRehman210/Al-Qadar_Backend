@@ -41,6 +41,7 @@ export interface IAccountModel extends Document {
    * or special payment can't approve it or mark it paid.
    */
   hrMakerChecker?: boolean | null;
+  loanInterestMethod?: "flat_total" | "flat_annual" | "reducing_balance" | null;
   // Optional tenant brand color (hex) — set only via Super Admin's Create
   // Admin form. null means "use the platform default" (#3643AB). A Merchant
   // never sets this directly; it inherits its parent Admin's value (see
@@ -74,6 +75,12 @@ export interface IAccountModel extends Document {
   crNumber?: string | null;
   // Settings → Financial: month (1-12) the fiscal year starts on (day 1).
   fiscalYearStartMonth?: number | null;
+  // Settings → Financial: the company's time zone (IANA name). Every journal
+  // is booked on the company's own calendar day, not the server's UTC day.
+  timezone?: string | null;
+  // Settings → Financial: books closed up to (and including) this date —
+  // nothing can be posted on or before it.
+  booksLockedUntil?: Date | null;
   // Settings → Notifications: which daily alerts run, and where emails go.
   notificationSettings?: INotificationSettings | null;
   createdAt?: Date | null;
@@ -155,6 +162,15 @@ const accountSchema: Schema<IAccountModel> = new Schema(
       type: Boolean,
       default: false,
     },
+    // Tenant loan policy: how interestPercent turns into interest.
+    //  flat_total       — interestPercent of the amount, once, for the whole loan
+    //  flat_annual      — interestPercent per year, on the full amount, for the tenure
+    //  reducing_balance — interestPercent per year on the outstanding balance (amortised EMI)
+    loanInterestMethod: {
+      type: String,
+      enum: ["flat_total", "flat_annual", "reducing_balance"],
+      default: "flat_total",
+    },
     themeColor: {
       type: String,
       default: null,
@@ -209,6 +225,8 @@ const accountSchema: Schema<IAccountModel> = new Schema(
     legalName: { type: String, default: null },
     crNumber: { type: String, default: null },
     fiscalYearStartMonth: { type: Number, default: 1, min: 1, max: 12 },
+    timezone: { type: String, default: null },
+    booksLockedUntil: { type: Date, default: null },
     notificationSettings: {
       type: new Schema(
         {

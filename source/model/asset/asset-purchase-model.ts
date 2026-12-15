@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type AssetPurchaseStatus = "Draft" | "Posted";
+export type AssetPurchaseStatus = "Draft" | "Posted" | "Voided";
 export type AssetPurchasePaymentStatus = "Pending" | "Partial" | "Cleared";
 
 export interface IAssetPurchaseLine {
@@ -23,6 +23,11 @@ export interface IAssetPurchasePayment {
   method?: string | null;
   reference?: string | null;
   bankAccountId?: mongoose.Types.ObjectId | null;
+  _id?: mongoose.Types.ObjectId;
+  journalEntryId?: mongoose.Types.ObjectId | null;
+  reversedAt?: Date | null;
+  reverseReason?: string | null;
+  reverseJournalEntryId?: mongoose.Types.ObjectId | null;
 }
 
 export interface IAssetPurchaseModel extends Document {
@@ -36,6 +41,9 @@ export interface IAssetPurchaseModel extends Document {
   taxRecoverable?: boolean | null;
   total?: number | null;
   status?: AssetPurchaseStatus | null;
+  voidedAt?: Date | null;
+  voidReason?: string | null;
+  voidJournalEntryId?: mongoose.Types.ObjectId | null;
   posted?: boolean | null;
   paymentStatus?: AssetPurchasePaymentStatus | null;
   paymentHistory?: IAssetPurchasePayment[];
@@ -78,8 +86,12 @@ const paymentSchema = new Schema<IAssetPurchasePayment>(
     method: { type: String, default: null },
     reference: { type: String, default: null },
     bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    reversedAt: { type: Date, default: null },
+    reverseReason: { type: String, default: null },
+    reverseJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
   },
-  { _id: false }
+  { _id: true }
 );
 
 const assetPurchaseSchema: Schema<IAssetPurchaseModel> = new Schema(
@@ -93,7 +105,10 @@ const assetPurchaseSchema: Schema<IAssetPurchaseModel> = new Schema(
     taxAmount: { type: Number, default: 0 },
     taxRecoverable: { type: Boolean, default: true },
     total: { type: Number, default: 0 },
-    status: { type: String, enum: ["Draft", "Posted"], default: "Draft" },
+    status: { type: String, enum: ["Draft", "Posted", "Voided"], default: "Draft" },
+    voidedAt: { type: Date, default: null },
+    voidReason: { type: String, default: null },
+    voidJournalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     posted: { type: Boolean, default: false },
     paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared"], default: "Pending" },
     paymentHistory: { type: [paymentSchema], default: [] },

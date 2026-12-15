@@ -9,6 +9,7 @@ import {
   reject,
   markPaid,
   cancel,
+  reverse,
 } from "../../controller/payroll/special-payment-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
@@ -28,6 +29,7 @@ specialPaymentRoute
   .patch("/:id/approve", verifyToken, canWrite, approve)
   .patch("/:id/reject", verifyToken, canWrite, reject)
   .patch("/:id/mark-paid", verifyToken, canWrite, markPaid)
-  .patch("/:id/cancel", verifyToken, canWrite, cancel);
+  .patch("/:id/cancel", verifyToken, canWrite, cancel)
+  .patch("/:id/reverse", verifyToken, canWrite, reverse);
 
 export default specialPaymentRoute;

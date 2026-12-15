@@ -14,7 +14,25 @@ interface CreateAttendancePolicyInput {
   rules?: IAttendancePolicyRules;
 }
 
-type AttendancePolicyErrorCode = "success" | "not_found" | "is_historical" | "invalid_implemented_date";
+type AttendancePolicyErrorCode = "success" | "not_found" | "is_historical" | "invalid_implemented_date" | "invalid_rules";
+
+/**
+ * Salary calculation days must be 1–31 and every numeric rule 0 or more —
+ * a negative deduction per minute (or grace) turned lateness into extra pay,
+ * and 0 / negative days broke the daily rate.
+ */
+const invalidPolicyNumbers = (data: Partial<CreateAttendancePolicyInput>): boolean => {
+  if (data.salaryCalculationDays !== undefined && data.salaryCalculationDays !== null) {
+    const d = Number(data.salaryCalculationDays);
+    if (!Number.isFinite(d) || d < 1 || d > 31) return true;
+  }
+  const rules = (data.rules || {}) as Record<string, unknown>;
+  return ["lateGraceMinutes", "earlyGraceMinutes", "deductionPerMinute"].some((k) => {
+    const v = rules[k];
+    if (v === undefined || v === null || v === "") return false;
+    return !Number.isFinite(Number(v)) || Number(v) < 0;
+  });
+};
 
 interface AttendancePolicyResult {
   errorCode: AttendancePolicyErrorCode;
@@ -29,6 +47,8 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AttendancePolicyResult> => {
+  if (invalidPolicyNumbers(data)) return { errorCode: "invalid_rules", result: null };
+  if (!moment(data.implementedDate).isValid()) return { errorCode: "invalid_implemented_date", result: null };
   const current = await AttendancePolicyModel.findOne({
     adminId: scope.adminId,
     merchantId: scope.merchantId,
@@ -84,6 +104,7 @@ const update = async (
   data: Partial<CreateAttendancePolicyInput>,
   filter: Record<string, unknown>
 ): Promise<AttendancePolicyResult> => {
+  if (invalidPolicyNumbers(data)) return { errorCode: "invalid_rules", result: null };
   const existing = await AttendancePolicyModel.findOne({ _id: id, ...filter })
     .select("endDate implementedDate adminId merchantId")
     .lean();

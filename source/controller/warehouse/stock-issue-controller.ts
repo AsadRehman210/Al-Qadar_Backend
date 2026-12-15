@@ -1,3 +1,4 @@
+import { requireReason } from "../../service/finance/journal-service";
 import { Request, Response } from "express";
 import * as stockIssueService from "../../service/warehouse/stock-issue-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
@@ -77,7 +78,7 @@ const reverse = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await stockIssueService.reverse(req.params.id, filter, user.id);
+    const result = await stockIssueService.reverse(req.params.id, filter, user.id, requireReason(req.body?.reason));
 
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_STOCK_ISSUE_NOT_EXIST, Enums.ErrorCode.not_exist));

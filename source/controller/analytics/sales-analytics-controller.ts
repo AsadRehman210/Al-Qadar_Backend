@@ -44,6 +44,32 @@ const getTopProducts = async (req: Request, res: Response): Promise<Response> =>
   }
 };
 
+const getPurchaseReport = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as { adminId?: string; merchantId?: string; fromDate?: string; toDate?: string; page?: string; limit?: string; groupBy?: string };
+    const filter = buildScopeFilter(user, query);
+    const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
+    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
+    const result = await salesAnalyticsService.getPurchaseReport(filter, page, limit, {
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      groupBy: query.groupBy,
+    });
+    return res.json(
+      success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, {
+        result: result.result,
+        totals: result.totals,
+        total_records: result.totalCount,
+        total_pages: Math.ceil(result.totalCount / limit) || 1,
+        page_number: page,
+      })
+    );
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const getTopProductsPaginated = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -76,4 +102,4 @@ const getBusinessSummary = async (req: Request, res: Response): Promise<Response
   }
 };
 
-export { getBusinessSummary };
+export { getBusinessSummary, getPurchaseReport };

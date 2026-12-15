@@ -16,8 +16,20 @@ const errorMessageFor = (errorCode: string, negativeEmployees?: string[]): { mes
       return { message: Messages.MSG_PAYROLL_NOT_REVERSIBLE, code: Enums.ErrorCode.failed };
     case "pf_already_withdrawn":
       return { message: Messages.MSG_PAYROLL_PF_WITHDRAWN, code: Enums.ErrorCode.failed };
+    case "invalid_month":
+      return { message: "Choose a valid payroll month (YYYY-MM) that has already started.", code: Enums.ErrorCode.failed };
+    case "invalid_override":
+      return { message: "Bonus, arrears and overtime hours must be numbers of 0 or more.", code: Enums.ErrorCode.failed };
+    case "settled_exit":
+      return {
+        message: "This run can't be cancelled or reversed: an employee's final settlement already relied on it for this month's salary.",
+        code: Enums.ErrorCode.failed,
+      };
     case "no_employees":
-      return { message: "Select at least one employee for this payroll run.", code: Enums.ErrorCode.failed };
+      return {
+        message: "No payable employee in this selection (each needs a salary in effect and employment during the month).",
+        code: Enums.ErrorCode.failed,
+      };
     case "duplicate_run":
       return { message: Messages.MSG_PAYROLL_DUPLICATE_RUN, code: Enums.ErrorCode.failed };
     case "maker_checker":
@@ -125,15 +137,42 @@ const getByEmployee = async (req: Request, res: Response): Promise<Response> => 
 const getAllEmployeesHistory = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string };
-    const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
-    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
+    const query = req.query as {
+      page?: string; limit?: string; adminId?: string; merchantId?: string;
+      fromMonth?: string; toMonth?: string; departmentId?: string; employeeId?: string;
+    };
+    const page = !query.page || isNaN(Number(query.page)) ? 1 : Math.max(1, Number(query.page));
+    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Math.min(500, Math.max(1, Number(query.limit)));
     const filter = buildScopeFilter(user, query);
-    const result = await payrollRunService.getAllEmployeesHistory(filter, page, limit);
+    const result = await payrollRunService.getAllEmployeesHistory(filter, page, limit, {
+      fromMonth: query.fromMonth || undefined,
+      toMonth: query.toMonth || undefined,
+      departmentId: query.departmentId || undefined,
+      employeeId: query.employeeId || undefined,
+    });
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+const getPeriodReport = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const query = req.query as {
+      adminId?: string; merchantId?: string; fromMonth?: string; toMonth?: string; departmentId?: string; paidOnly?: string;
+    };
+    const filter = buildScopeFilter(user, query);
+    const result = await payrollRunService.getPeriodReport(filter, {
+      fromMonth: query.fromMonth || undefined,
+      toMonth: query.toMonth || undefined,
+      departmentId: query.departmentId || undefined,
+      paidOnly: query.paidOnly === "true" || query.paidOnly === "1",
+    });
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
@@ -264,4 +303,4 @@ const cancel = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { create, getAll, getSummary, get, getByEmployee, getAllEmployeesHistory, recomputeLine, submitForApproval, approve, reject, process_ as process, markAsPaid, reverse, cancel };
+export { create, getAll, getSummary, get, getByEmployee, getAllEmployeesHistory, getPeriodReport, recomputeLine, submitForApproval, approve, reject, process_ as process, markAsPaid, reverse, cancel };

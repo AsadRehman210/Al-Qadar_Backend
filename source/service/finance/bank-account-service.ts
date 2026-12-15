@@ -1,3 +1,4 @@
+import { nextCode } from "../../utility/helper/sequence";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
 import { positive, nonNegative, notInFuture, assertInTenant, invalid } from "../../utility/helper/input-guard";
@@ -42,7 +43,15 @@ const create = async (
   createdBy: string
 ): Promise<BankAccountResult> => {
   nonNegative(data.openingBalance, "Opening balance");
-  const code = `BK${String(Date.now()).slice(-8)}`;
+  // An opening balance needs 3000 Retained Earnings as its other side — it
+  // used to be saved with no journal at all when that account was missing.
+  const retainedEarnings = data.openingBalance
+    ? await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "3000" }).lean()
+    : null;
+  if (data.openingBalance && !retainedEarnings) invalid("Chart of Accounts is missing 3000 Retained Earnings for this tenant.");
+  // Sequential per-tenant code under the Bank (1010) series — "BK" + a
+  // timestamp could collide and sat outside the 1xxx asset range.
+  const code = await nextCode({ model: ChartOfAccountModel, field: "code", prefix: "1010-", pad: 2, scope });
   const chartAccount = await ChartOfAccountModel.create({
     code,
     name: data.name,
@@ -71,14 +80,6 @@ const create = async (
   });
 
   if (data.openingBalance) {
-    // Retained Earnings (seed code "3000") is the contra side for an opening
-    // balance — every tenant has it via seedDefaultChartOfAccounts, so this
-    // always resolves in practice.
-    const retainedEarnings = await ChartOfAccountModel.findOne({
-      adminId: scope.adminId,
-      merchantId: scope.merchantId,
-      code: "3000",
-    }).lean();
     if (retainedEarnings) {
       await createJournalEntry({
         tenant: scope,

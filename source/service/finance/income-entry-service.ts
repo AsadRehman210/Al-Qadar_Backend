@@ -129,7 +129,7 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<incomeE
  * Voids a posted entry: posts the exact opposite journal (dated today) and
  * marks the record Voided. The original and its journal stay on record.
  */
-const voidEntry = async (id: string, filter: Record<string, unknown>, actor: string): Promise<IncomeEntryResult> => {
+const voidEntry = async (id: string, filter: Record<string, unknown>, actor: string, reason: string): Promise<IncomeEntryResult> => {
   const entry = await IncomeEntryModel.findOne({ _id: id, ...filter });
   if (!entry) return { errorCode: "not_found", result: null };
   if (entry.status === "Voided") invalid("This entry is already voided.");
@@ -143,11 +143,13 @@ const voidEntry = async (id: string, filter: Record<string, unknown>, actor: str
     scope,
     actor,
     new Date(),
-    `Void — ${entry.description || (entry as any).source || "Income entry"}`
+    `Void — ${entry.description || (entry as any).source || "Income entry"}`,
+    reason
   );
   entry.status = "Voided";
   entry.voidedAt = new Date();
   entry.voidedBy = actor as any;
+  entry.voidReason = reason;
   entry.voidJournalEntryId = reversal._id as any;
   await entry.save();
   await entry.populate("bankAccountId", "name");

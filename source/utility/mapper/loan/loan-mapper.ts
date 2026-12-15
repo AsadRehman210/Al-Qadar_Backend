@@ -15,6 +15,7 @@ const mapDbToDto = (dbModel: ILoanModel): loanDto => {
     loanPurpose: dbModel.loanPurpose || null,
     loanAmount: dbModel.loanAmount ?? null,
     interestPercent: dbModel.interestPercent ?? null,
+    interestMethod: dbModel.interestMethod || "flat_total",
     numberOfInstallments: dbModel.numberOfInstallments ?? null,
     monthlyDeduction: dbModel.monthlyDeduction ?? null,
     appliedVia: dbModel.appliedVia || null,

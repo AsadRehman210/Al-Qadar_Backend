@@ -1,5 +1,6 @@
 import { transactional } from "../../utility/helper/transaction";
-import { assertInTenant, nonNegative } from "../../utility/helper/input-guard";
+import { assertInTenant, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { variantInUse } from "./reference-guard";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { ProductModel } from "../../model/inventory/product-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -174,6 +175,34 @@ const update = async (
     }
   }
 
+  const current = await VariantModel.findOne({ _id: id, ...filter }).lean();
+  if (!current) {
+    return { errorCode: "not_found", result: null };
+  }
+  const scope: TenantScope = {
+    adminId: current.adminId ? String(current.adminId) : null,
+    merchantId: current.merchantId ? String(current.merchantId) : null,
+  };
+  if (data.productId !== undefined && String(data.productId) !== String(current.productId)) {
+    await assertInTenant(ProductModel, data.productId, scope, "Product");
+  }
+  // Cost price is the weighted average of what is on the shelf, and the
+  // Inventory account holds exactly that value. Typing a new number while
+  // stock exists would make every later sale post the wrong COGS, so it is
+  // locked until the stock is gone (purchases/production keep it updated).
+  if (data.costPrice !== undefined) {
+    const nextCost = Number(data.costPrice) || 0;
+    const prevCost = Number(current.costPrice) || 0;
+    if (Math.round(nextCost * 100) !== Math.round(prevCost * 100)) {
+      const onHand = await getStockByVariant(scope, id);
+      if (onHand > 0) {
+        invalid(
+          `Cost price can't be changed while ${onHand} unit(s) are in stock — it is the average cost of that stock and is kept up to date by purchases and production.`
+        );
+      }
+    }
+  }
+
   const updatePayload: Record<string, unknown> = {};
   if (data.productId !== undefined) updatePayload.productId = data.productId;
   if (data.variantName !== undefined) updatePayload.variantName = data.variantName;
@@ -256,6 +285,11 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   // even if current qty is 0.
   if (await variantsHaveStockHistory([id], filter)) {
     return { errorCode: "has_stock_history", result: null };
+  }
+  // A variant named on any document (even a draft) keeps its lines readable.
+  const usedIn = await variantInUse(id, { adminId: deleted.adminId ?? null, merchantId: deleted.merchantId ?? null });
+  if (usedIn) {
+    invalid(`This variant is used on a ${usedIn} and can't be deleted. Set its product to Inactive instead.`);
   }
 
   await VariantModel.deleteOne({ _id: id });

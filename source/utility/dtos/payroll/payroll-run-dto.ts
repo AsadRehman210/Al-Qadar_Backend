@@ -9,6 +9,7 @@ export interface payrollLineDto {
   travel?: number | null;
   otherAllowances?: number | null;
   overtimeHours?: number | null;
+  overtimeOverride?: number | null;
   overtimeRate?: number | null;
   overtime?: number | null;
   bonus?: number | null;
@@ -34,6 +35,14 @@ export interface payrollLineDto {
   totalDeductions?: number | null;
   netPay?: number | null;
   employerCost?: number | null;
+  earnedGross?: number | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  employeeName?: string | null;
+  employeeCode?: string | null;
+  bankName?: string | null;
+  bankBranch?: string | null;
+  bankAccountNo?: string | null;
   paymentStatus?: string | null;
   paymentDate?: Date | null;
   paymentRef?: string | null;
@@ -54,12 +63,14 @@ export interface payrollRunDto {
   id: string;
   runNumber?: string | null;
   month?: string | null;
+  monthInProgress?: boolean;
   status?: string | null;
   employees?: payrollLineDto[];
   totalGross?: number | null;
   totalDeductions?: number | null;
   totalNet?: number | null;
   totalEmployerCost?: number | null;
+  totalEarned?: number | null;
   notes?: string | null;
   approvedBy?: string | null;
   approvedOn?: Date | null;

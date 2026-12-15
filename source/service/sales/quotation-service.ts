@@ -1,4 +1,5 @@
 import { getTenantCurrency } from "../account/account-service";
+import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { assertInTenant, assertAllInTenant, validateLines, notInPast, percent } from "../../utility/helper/input-guard";
@@ -124,8 +125,10 @@ const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: Te
   percent(data.taxPercent, "Tax %");
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
+  await assertActiveWarehouses(scope, [data.warehouseId]);
   if (data.lines) {
     await assertAllInTenant(VariantModel, data.lines.map((l) => l.variantId), scope, "Product variant");
+    await assertActiveVariants(scope, data.lines.map((l) => l.variantId));
     await assertAllInTenant(StockBatchModel, data.lines.map((l) => l.batchId), scope, "Stock batch");
   }
 };
@@ -151,7 +154,8 @@ const create = async (
     taxAmount,
     taxRecoverable: data.taxRecoverable !== false,
     total,
-    currency: data.currency || (await getTenantCurrency(scope)),
+    // The ledger is single-currency: every document is in the business currency.
+    currency: await getTenantCurrency(scope),
     status: "Draft",
     notes: data.notes || null,
     adminId: scope.adminId,
@@ -236,6 +240,11 @@ const updateStatus = async (
   }
   if (quotation.status === "Converted") {
     return { errorCode: "already_converted", result: null };
+  }
+  // "Converted" is only set by actually creating the sale invoice (it used
+  // to be settable by hand, leaving a "converted" quote with no invoice).
+  if (!["Draft", "Sent", "Accepted", "Rejected", "Expired"].includes(String(status))) {
+    return { errorCode: "invalid_status", result: null };
   }
   quotation.status = status as any;
   await quotation.save();

@@ -21,6 +21,7 @@ export interface stockIssueDto {
   notes?: string | null;
   issuedBy?: string | null;
   reversedAt?: Date | null;
+  reversalReason?: string | null;
   reversedBy?: string | null;
   items?: stockIssueItemDto[];
   createdBy?: string | null;

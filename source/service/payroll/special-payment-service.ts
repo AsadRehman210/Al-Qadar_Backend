@@ -4,11 +4,11 @@ import { SpecialPaymentModel, ISpecialPaymentModel } from "../../model/payroll/s
 import { SpecialPaymentTypeModel } from "../../model/payroll/special-payment-type-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { SalaryModel } from "../../model/salary/salary-model";
-import { grossOf } from "../salary/salary-service";
+import { grossOf, getSalaryForMonth } from "../salary/salary-service";
 import { specialPaymentDto } from "../../utility/dtos/payroll/special-payment-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/payroll/special-payment-mapper";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
-import { postAutoJournal } from "../finance/journal-service";
+import { postMultiLineJournal } from "../finance/journal-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { blockedByMakerChecker } from "../account/account-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
@@ -28,9 +28,11 @@ interface CreateSpecialPaymentInput {
   employeeId?: string;
   customEmployeeIds?: string[];
   notes?: string;
+  /** Optional salary month (YYYY-MM) the payment is for. */
+  period?: string;
 }
 
-type SpErrorCode = "success" | "not_found" | "invalid_type" | "no_employees" | "invalid_status" | "maker_checker";
+type SpErrorCode = "success" | "not_found" | "invalid_type" | "no_employees" | "invalid_status" | "maker_checker" | "invalid_period";
 
 interface SpResult {
   errorCode: SpErrorCode;
@@ -48,7 +50,10 @@ const findPayment = async (id: string, filter: Record<string, unknown>): Promise
 
 // basic + the same allowance set Salary tracks, matching how gross pay is
 // computed everywhere else this session (Payroll Run does the same sum).
-const resolveGross = async (employeeId: mongoose.Types.ObjectId, scope: TenantScope): Promise<{ basic: number; gross: number }> => {
+const resolveGross = async (
+  employeeId: mongoose.Types.ObjectId,
+  scope: TenantScope
+): Promise<{ basic: number; gross: number; taxPercent: number }> => {
   // The record in effect TODAY (latest effective_from on/before now; ties
   // broken by newest _id) — sorting on effective_from alone picked an
   // arbitrary record on ties and could pick a not-yet-effective raise.
@@ -60,13 +65,40 @@ const resolveGross = async (employeeId: mongoose.Types.ObjectId, scope: TenantSc
   })
     .sort({ effective_from: -1, _id: -1 })
     .lean();
-  return { basic: Number(salary?.basic_salary) || 0, gross: grossOf(salary) };
+  return { basic: Number(salary?.basic_salary) || 0, gross: grossOf(salary), taxPercent: Number(salary?.tax_percentage) || 0 };
 };
 
 const resolveAmount = (amountMode: string, amountValue: number, basic: number, gross: number): number => {
   if (amountMode === "pct_basic") return Math.round((basic * amountValue) / 100);
   if (amountMode === "pct_gross") return Math.round((gross * amountValue) / 100);
   return amountValue;
+};
+
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+const currentMonth = (): string => new Date().toISOString().slice(0, 7);
+
+/** "" / undefined -> null (no period); a valid, not-future YYYY-MM -> itself; anything else -> "invalid". */
+const parsePeriod = (period: unknown): string | null | "invalid" => {
+  if (period === undefined || period === null || period === "") return null;
+  if (typeof period !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return "invalid";
+  return period > currentMonth() ? "invalid" : period;
+};
+
+/**
+ * Salary used for one employee's amount and tax: the given period's salary
+ * (days-weighted, as payroll uses it) when a period is set and a salary
+ * existed then, else today's salary.
+ */
+const salaryBasis = async (
+  employeeId: mongoose.Types.ObjectId,
+  scope: TenantScope,
+  period: string | null
+): Promise<{ basic: number; gross: number; taxPercent: number }> => {
+  if (period) {
+    const s = await getSalaryForMonth(employeeId, period, scope);
+    if (s.found) return { basic: s.basic, gross: s.gross, taxPercent: s.tax_percentage };
+  }
+  return resolveGross(employeeId, scope);
 };
 
 const create = async (
@@ -76,6 +108,9 @@ const create = async (
 ): Promise<SpResult> => {
   const type = await SpecialPaymentTypeModel.findOne({ _id: data.typeId, ...inTenant(scope) }).lean();
   if (!type) return { errorCode: "invalid_type", result: null };
+  const period = parsePeriod(data.period);
+  if (period === "invalid") return { errorCode: "invalid_period", result: null };
+  const taxMode = type.taxMode === "fixed_pct" || type.taxMode === "salary_pct" ? type.taxMode : "none";
 
   // Probation employees are already drawing salary and are eligible for
   // special payments too — only genuinely inactive statuses are excluded.
@@ -111,11 +146,17 @@ const create = async (
 
   const lines = [];
   let totalAmount = 0;
+  let totalTax = 0;
   for (const employeeId of employeeIds) {
-    const { basic, gross } = await resolveGross(employeeId, scope);
+    const { basic, gross, taxPercent } = await salaryBasis(employeeId, scope, period);
     const amount = resolveAmount(type.amountMode || "fixed", type.amountValue || 0, basic, gross);
-    totalAmount += amount;
-    lines.push({ employeeId, amount, paymentStatus: "Pending" as const });
+    // Tax withheld per the type's rule: a fixed %, or the employee's own
+    // Salary tax % (the same % payroll withholds on salary).
+    const rate = taxMode === "fixed_pct" ? Number(type.taxPercent) || 0 : taxMode === "salary_pct" ? taxPercent : 0;
+    const taxAmount = r2((amount * rate) / 100);
+    totalAmount = r2(totalAmount + amount);
+    totalTax = r2(totalTax + taxAmount);
+    lines.push({ employeeId, amount, taxAmount, netAmount: r2(amount - taxAmount), paymentStatus: "Pending" as const });
   }
 
   const payment = await SpecialPaymentModel.create({
@@ -127,6 +168,11 @@ const create = async (
     customEmployeeIds: data.target === "custom" ? employeeIds : [],
     employees: lines,
     totalAmount,
+    totalTax,
+    totalNet: r2(totalAmount - totalTax),
+    period,
+    taxMode,
+    taxPercent: taxMode === "fixed_pct" ? Number(type.taxPercent) || 0 : 0,
     status: "Draft",
     notes: data.notes || null,
     adminId: scope.adminId,
@@ -168,6 +214,17 @@ const reject = async (id: string, filter: Record<string, unknown>, reason?: stri
   return { errorCode: "success", result: mapDbToDto(payment) };
 };
 
+/** Gross / tax / net of a payment (older payments have no tax: net = gross). */
+const journalLines = (payment: ISpecialPaymentModel): { code: string; debit?: number; credit?: number }[] => {
+  const gross = r2(payment.totalAmount || 0);
+  const tax = r2(payment.totalTax || 0);
+  return [
+    { code: "5000", debit: gross },
+    { code: "2150", credit: tax },
+    { code: "1010", credit: r2(gross - tax) },
+  ];
+};
+
 const markPaid = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<SpResult> => {
   const before = await findPayment(id, filter);
   if (!before) return { errorCode: "not_found", result: null };
@@ -187,15 +244,13 @@ const markPaid = async (id: string, filter: Record<string, unknown>, actorId: st
   // a degenerate Dr 0 / Cr 0 journal entry.
   if (payment.totalAmount && payment.totalAmount > 0) {
     try {
-      await postAutoJournal({
+      // Dr 5000 gross / Cr 2150 tax withheld / Cr 1010 net paid.
+      await postMultiLineJournal({
         tenant: { adminId: payment.adminId ? String(payment.adminId) : null, merchantId: payment.merchantId ? String(payment.merchantId) : null },
         createdBy: actorId,
         date: new Date(),
-        debitAccountCode: "5000",
-        creditAccountCode: "1010",
-        amount: payment.totalAmount || 0,
-        ref: payment.title || "",
-        source: "Special Payment",
+        memo: `Special Payment — ${payment.title || ""}${payment.period ? ` (${payment.period})` : ""}`,
+        lines: journalLines(payment),
       });
     } catch (err) {
       // Manual undo only without a transaction (inside one, the rollback undoes it).
@@ -205,6 +260,44 @@ const markPaid = async (id: string, filter: Record<string, unknown>, actorId: st
   }
 
   payment.employees = (payment.employees || []).map((e) => ({ ...e, paymentStatus: "Paid" as const }));
+  await payment.save();
+  return { errorCode: "success", result: mapDbToDto(payment) };
+};
+
+/**
+ * Undo a Paid special payment: posts the mirror of its journal
+ * (Dr 1010 Bank, Dr 2150 Tax / Cr 5000 Salaries) — previously a mistake could only be
+ * fixed with a hand-written journal.
+ */
+const reverse = async (id: string, filter: Record<string, unknown>, actorId: string, reason: string): Promise<SpResult> => {
+  const now = new Date();
+  const claim = await claimTransition<ISpecialPaymentModel>(
+    SpecialPaymentModel,
+    { _id: id, ...filter, isDeleted: { $ne: true } },
+    ["Paid"],
+    { status: "Reversed", reversedOn: now, reversedBy: new mongoose.Types.ObjectId(actorId), reversalReason: reason }
+  );
+  if (!claim.ok) return { errorCode: claim.reason, result: null };
+  const payment = claim.doc;
+  if (payment.totalAmount && payment.totalAmount > 0) {
+    try {
+      // Mirror of the payment entry, with the reason on it.
+      await postMultiLineJournal({
+        tenant: { adminId: payment.adminId ? String(payment.adminId) : null, merchantId: payment.merchantId ? String(payment.merchantId) : null },
+        createdBy: actorId,
+        date: now,
+        memo: `Reversal of Special Payment — ${payment.title || ""} — Reason: ${reason}`,
+        lines: journalLines(payment).map((l) => ({ code: l.code, debit: l.credit || 0, credit: l.debit || 0 })),
+        reversalReason: reason,
+      });
+    } catch (err) {
+      if (!inTransaction()) {
+        await releaseTransition(SpecialPaymentModel, payment._id, { status: "Paid", reversedOn: null, reversedBy: null, reversalReason: null });
+      }
+      throw err;
+    }
+  }
+  payment.employees = (payment.employees || []).map((e) => ({ ...e, paymentStatus: "Reversed" as const }));
   await payment.save();
   return { errorCode: "success", result: mapDbToDto(payment) };
 };
@@ -295,6 +388,7 @@ const approveTx = transactional(approve);
 const rejectTx = transactional(reject);
 const markPaidTx = transactional(markPaid);
 const cancelTx = transactional(cancel);
+const reverseTx = transactional(reverse);
 
 export {
   createTx as create,
@@ -303,6 +397,7 @@ export {
   rejectTx as reject,
   markPaidTx as markPaid,
   cancelTx as cancel,
+  reverseTx as reverse,
   getAll,
   getSummary,
   get,
