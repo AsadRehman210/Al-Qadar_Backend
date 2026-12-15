@@ -4,6 +4,7 @@ import { stockBatchDto } from "../../utility/dtos/inventory/stock-batch-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/stock-batch-mapper";
 import { buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly } from "../../utility/helper/date-only";
+import { invalid } from "../../utility/helper/input-guard";
 import { getAvailableByBatch } from "../sales/stock-reservation";
 
 const POPULATE: [string, string][] = [
@@ -48,12 +49,20 @@ const addStockBatch = async (data: AddStockBatchInput, scope: TenantScope): Prom
 // Called alongside adjustStock() when a Sale Invoice line that picked a
 // specific batch gets Delivered — mirrors adjustStock's warehouse-level
 // decrement, but at the batch level, so FEFO availability stays accurate
-// for the next sale. Floored at 0 rather than going negative if something
-// oversold past what findBatchShortages caught.
+// for the next sale. Taking more than the batch holds is refused: clamping it
+// to 0 in silence left the batch record, the stock level and the books
+// disagreeing about what was on the shelf.
 const consumeBatch = async (batchId: string, qty: number): Promise<void> => {
   const batch = await StockBatchModel.findById(batchId);
   if (!batch) return;
-  batch.remainingQty = Math.max(0, (Number(batch.remainingQty) || 0) - (Number(qty) || 0));
+  const take = Number(qty) || 0;
+  const have = Number(batch.remainingQty) || 0;
+  if (take > have + 1e-6) {
+    invalid(
+      `Batch ${batch.batchNo || batch._id} only has ${have} left but ${take} was asked for. Refresh and pick another batch.`
+    );
+  }
+  batch.remainingQty = Math.max(0, have - take);
   await batch.save();
 };
 

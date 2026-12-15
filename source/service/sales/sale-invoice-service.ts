@@ -736,7 +736,7 @@ const getReceivables = async (
     Object.assign(customerQuery, buildSearchCondition(options.search, ["name", "phone"]));
   }
   const customers = await CustomerModel.find(customerQuery)
-    .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
+    .select("name openingBalance openingBalanceDate openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
   // One lookup per tenant, not one per opening-balance row.
@@ -759,7 +759,7 @@ const getReceivables = async (
       invoiceNumber: "Opening balance",
       customerId: String(c._id),
       customerName: c.name || null,
-      date: formatDateOnly(c.createdAt),
+      date: formatDateOnly((c as any).openingBalanceDate || c.createdAt),
       balanceDue: remaining,
       refundDue: 0,
       currency: await currencyFor(c.adminId, c.merchantId),

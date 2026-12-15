@@ -35,6 +35,8 @@ export interface ISupplierModel extends Document {
   branchCode?: string | null;
   swift?: string | null;
   openingBalance?: number | null;
+  // The day the opening balance is owed from — what receivable/payable aging counts from.
+  openingBalanceDate?: Date | null;
   // Cash settled against openingBalance without a purchase invoice.
   openingPaymentHistory?: IOpeningPaymentEntry[] | null;
   status?: string | null;
@@ -73,6 +75,7 @@ const supplierSchema: Schema<ISupplierModel> = new Schema(
     branchCode: { type: String, default: null },
     swift: { type: String, default: null },
     openingBalance: { type: Number, default: 0 },
+    openingBalanceDate: { type: Date, default: null },
     openingPaymentHistory: [
       {
         date: { type: Date, default: null },

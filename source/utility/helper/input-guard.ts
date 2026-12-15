@@ -171,3 +171,13 @@ export const validateDateRange = (fromDate?: unknown, toDate?: unknown): { fromD
   if (from && to && from > to) invalid("From date can't be after To date.");
   return { fromDate: from, toDate: to };
 };
+
+/** An optional calendar date that may not lie in the future; null when blank. */
+export const optionalPastDate = (value: unknown, label: string): Date | null => {
+  if (value === undefined || value === null || value === "") return null;
+  const day = toCalendarDate(value as string | Date);
+  if (Number.isNaN(day.getTime())) invalid(`${label} is not a valid date.`);
+  // one day of slack so a company ahead of UTC can still enter its own today
+  if (day.getTime() > todayCalendarDate().getTime() + 86400000) invalid(`${label} can't be in the future.`);
+  return day;
+};

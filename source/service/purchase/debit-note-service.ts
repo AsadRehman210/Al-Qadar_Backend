@@ -180,12 +180,20 @@ const priceFromInvoice = async (
     .select("_id variantId")
     .lean();
   return input.map((line) => {
-    const src = (invoice.products || []).find((p: any) => lineKey(p.variantId) === lineKey(line.variantId));
-    if (!src) invalid("A returned line is not on the original purchase invoice.");
+    // Same item twice at different prices: the return is priced at their
+    // quantity-weighted average, not at whichever line came first.
+    const matches = (invoice.products || []).filter((p: any) => lineKey(p.variantId) === lineKey(line.variantId));
+    if (!matches.length) invalid("A returned line is not on the original purchase invoice.");
+    const src = matches[0];
+    const boughtQty = matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0), 0);
+    const avgPrice =
+      boughtQty > 0
+        ? Math.round((matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0) * (Number(p.price) || 0), 0) / boughtQty) * 10000) / 10000
+        : Number(src.price) || 0;
     const batch = batches.find((b) => String(b.variantId) === String(line.variantId));
     return {
       ...line,
-      price: Number(src.price) || 0,
+      price: avgPrice,
       unit: src.unit || line.unit,
       productName: src.productName || line.productName,
       expiryDate: src.expiryDate || null,

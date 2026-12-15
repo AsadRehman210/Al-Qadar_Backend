@@ -1,3 +1,4 @@
+import { formatDateOnly } from "../../helper/date-only";
 import { customerDto } from "../../dtos/sales/customer-dto";
 import { ICustomerModel } from "../../../model/sales/customer-model";
 import { sumOpeningPayments } from "../../helper/customer-balance";
@@ -25,6 +26,7 @@ const mapDbToDto = (
     taxNumber: dbModel.taxNumber || null,
     registrationNumber: dbModel.registrationNumber || null,
     openingBalance,
+    openingBalanceDate: formatDateOnly((dbModel as any).openingBalanceDate),
     openingBalancePaid,
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
     creditLimit: dbModel.creditLimit ?? 0,

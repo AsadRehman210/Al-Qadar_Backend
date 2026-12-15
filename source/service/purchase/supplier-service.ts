@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { positive, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
@@ -99,9 +99,11 @@ const create = async (
   }
 
   const openingBalance = money(data.openingBalance);
+  const openingBalanceDate = openingBalance > 0 ? optionalPastDate((data as any).openingBalanceDate, "Opening balance date") : null;
   const supplier = await SupplierModel.create({
     ...data,
     openingBalance,
+    openingBalanceDate,
     openingPaymentHistory: [],
     licenseExpiryDate: data.licenseExpiryDate ? toDateOnly(data.licenseExpiryDate) : null,
     adminId: scope.adminId,
@@ -512,6 +514,9 @@ const update = async (
       openingDelta = next - current;
     }
     patch = { ...patch, openingBalance: next };
+  }
+  if ((data as any).openingBalanceDate !== undefined) {
+    patch = { ...patch, openingBalanceDate: optionalPastDate((data as any).openingBalanceDate, "Opening balance date") } as typeof patch;
   }
 
   const updateData = {

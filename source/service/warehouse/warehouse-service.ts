@@ -1,6 +1,7 @@
 import { transactional } from "../../utility/helper/transaction";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockLevelModel } from "../../model/warehouse/stock-level-model";
+import { nextCode } from "../../utility/helper/sequence";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { warehouseDto } from "../../utility/dtos/warehouse/warehouse-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/warehouse-mapper";
@@ -29,18 +30,11 @@ interface WarehouseResult {
   result: warehouseDto | null;
 }
 
-// Tenant-scoped, gap-safe: based on the highest existing numeric suffix for
-// this adminId/merchantId, not a plain count — a warehouse can be deleted
-// (see deleteByID below), so a count-based scheme could regenerate a code
-// that collides with one still in use.
-const generateWarehouseCode = async (scope: TenantScope): Promise<string> => {
-  const last = await WarehouseModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId })
-    .sort({ code: -1 })
-    .select("code")
-    .lean();
-  const lastNum = last?.code ? parseInt(last.code.replace(/\D/g, ""), 10) || 0 : 0;
-  return `WH-${String(lastNum + 1).padStart(4, "0")}`;
-};
+// Atomic per-tenant counter (same as every other document number): two
+// warehouses created at the same moment can no longer read the same "last
+// code" and both take the next one.
+const generateWarehouseCode = (scope: TenantScope): Promise<string> =>
+  nextCode({ model: WarehouseModel, field: "code", prefix: "WH-", pad: 4, scope });
 
 const create = async (
   data: CreateWarehouseInput,

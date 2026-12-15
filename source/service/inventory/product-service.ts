@@ -165,6 +165,11 @@ const createBulk = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<productDto[]> => {
+  // Every category in the file must belong to this company — the single
+  // create path checks it, the bulk one did not.
+  for (const categoryId of new Set(rows.map((r) => String(r.categoryId)))) {
+    await assertInTenant(CategoryModel, categoryId, scope, "Category");
+  }
   const docs = await ProductModel.insertMany(
     rows.map((row) => ({
       productName: row.productName,
