@@ -30,6 +30,7 @@ interface CreateJournalEntryInput {
   memo?: string;
   lines: JournalLineInput[];
   isManual?: boolean;
+  isClosing?: boolean;
   reversalOfId?: string | null;
   /** Why this entry reverses / voids / cancels something (shown with the entry). */
   reversalReason?: string | null;
@@ -190,6 +191,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
     memo: input.memo || null,
     status: "Posted",
     isManual: Boolean(input.isManual),
+    isClosing: Boolean(input.isClosing),
     reversalOfId: input.reversalOfId || null,
     reversalReason: input.reversalReason || null,
     lines: input.lines.map((line) => ({
@@ -212,6 +214,7 @@ const createJournalEntry = async (input: CreateJournalEntryInput) =>
       source: input.memo || "Manual Journal Entry",
       currency,
       journalEntryId: journal._id,
+      isClosing: Boolean(input.isClosing),
       adminId: input.tenant.adminId,
       merchantId: input.tenant.merchantId,
     }))
@@ -407,6 +410,9 @@ const postReversal = async (
       memo: withReason(memo, reason),
       reversalOfId: String(original!._id),
       reversalReason: reason || null,
+      // Undoing a closing entry is itself a closing-type entry, so the reports
+      // treat the pair the same way.
+      isClosing: Boolean(original!.isClosing),
       lines: (original!.lines || []).map((l) => ({
         accountId: String(l.accountId),
         debit: Number(l.credit) || 0,

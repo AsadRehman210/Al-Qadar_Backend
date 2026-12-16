@@ -9,6 +9,8 @@ export interface ILedgerLineModel extends Document {
   source?: string | null;
   currency?: string | null;
   journalEntryId?: mongoose.Types.ObjectId | null;
+  // Year-end closing entry: reports leave these lines out except where noted.
+  isClosing?: boolean | null;
   adminId?: mongoose.Types.ObjectId | null;
   merchantId?: mongoose.Types.ObjectId | null;
   createdAt?: Date | null;
@@ -28,6 +30,7 @@ const ledgerLineSchema: Schema<ILedgerLineModel> = new Schema(
     source: { type: String, required: false },
     currency: { type: String, default: "SAR" },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    isClosing: { type: Boolean, default: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
   },
