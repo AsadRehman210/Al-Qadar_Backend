@@ -8,6 +8,8 @@ import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
 import { positive } from "../../utility/helper/input-guard";
 import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
+import { listOpenAssetSaleReceivables } from "../asset/asset-sale-receivable";
+import { asOfEnd, upTo } from "../../utility/helper/as-of";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -75,10 +77,14 @@ const getCashOrBankAccount = async (scope: TenantScope, method: string | undefin
 // Draft/Approved haven't posted their journal entry yet, and Voided never
 // will. Bulk version powers getAll (one query for a whole page); the single-
 // invoice callers below just read the one entry back out of the same map.
-const getCreditedAmounts = async (invoiceIds: string[]): Promise<Map<string, number>> => {
+const getCreditedAmounts = async (invoiceIds: string[], asOf: Date | null = null): Promise<Map<string, number>> => {
   const map = new Map<string, number>();
   if (!invoiceIds.length) return map;
-  const notes = await CreditNoteModel.find({ originalInvoiceId: { $in: invoiceIds }, status: "Applied" }).lean();
+  const notes = await CreditNoteModel.find({
+    originalInvoiceId: { $in: invoiceIds },
+    status: "Applied",
+    ...(asOf ? { date: { $lte: asOf } } : {}),
+  }).lean();
   for (const note of notes) {
     const key = String(note.originalInvoiceId);
     map.set(key, (map.get(key) || 0) + (note.total || 0));
@@ -703,11 +709,22 @@ const getReceivables = async (
   filter: Record<string, unknown>,
   page: number,
   limit: number,
-  options: { search?: string; customerId?: string } = {}
+  options: { search?: string; customerId?: string; asOf?: string } = {}
 ): Promise<{ totalCount: number; totalBalanceDue: number; totalRefundDue: number; result: saleInvoiceDto[] }> => {
+  // "As of": what was owed at the end of that day — invoices dated later are
+  // left out, and payments, refunds and credit notes dated later are not yet
+  // counted. (A cancelled invoice stays out: its cancellation date is not kept.)
+  const cutoff = asOfEnd(options.asOf);
+  const asOfView = (dto: saleInvoiceDto) => {
+    if (!cutoff) return dto;
+    dto.paymentHistory = upTo(dto.paymentHistory, cutoff);
+    dto.refundHistory = upTo(dto.refundHistory, cutoff);
+    return dto;
+  };
   const query = {
     ...filter,
     deliveryStatus: { $ne: "Cancelled" },
+    ...(cutoff ? { $and: [saleDateMatch(null, cutoff)] } : {}),
     ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
   };
@@ -719,9 +736,9 @@ const getReceivables = async (
   const data = await SaleInvoiceModel.find(query).select("-products").sort({ createdAt: -1 }).lean();
 
   const mapped = mapDbListToDtoList(data);
-  const creditedByInvoice = await getCreditedAmounts(mapped.map((r) => r.id));
+  const creditedByInvoice = await getCreditedAmounts(mapped.map((r) => r.id), cutoff);
   for (const dto of mapped) {
-    applyReturnFigures(dto, creditedByInvoice.get(dto.id) || 0);
+    applyReturnFigures(asOfView(dto), creditedByInvoice.get(dto.id) || 0);
     dto.source = "invoice";
   }
 
@@ -751,7 +768,9 @@ const getReceivables = async (
 
   const openingRows: saleInvoiceDto[] = [];
   for (const c of customers) {
-    const remaining = round2((Number(c.openingBalance) || 0) - sumOpeningPayments(c.openingPaymentHistory));
+    const openedOn = (c as any).openingBalanceDate || c.createdAt;
+    if (cutoff && openedOn && new Date(openedOn).getTime() > cutoff.getTime()) continue;
+    const remaining = round2((Number(c.openingBalance) || 0) - sumOpeningPayments(upTo(c.openingPaymentHistory as any, cutoff)));
     if (remaining <= 0) continue;
     if (options.customerId && String(c._id) !== String(options.customerId)) continue;
     openingRows.push({
@@ -769,8 +788,11 @@ const getReceivables = async (
     });
   }
 
-  // Newest first — latest receivable (invoice or opening balance) on top.
-  const merged = [...openingRows, ...open].sort((a, b) => {
+  // Assets sold on credit are receivables too (cleared from the asset's page).
+  const assetSaleRows = (await listOpenAssetSaleReceivables(filter, options, cutoff)) as saleInvoiceDto[];
+
+  // Newest first — latest receivable (invoice, asset sale or opening balance) on top.
+  const merged = [...openingRows, ...open, ...assetSaleRows].sort((a, b) => {
     const ad = a.date || "";
     const bd = b.date || "";
     return String(bd).localeCompare(String(ad));
@@ -789,7 +811,7 @@ const getReceivables = async (
     for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
     for (const doc of await cursor.lean()) {
       const dto = mapDbToDto(doc);
-      applyReturnFigures(dto, creditedByInvoice.get(dto.id) || 0);
+      applyReturnFigures(asOfView(dto), creditedByInvoice.get(dto.id) || 0);
       dto.source = "invoice";
       populatedById.set(dto.id, dto);
     }

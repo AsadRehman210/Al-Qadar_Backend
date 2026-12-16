@@ -17,6 +17,7 @@ export interface IJournalEntryModel extends Document {
   // now (every journal comes from a finance document); older manual entries
   // keep this flag and can still be reversed there, with a reason.
   isManual?: boolean | null;
+  isClosing?: boolean | null;
   reversalOfId?: mongoose.Types.ObjectId | null;
   reversedById?: mongoose.Types.ObjectId | null;
   // Why the entry was reversed / voided / cancelled — on the reversal entry
@@ -48,6 +49,7 @@ const journalEntrySchema: Schema<IJournalEntryModel> = new Schema(
     status: { type: String, enum: ["Draft", "Posted"], default: "Draft" },
     lines: { type: [journalLineSchema], default: [] },
     isManual: { type: Boolean, default: false },
+    isClosing: { type: Boolean, default: false },
     reversalOfId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     reversedById: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
     reversalReason: { type: String, default: null },

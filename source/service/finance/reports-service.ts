@@ -62,12 +62,19 @@ const getTrialBalance = async (
   } else {
     const period = await ledgerService.getTrialBalance(filter, options);
     const cumulative = await ledgerService.getTrialBalance(filter, { toDate: options.toDate });
-    base = [
-      ...cumulative.rows.filter((r) => isBalanceSheetType(r.type)),
-      ...period.rows.filter((r) => !isBalanceSheetType(r.type)),
-    ];
     const dayBefore = new Date(new Date(options.fromDate).getTime() - 86400000).toISOString().slice(0, 10);
-    const prior = await ledgerService.getTrialBalance(filter, { toDate: dayBefore });
+    // Years closed before this period already sit in Retained Earnings; closing
+    // entries inside the period are left out (the P&L accounts show their real
+    // activity, so the entry must not appear on one side only).
+    const closedBefore = await ledgerService.getTrialBalance(filter, { toDate: dayBefore, closing: "only" });
+    const merged = new Map<string, any>();
+    for (const r of [...cumulative.rows, ...closedBefore.rows].filter((r) => isBalanceSheetType(r.type))) {
+      const key = String(r.accountId);
+      const cur = merged.get(key);
+      merged.set(key, cur ? { ...cur, totalDebit: cur.totalDebit + r.totalDebit, totalCredit: cur.totalCredit + r.totalCredit } : { ...r });
+    }
+    base = [...merged.values(), ...period.rows.filter((r) => !isBalanceSheetType(r.type))];
+    const prior = await ledgerService.getTrialBalance(filter, { toDate: dayBefore, closing: "include" });
     const priorPl = prior.rows.filter((r) => !isBalanceSheetType(r.type));
     const priorProfit = r2(priorPl.reduce((sum, r) => sum + (r.totalCredit - r.totalDebit), 0));
     if (Math.abs(priorProfit) > 0.005) {
@@ -134,7 +141,8 @@ const getBalanceSheet = async (
   filter: Record<string, unknown>,
   options: { asOfDate?: string; fiscalYearStartMonth?: number } = {}
 ): Promise<{ assets: ReportAccountRow[]; liabilities: ReportAccountRow[]; equity: ReportAccountRow[]; totalAssets: number; totalLiabilities: number; totalEquity: number; balanced: boolean }> => {
-  const { rows } = await ledgerService.getTrialBalance(filter, { toDate: options.asOfDate });
+  // Closing entries included: closed years sit in Retained Earnings and their Revenue/Expense net to zero.
+  const { rows } = await ledgerService.getTrialBalance(filter, { toDate: options.asOfDate, closing: "include" });
 
   const toRow = (r: (typeof rows)[number], debitNormal: boolean): ReportAccountRow => ({
     accountId: r.accountId,
@@ -166,7 +174,7 @@ const getBalanceSheet = async (
   if (asOf.getUTCMonth() + 1 < startMonth) fyYear -= 1;
   const fyStart = new Date(Date.UTC(fyYear, startMonth - 1, 1));
   const beforeFy = new Date(fyStart.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const prior = await ledgerService.getTrialBalance(filter, { toDate: beforeFy });
+  const prior = await ledgerService.getTrialBalance(filter, { toDate: beforeFy, closing: "include" });
   const priorEarnings = profitOf(prior.rows);
   const currentYearEarnings = totalEarnings - priorEarnings;
   if (Math.abs(priorEarnings) > 0.005) {

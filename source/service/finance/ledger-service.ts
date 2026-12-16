@@ -132,9 +132,14 @@ export interface TrialBalanceRow {
   totalCredit: number;
 }
 
+// closing: year-end closing entries are left out by default (reports show the
+// real activity); "include" adds them (what the Balance Sheet needs), "only"
+// returns just them.
+export type ClosingMode = "exclude" | "include" | "only";
+
 const getTrialBalance = async (
   filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string } = {}
+  options: { fromDate?: string; toDate?: string; closing?: ClosingMode } = {}
 ): Promise<{ rows: TrialBalanceRow[]; totalDebit: number; totalCredit: number }> =>
   getOrSet(buildCacheKey("ledger:getTrialBalance", filter, options), CACHE_TTL_SECONDS, () =>
     getTrialBalanceImpl(filter, options)
@@ -142,9 +147,14 @@ const getTrialBalance = async (
 
 const getTrialBalanceImpl = async (
   filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string } = {}
+  options: { fromDate?: string; toDate?: string; closing?: ClosingMode } = {}
 ): Promise<{ rows: TrialBalanceRow[]; totalDebit: number; totalCredit: number }> => {
-  const match = { ...toAggregateFilter(filter), ...buildDateFilter(options.fromDate, options.toDate) };
+  const closing: ClosingMode = options.closing || "exclude";
+  const match = {
+    ...toAggregateFilter(filter),
+    ...buildDateFilter(options.fromDate, options.toDate),
+    ...(closing === "exclude" ? { isClosing: { $ne: true } } : closing === "only" ? { isClosing: true } : {}),
+  };
 
   const grouped = await LedgerLineModel.aggregate([
     { $match: match },
@@ -186,7 +196,7 @@ const getMonthlyTotals = async (
   fromDate: string,
   toDate: string
 ): Promise<Map<string, { revenue: number; expenses: number }>> => {
-  const match = { ...toAggregateFilter(filter), ...buildDateFilter(fromDate, toDate) };
+  const match = { ...toAggregateFilter(filter), ...buildDateFilter(fromDate, toDate), isClosing: { $ne: true } };
   const grouped = await LedgerLineModel.aggregate([
     { $match: match },
     {

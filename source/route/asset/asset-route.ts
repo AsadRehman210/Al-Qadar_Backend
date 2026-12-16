@@ -13,6 +13,7 @@ import {
   addDocument,
   removeDocument,
   dispose,
+  addDisposalReceipt,
   getDistinctLocations,
   getSummary,
   postDepreciation,
@@ -46,6 +47,7 @@ assetRoute
   .post("/:id/documents", verifyToken, canWrite, addDocument)
   .delete("/:id/documents/:docId", verifyToken, canWrite, removeDocument)
   .post("/:id/dispose", verifyToken, canWrite, dispose)
+  .post("/:id/disposal-receipts", verifyToken, canWrite, addDisposalReceipt)
   .post("/:id/post-depreciation", verifyToken, canWrite, postDepreciation)
   .post("/:id/post-appreciation", verifyToken, canWrite, postAppreciation)
   .post("/:id/payments", verifyToken, canWrite, addPayment)

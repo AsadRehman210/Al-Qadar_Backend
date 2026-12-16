@@ -40,6 +40,18 @@ export interface disposalDto {
   reason?: string | null;
   approvedBy?: string | null;
   journalEntryId?: string | null;
+  customerId?: string | null;
+  receivable?: number;
+  receivedAmount?: number;
+  balanceDue?: number;
+  receipts?: {
+    id?: string;
+    date?: string | null;
+    amount: number;
+    method?: string | null;
+    reference?: string | null;
+    bankAccountId?: string | null;
+  }[];
 }
 
 export interface locationHistoryDto {

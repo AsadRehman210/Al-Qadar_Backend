@@ -25,6 +25,7 @@ import { addStockBatch, updateBatchExpiryBySource } from "../inventory/stock-bat
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsPayable, getActiveAccountByCode } from "../../utility/helper/finance-accounts";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
+import { asOfEnd, upTo } from "../../utility/helper/as-of";
 import { listOpenPayables as listAssetPurchasePayables } from "../asset/asset-purchase-service";
 
 const POPULATE: [string, string][] = [
@@ -62,10 +63,14 @@ const getCashOrBankAccount = async (scope: TenantScope, method: string | undefin
 // Only an Applied debit note is a real, financially-recognized debit —
 // Draft/Approved haven't posted their journal entry yet, and Voided never
 // will. Bulk version powers getAll (one query for a whole page).
-const getDebitedAmounts = async (invoiceIds: string[]): Promise<Map<string, number>> => {
+const getDebitedAmounts = async (invoiceIds: string[], asOf: Date | null = null): Promise<Map<string, number>> => {
   const map = new Map<string, number>();
   if (!invoiceIds.length) return map;
-  const notes = await DebitNoteModel.find({ originalInvoiceId: { $in: invoiceIds }, status: "Applied" }).lean();
+  const notes = await DebitNoteModel.find({
+    originalInvoiceId: { $in: invoiceIds },
+    status: "Applied",
+    ...(asOf ? { date: { $lte: asOf } } : {}),
+  }).lean();
   for (const note of notes) {
     const key = String(note.originalInvoiceId);
     map.set(key, (map.get(key) || 0) + (note.total || 0));
@@ -472,14 +477,28 @@ const getPayables = async (
   filter: Record<string, unknown>,
   page: number,
   limit: number,
-  options: { search?: string; supplierId?: string } = {}
+  options: { search?: string; supplierId?: string; asOf?: string } = {}
 ): Promise<{ totalCount: number; totalBalanceDue: number; totalRefundDue: number; result: purchaseInvoiceDto[] }> => {
+  // "As of": what was owed at the end of that day — goods received later are
+  // left out, and payments, refunds and debit notes dated later are not yet
+  // counted. (Cancelled orders stay out: their cancellation date is not kept.)
+  const cutoff = asOfEnd(options.asOf);
+  const asOfView = (dto: purchaseInvoiceDto) => {
+    if (!cutoff) return dto;
+    dto.paymentHistory = upTo(dto.paymentHistory, cutoff);
+    dto.refundHistory = upTo(dto.refundHistory, cutoff);
+    return dto;
+  };
   const query = {
     ...filter,
     // A payable exists once goods are received. Unreceived orders owe nothing
     // yet; a cancelled one only shows while the supplier owes a refund.
     // ($and, so a search's own $or doesn't overwrite it)
-    $and: [{ $or: [{ stockApplied: true }, { status: "Cancelled" }] }],
+    $and: [
+      cutoff
+        ? { stockApplied: true, status: { $ne: "Cancelled" } }
+        : { $or: [{ stockApplied: true }, { status: "Cancelled" }] },
+    ],
     ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
@@ -491,15 +510,15 @@ const getPayables = async (
   const data = await PurchaseInvoiceModel.find(query).select("-products").sort({ date: -1 }).lean();
 
   const mapped = mapDbListToDtoList(data);
-  const debitedByInvoice = await getDebitedAmounts(mapped.map((r) => r.id));
+  const debitedByInvoice = await getDebitedAmounts(mapped.map((r) => r.id), cutoff);
   for (const dto of mapped) {
-    applyReturnFigures(dto, debitedByInvoice.get(dto.id) || 0);
+    applyReturnFigures(asOfView(dto), debitedByInvoice.get(dto.id) || 0);
     dto.source = "invoice";
     // The payable starts when the goods are received, not on the order date.
     dto.agingDate = dto.receivedDate || dto.date || null;
   }
 
-  const open = mapped.filter((d) => (d.balanceDue || 0) > 0 || (d.refundDue || 0) > 0);
+  const open = mapped.filter((d) => !cutoff || !d.agingDate || new Date(d.agingDate).getTime() <= cutoff.getTime()).filter((d) => (d.balanceDue || 0) > 0 || (d.refundDue || 0) > 0);
 
   // Opening-balance AP that has no purchase invoice to hang on.
   const supplierQuery: Record<string, unknown> = {
@@ -530,7 +549,9 @@ const getPayables = async (
 
   const openingRows: purchaseInvoiceDto[] = [];
   for (const s of suppliers) {
-    const remaining = round2((Number(s.openingBalance) || 0) - sumOpeningPayments(s.openingPaymentHistory));
+    const openedOn = (s as any).openingBalanceDate || s.createdAt;
+    if (cutoff && openedOn && new Date(openedOn).getTime() > cutoff.getTime()) continue;
+    const remaining = round2((Number(s.openingBalance) || 0) - sumOpeningPayments(upTo(s.openingPaymentHistory as any, cutoff)));
     if (remaining <= 0) continue;
     if (options.supplierId && String(s._id) !== String(options.supplierId)) continue;
     openingRows.push({
@@ -571,7 +592,7 @@ const getPayables = async (
     for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
     for (const doc of await cursor.lean()) {
       const dto = mapDbToDto(doc);
-      applyReturnFigures(dto, debitedByInvoice.get(dto.id) || 0);
+      applyReturnFigures(asOfView(dto), debitedByInvoice.get(dto.id) || 0);
       dto.source = "invoice";
       dto.agingDate = dto.receivedDate || dto.date || null;
       populatedById.set(dto.id, dto);
