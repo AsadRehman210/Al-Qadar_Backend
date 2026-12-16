@@ -142,19 +142,6 @@ const adjustStock = async (
   return after;
 };
 
-const setMinStock = async (
-  scope: TenantScope,
-  variantId: string,
-  warehouseId: string,
-  minQty: number
-): Promise<void> => {
-  await StockLevelModel.findOneAndUpdate(
-    { adminId: scope.adminId, merchantId: scope.merchantId, warehouseId, variantId },
-    { $set: { minQty: Number(minQty) || 0 }, $setOnInsert: { qty: 0 } },
-    { upsert: true }
-  );
-};
-
 // Total physical quantity for a variant, summed across every warehouse.
 const getStockByVariant = async (scope: TenantScope, variantId: string): Promise<number> => {
   const rows = await StockLevelModel.find({ adminId: scope.adminId, merchantId: scope.merchantId, variantId }).lean();
@@ -544,7 +531,6 @@ const getAdjustmentHistory = async (
 
 export {
   adjustStock,
-  setMinStock,
   getStockByVariant,
   getStockTotalsByVariantIds,
   getStockMapForWarehouse,

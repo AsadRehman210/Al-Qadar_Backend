@@ -186,14 +186,23 @@ const priceFromInvoice = (
   invoice: { taxPercent?: number | null; products?: any[] | null }
 ): CreditNoteLineInput[] =>
   input.map((line) => {
-    const src = (invoice.products || []).find(
+    // The same item can sit on an invoice twice at different prices; a return
+    // does not say which of them it is, so it is credited at their
+    // quantity-weighted average instead of whichever line came first.
+    const matches = (invoice.products || []).filter(
       (p: any) => lineKey(p.variantId, p.batchId) === lineKey(line.variantId, line.batchId)
     );
-    if (!src) invalid("A returned line is not on the original invoice.");
+    if (!matches.length) invalid("A returned line is not on the original invoice.");
+    const src = matches[0];
+    const soldQty = matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0), 0);
+    const avg = (field: string) =>
+      soldQty > 0
+        ? Math.round((matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0) * (Number(p[field]) || 0), 0) / soldQty) * 10000) / 10000
+        : Number(src[field]) || 0;
     return {
       ...line,
-      price: Number(src.price) || 0,
-      costPrice: Number(src.costPrice) || 0,
+      price: avg("price"),
+      costPrice: avg("costPrice"),
       unit: src.unit || line.unit,
       productName: src.productName || line.productName,
       expiryDate: src.expiryDate || null,

@@ -5,11 +5,11 @@ import { DebitNoteModel } from "../../model/purchase/debit-note-model";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
-import * as reportsService from "../finance/reports-service";
 import * as ledgerService from "../finance/ledger-service";
 import * as saleInvoiceService from "../sales/sale-invoice-service";
 import * as purchaseInvoiceService from "../purchase/purchase-invoice-service";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
+import { tenantToday } from "../../utility/helper/tenant-books";
 
 // Dashboard/Reports hit these with the same tenant+params repeatedly —
 // short TTL so it's a staleness/perf tradeoff, never a source-of-truth
@@ -23,32 +23,29 @@ export interface ProfitTrendPoint {
   profit: number;
 }
 
-// Reuses reports-service's own getProfitAndLoss (the same numbers Finance's
-// P&L page shows) once per month for the trailing `months` — a small,
-// bounded loop (12 single-aggregate calls, not a heavier one-shot
-// aggregation) that guarantees the graph can never drift from the real P&L.
+// Revenue and expenses per month come from the same ledger lines the P&L page
+// uses (one grouped query for the whole range), so the graph can never drift
+// from the real P&L.
 const getProfitTrend = async (
   filter: Record<string, unknown>,
   months = 12
 ): Promise<ProfitTrendPoint[]> => {
+  const count = Math.min(60, Math.max(1, Math.floor(months) || 12));
+  const today = new Date(`${await tenantToday(filter as any)}T00:00:00.000Z`);
+  const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - (count - 1), 1));
+  const last = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
+  const totals = await ledgerService.getMonthlyTotals(
+    filter,
+    first.toISOString().slice(0, 10),
+    last.toISOString().slice(0, 10)
+  );
+
   const points: ProfitTrendPoint[] = [];
-  const now = new Date();
-
-  for (let i = months - 1; i >= 0; i--) {
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-    const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i + 1, 0));
-    const fromDate = monthStart.toISOString().slice(0, 10);
-    const toDate = monthEnd.toISOString().slice(0, 10);
-
-    const { totalRevenue, totalExpenses, netProfit } = await reportsService.getProfitAndLoss(filter, { fromDate, toDate });
-    points.push({
-      month: fromDate.slice(0, 7),
-      revenue: totalRevenue,
-      expenses: totalExpenses,
-      profit: netProfit,
-    });
+  for (let i = 0; i < count; i++) {
+    const month = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + i, 1)).toISOString().slice(0, 7);
+    const t = totals.get(month) || { revenue: 0, expenses: 0 };
+    points.push({ month, revenue: t.revenue, expenses: t.expenses, profit: t.revenue - t.expenses });
   }
-
   return points;
 };
 
@@ -105,9 +102,11 @@ const dayRange = (options: { fromDate?: string; toDate?: string }) => {
   return { start, end };
 };
 
+export type TopProductSort = "qty" | "revenue" | "profit";
+
 const netProductRows = async (
   filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string } = {}
+  options: { fromDate?: string; toDate?: string; sortBy?: string } = {}
 ): Promise<any[]> => {
   const { start, end } = dayRange(options);
   const scope = toAggregateFilter(filter);
@@ -177,12 +176,18 @@ const netProductRows = async (
   }
   return Array.from(byId.values())
     .filter((r) => r.qtySold !== 0 || Math.abs(r.revenue) > 0.004)
-    .sort((a, b) => b.qtySold - a.qtySold || b.revenue - a.revenue);
+    .sort((a, b) =>
+      options.sortBy === "profit"
+        ? b.profit - a.profit || b.revenue - a.revenue
+        : options.sortBy === "revenue"
+          ? b.revenue - a.revenue || b.qtySold - a.qtySold
+          : b.qtySold - a.qtySold || b.revenue - a.revenue
+    );
 };
 
 const getTopProducts = async (
   filter: Record<string, unknown>,
-  options: { fromDate?: string; toDate?: string; limit?: number } = {}
+  options: { fromDate?: string; toDate?: string; limit?: number; sortBy?: string } = {}
 ): Promise<TopProductRow[]> =>
   getOrSet(buildCacheKey("sales-analytics:getTopProducts", filter, options), CACHE_TTL_SECONDS, async () => {
     const rows = await netProductRows(filter, options);
@@ -194,7 +199,7 @@ const getTopProductsPaginated = async (
   filter: Record<string, unknown>,
   page: number,
   limit: number,
-  options: { fromDate?: string; toDate?: string } = {}
+  options: { fromDate?: string; toDate?: string; sortBy?: string } = {}
 ): Promise<{ totalCount: number; result: TopProductRow[] }> => {
   const rows = await netProductRows(filter, options);
   const startIndex = (page - 1) * limit;

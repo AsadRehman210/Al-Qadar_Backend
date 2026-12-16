@@ -28,6 +28,8 @@ export interface ICustomerModel extends Document {
   taxNumber?: string | null;
   registrationNumber?: string | null;
   openingBalance?: number | null;
+  // The day the opening balance is owed from — what receivable/payable aging counts from.
+  openingBalanceDate?: Date | null;
   // Cash collected against openingBalance without a sale invoice.
   openingPaymentHistory?: IOpeningPaymentEntry[] | null;
   creditLimit?: number | null;
@@ -60,6 +62,7 @@ const customerSchema: Schema<ICustomerModel> = new Schema(
     taxNumber: { type: String, default: null },
     registrationNumber: { type: String, default: null },
     openingBalance: { type: Number, default: 0 },
+    openingBalanceDate: { type: Date, default: null },
     openingPaymentHistory: [
       {
         date: { type: Date, default: null },

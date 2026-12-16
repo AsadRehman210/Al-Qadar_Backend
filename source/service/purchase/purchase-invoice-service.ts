@@ -515,7 +515,7 @@ const getPayables = async (
   // If search was only for invoiceNumber on PIs, still include opening when
   // supplier name matches OR when there is no search / supplierId filter.
   const suppliers = await SupplierModel.find(supplierQuery)
-    .select("name openingBalance openingPaymentHistory createdAt adminId merchantId")
+    .select("name openingBalance openingBalanceDate openingPaymentHistory createdAt adminId merchantId")
     .lean();
 
   // One lookup per tenant, not one per opening-balance row.
@@ -538,8 +538,8 @@ const getPayables = async (
       invoiceNumber: "Opening balance",
       supplierId: String(s._id),
       supplierName: s.name || null,
-      date: formatDateOnly(s.createdAt),
-      agingDate: formatDateOnly(s.createdAt),
+      date: formatDateOnly((s as any).openingBalanceDate || s.createdAt),
+      agingDate: formatDateOnly((s as any).openingBalanceDate || s.createdAt),
       balanceDue: remaining,
       refundDue: 0,
       currency: await currencyFor(s.adminId, s.merchantId),

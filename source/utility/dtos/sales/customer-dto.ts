@@ -13,6 +13,7 @@ export interface customerDto {
   taxNumber?: string | null;
   registrationNumber?: string | null;
   openingBalance?: number | null;
+  openingBalanceDate?: string | null;
   openingBalancePaid?: number | null;
   remainingOpeningBalance?: number | null;
   creditLimit?: number | null;

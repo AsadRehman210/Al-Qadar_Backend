@@ -52,17 +52,14 @@ const getAll = async (
     ...buildSearchCondition(typeof options.search === "string" ? options.search : undefined, ["ref", "source"]),
   };
 
-  // createdAt, not date — `date` is each source module's own business date
-  // (some post the exact creation timestamp, others truncate to that day's
-  // midnight, e.g. Sale Invoice), so it's inconsistent across sources and
-  // can't be trusted to reflect real posting order. createdAt is a plain
-  // Mongoose timestamp on every line regardless of source, so "latest
-  // posted first" always matches what actually happened.
+  // Entry date first (every new entry is stored as a plain calendar day), then
+  // posting order inside the day — so a back-dated entry sits where its date
+  // says instead of at the top because it was typed last.
   const data = await LedgerLineModel.find(query)
     .populate("accountId", "code name type")
     .skip(startIndex)
     .limit(limit)
-    .sort({ createdAt: -1, _id: -1 })
+    .sort({ date: -1, createdAt: -1, _id: -1 })
     .lean();
   const count = await LedgerLineModel.countDocuments(query);
 
@@ -182,4 +179,41 @@ const getTrialBalanceImpl = async (
   };
 };
 
-export { getAll, getByAccount, getTrialBalance, isDebitNormal };
+// Revenue and expense totals for every month in one pass over the ledger
+// (the monthly trend used to run a full trial balance 12 times).
+const getMonthlyTotals = async (
+  filter: Record<string, unknown>,
+  fromDate: string,
+  toDate: string
+): Promise<Map<string, { revenue: number; expenses: number }>> => {
+  const match = { ...toAggregateFilter(filter), ...buildDateFilter(fromDate, toDate) };
+  const grouped = await LedgerLineModel.aggregate([
+    { $match: match },
+    {
+      $group: {
+        _id: { month: { $dateToString: { format: "%Y-%m", date: "$date" } }, accountId: "$accountId" },
+        debit: { $sum: "$debit" },
+        credit: { $sum: "$credit" },
+      },
+    },
+  ]);
+  const accounts = await ChartOfAccountModel.find({
+    _id: { $in: Array.from(new Set(grouped.map((g) => String(g._id.accountId)))) },
+    type: { $in: ["Revenue", "Expense"] },
+  })
+    .select("type")
+    .lean();
+  const typeById = new Map(accounts.map((a) => [String(a._id), a.type]));
+  const out = new Map<string, { revenue: number; expenses: number }>();
+  for (const g of grouped) {
+    const type = typeById.get(String(g._id.accountId));
+    if (!type) continue;
+    const row = out.get(g._id.month) || { revenue: 0, expenses: 0 };
+    if (type === "Revenue") row.revenue += (g.credit || 0) - (g.debit || 0);
+    else row.expenses += (g.debit || 0) - (g.credit || 0);
+    out.set(g._id.month, row);
+  }
+  return out;
+};
+
+export { getAll, getByAccount, getTrialBalance, getMonthlyTotals, isDebitNormal };

@@ -34,10 +34,10 @@ const getProfitTrend = async (req: Request, res: Response): Promise<Response> =>
 const getTopProducts = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { adminId?: string; merchantId?: string; fromDate?: string; toDate?: string; limit?: string };
+    const query = req.query as { adminId?: string; merchantId?: string; fromDate?: string; toDate?: string; limit?: string; sortBy?: string };
     const filter = buildScopeFilter(user, query);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
-    const result = await salesAnalyticsService.getTopProducts(filter, { fromDate: query.fromDate, toDate: query.toDate, limit });
+    const result = await salesAnalyticsService.getTopProducts(filter, { fromDate: query.fromDate, toDate: query.toDate, limit, sortBy: query.sortBy });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
@@ -73,11 +73,11 @@ const getPurchaseReport = async (req: Request, res: Response): Promise<Response>
 const getTopProductsPaginated = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { adminId?: string; merchantId?: string; fromDate?: string; toDate?: string; page?: string; limit?: string };
+    const query = req.query as { adminId?: string; merchantId?: string; fromDate?: string; toDate?: string; page?: string; limit?: string; sortBy?: string };
     const filter = buildScopeFilter(user, query);
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
-    const result = await salesAnalyticsService.getTopProductsPaginated(filter, page, limit, { fromDate: query.fromDate, toDate: query.toDate });
+    const result = await salesAnalyticsService.getTopProductsPaginated(filter, page, limit, { fromDate: query.fromDate, toDate: query.toDate, sortBy: query.sortBy });
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }

@@ -120,6 +120,14 @@ interface ProductionResult {
   shortages?: ProductionShortage[];
 }
 
+// The production date the user entered is the day the cost is booked — not
+// the day someone pressed Complete. A date in the future is never booked ahead.
+const productionBookDate = (order: any): Date => {
+  const today = toDateOnly(new Date());
+  const day = order.completedDate ? toDateOnly(order.completedDate) : today;
+  return day.getTime() > today.getTime() ? today : day;
+};
+
 // Earliest expiry first, skipping what open sale invoices have reserved on a
 // batch (an invoice that picked a batch must still find it at delivery).
 const consumeFefo = async (
@@ -861,7 +869,7 @@ const completeClaimed = async (order: any, actor: string): Promise<ProductionRes
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
-      date: toDateOnly(new Date()),
+      date: productionBookDate(order),
       memo: `Production ${order.orderNumber} — labor & overhead`,
       lines: [
         { accountId: String(inventoryAccount._id), debit: otherCostTotal, credit: 0 },
@@ -882,7 +890,7 @@ const completeClaimed = async (order: any, actor: string): Promise<ProductionRes
     await createJournalEntry({
       tenant: scope,
       createdBy: actor,
-      date: toDateOnly(new Date()),
+      date: productionBookDate(order),
       memo: `Production ${order.orderNumber} — quarantined stock renewed`,
       lines: [
         { accountId: String(inventoryAccount._id), debit: quarantineCost, credit: 0 },

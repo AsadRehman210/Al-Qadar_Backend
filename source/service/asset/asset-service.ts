@@ -2,6 +2,7 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
+import { tenantToday } from "../../utility/helper/tenant-books";
 import { positive, nonNegative, invalid, notInFuture } from "../../utility/helper/input-guard";
 import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -124,7 +125,9 @@ interface AssetResult {
 }
 
 const generateAssetTag = async (scope: TenantScope): Promise<string> => {
-  const year = new Date().getFullYear();
+  // The company's own year — not the server's — so a tag made just after
+  // midnight on 1 January carries the right year.
+  const year = (await tenantToday(scope)).slice(0, 4);
   return nextCode({ model: AssetModel, field: "assetTag", prefix: `AST-${year}-`, pad: 3, scope });
 };
 
@@ -254,6 +257,13 @@ const create = async (
     }
   } else if (acquisitionType === "purchased") {
     initialPayStatus = "Pending";
+  }
+
+  // A serial number identifies one physical item: importing the same sheet
+  // twice must not make a second copy of it.
+  if (data.serialNumber) {
+    const twin = await AssetModel.exists({ ...inTenant(scope), serialNumber: data.serialNumber, status: { $ne: "Voided" } });
+    if (twin) invalid(`An asset with serial number ${data.serialNumber} already exists.`);
   }
 
   const assetTag = await generateAssetTag(scope);
@@ -1055,30 +1065,36 @@ export interface AssetSummary {
 // whole asset register regardless of the list's own search/status/category
 // filters, same convention Stock's summary cards already follow.
 const getSummary = async (filter: Record<string, unknown>): Promise<AssetSummary> => {
-  const assets = await AssetModel.find({ ...filter, status: { $ne: "Voided" } }, {
-    purchaseCost: 1,
-    currentValue: 1,
-    salvageValue: 1,
-    usefulLifeYears: 1,
-    depreciationMethod: 1,
-    purchaseDate: 1,
-    status: 1,
-  }).lean();
+  // Grouped in the database — the register is never loaded into memory.
+  const groups = await AssetModel.aggregate([
+    { $match: { ...toAggregateFilter(filter), status: { $ne: "Voided" } } },
+    {
+      $group: {
+        _id: { $ifNull: ["$status", "In storage"] },
+        count: { $sum: 1 },
+        cost: {
+          $sum: {
+            $cond: [{ $gt: [{ $ifNull: ["$purchaseCost", 0] }, 0] }, "$purchaseCost", { $ifNull: ["$currentValue", 0] }],
+          },
+        },
+        book: { $sum: { $ifNull: ["$currentValue", 0] } },
+      },
+    },
+  ]);
 
   const byStatus: Record<string, number> = {};
+  let total = 0;
   let totalPurchaseCost = 0;
   let totalBookValue = 0;
-
-  for (const asset of assets) {
-    const cost = asset.purchaseCost || asset.currentValue || 0;
-    totalPurchaseCost += cost;
-    totalBookValue += asset.currentValue || 0;
-    const status = asset.status || "In storage";
-    byStatus[status] = (byStatus[status] || 0) + 1;
+  for (const g of groups) {
+    byStatus[String(g._id)] = g.count;
+    total += g.count;
+    totalPurchaseCost += g.cost || 0;
+    totalBookValue += g.book || 0;
   }
 
   return {
-    total: assets.length,
+    total,
     totalPurchaseCost: round2(totalPurchaseCost),
     totalBookValue: round2(totalBookValue),
     byStatus,

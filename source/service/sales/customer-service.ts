@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positive, validEmail, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { positive, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
@@ -88,9 +88,11 @@ const create = async (
   }
 
   const openingBalance = money(data.openingBalance);
+  const openingBalanceDate = openingBalance > 0 ? optionalPastDate((data as any).openingBalanceDate, "Opening balance date") : null;
   const customer = await CustomerModel.create({
     ...data,
     openingBalance,
+    openingBalanceDate,
     openingPaymentHistory: [],
     adminId: scope.adminId,
     merchantId: scope.merchantId,
@@ -552,6 +554,9 @@ const update = async (
       openingDelta = next - current;
     }
     data = { ...data, openingBalance: next };
+  }
+  if ((data as any).openingBalanceDate !== undefined) {
+    data = { ...data, openingBalanceDate: optionalPastDate((data as any).openingBalanceDate, "Opening balance date") } as typeof data;
   }
 
   const updated = await CustomerModel.findOneAndUpdate(

@@ -428,6 +428,8 @@ const approveClaimed = async (transfer: any, approvedBy: string): Promise<StockT
           // Keep the supplier/production batch number so recalls and expiry
           // reports still find the goods after they move.
           batchNo: batch?.batchNo || undefined,
+          // Moving stock does not make it newer — keep its age for the aging report and FEFO order.
+          receivedDate: batch?.receivedDate ? new Date(batch.receivedDate).toISOString() : undefined,
           sourceType: "Stock Transfer",
           sourceRef: transfer.transferNo || undefined,
         },

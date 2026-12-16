@@ -41,7 +41,8 @@ const getExpiryBucketDetail = async (req: Request, res: Response): Promise<Respo
     const query = req.query as { adminId?: string; merchantId?: string; page?: string; limit?: string };
     const filter = buildScopeFilter(user, query);
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
-    const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
+    // limit=0 / all = every row (export).
+    const limit = query.limit === "all" ? 0 : query.limit === undefined || query.limit === "" || isNaN(Number(query.limit)) ? 10 : Math.max(0, Number(query.limit));
     const result = await inventoryAnalyticsService.getExpiryBucketDetail(filter, bucket as any, page, limit);
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
