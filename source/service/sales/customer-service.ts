@@ -1,4 +1,6 @@
 import { transactional } from "../../utility/helper/transaction";
+import { AssetModel } from "../../model/asset/asset-model";
+import { assetSaleOwedByCustomer } from "../asset/asset-sale-receivable";
 import { positive, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
@@ -169,6 +171,7 @@ const getAll = async (
     invoicesByCustomer.get(key)!.push(inv);
   }
   const creditedByInvoice = await loadAppliedCredits(invoices);
+  const assetOwed = await assetSaleOwedByCustomer(data.map((c) => String(c._id)));
 
   const result = data.map((c) =>
     mapDbToDto(
@@ -178,7 +181,7 @@ const getAll = async (
         invoicesByCustomer.get(String(c._id)) || [],
         creditedByInvoice,
         c.openingPaymentHistory
-      ),
+      ) + (assetOwed.get(String(c._id)) || 0),
       (invoicesByCustomer.get(String(c._id)) || []).length > 0
     )
   );
@@ -191,9 +194,10 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<custome
   if (!data) return null;
   const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled }).select("total paymentHistory refundHistory").lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);
+  const assetOwed = (await assetSaleOwedByCustomer([id])).get(id) || 0;
   return mapDbToDto(
     data,
-    balanceFor(data.openingBalance || 0, invoices, creditedByInvoice, data.openingPaymentHistory),
+    balanceFor(data.openingBalance || 0, invoices, creditedByInvoice, data.openingPaymentHistory) + assetOwed,
     invoices.length > 0
   );
 };
@@ -469,7 +473,8 @@ const getBalance = async (customerId: string, filter: Record<string, unknown>): 
   if (!customer) return null;
   const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("total paymentHistory refundHistory").lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);
-  return balanceFor(customer.openingBalance || 0, invoices, creditedByInvoice, customer.openingPaymentHistory);
+  const assetOwed = (await assetSaleOwedByCustomer([customerId])).get(customerId) || 0;
+  return balanceFor(customer.openingBalance || 0, invoices, creditedByInvoice, customer.openingPaymentHistory) + assetOwed;
 };
 
 export interface DebitCreditSummary {
@@ -507,7 +512,9 @@ const getDebitCreditSummary = async (
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
     totalPaid: invoicePaid + openingBalancePaid,
     totalCredited,
-    balanceDue: balanceFor(openingBalance, invoices, creditedByInvoice, customer.openingPaymentHistory),
+    balanceDue:
+      balanceFor(openingBalance, invoices, creditedByInvoice, customer.openingPaymentHistory) +
+      ((await assetSaleOwedByCustomer([customerId])).get(customerId) || 0),
   };
 };
 
@@ -661,7 +668,8 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
     (await SaleInvoiceModel.exists({ customerId: id })) ||
     (await CreditNoteModel.exists({ customerId: id })) ||
     Number(deleted.openingBalance) > 0 ||
-    (deleted.openingPaymentHistory || []).length > 0;
+    (deleted.openingPaymentHistory || []).length > 0 ||
+    (await AssetModel.exists({ "disposal.customerId": id }));
   if (inUse) {
     invalid("This customer has invoices, notes or an opening balance and can't be deleted.");
   }

@@ -58,6 +58,21 @@ export interface IDisposal {
   reason?: string | null;
   approvedBy?: mongoose.Types.ObjectId | null;
   journalEntryId?: mongoose.Types.ObjectId | null;
+  // Sold on credit: the customer owes `receivable` (price + VAT), collected
+  // later through `receipts`. Null/0 when the proceeds came in at disposal.
+  customerId?: mongoose.Types.ObjectId | null;
+  receivable?: number | null;
+  receipts?: IDisposalReceipt[];
+}
+
+export interface IDisposalReceipt {
+  date?: Date | null;
+  amount?: number | null;
+  method?: string | null;
+  reference?: string | null;
+  bankAccountId?: mongoose.Types.ObjectId | null;
+  journalEntryId?: mongoose.Types.ObjectId | null;
+  createdBy?: mongoose.Types.ObjectId | null;
 }
 
 export interface ILocationHistoryEntry {
@@ -175,6 +190,19 @@ const insuranceSchema = new Schema<IInsurance>(
   { _id: false }
 );
 
+const disposalReceiptSchema = new Schema<IDisposalReceipt>(
+  {
+    date: { type: Date, default: null },
+    amount: { type: Number, default: 0 },
+    method: { type: String, default: null },
+    reference: { type: String, default: null },
+    bankAccountId: { type: Schema.Types.ObjectId, ref: "BankAccount", default: null },
+    journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
+  },
+  { _id: true }
+);
+
 const disposalSchema = new Schema<IDisposal>(
   {
     date: { type: Date, default: null },
@@ -185,6 +213,9 @@ const disposalSchema = new Schema<IDisposal>(
     reason: { type: String, default: null },
     approvedBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     journalEntryId: { type: Schema.Types.ObjectId, ref: "JournalEntry", default: null },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
+    receivable: { type: Number, default: 0 },
+    receipts: { type: [disposalReceiptSchema], default: [] },
   },
   { _id: false }
 );

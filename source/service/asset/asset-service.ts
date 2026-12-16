@@ -3,7 +3,7 @@ import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-fun
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { tenantToday } from "../../utility/helper/tenant-books";
-import { positive, nonNegative, invalid, notInFuture } from "../../utility/helper/input-guard";
+import { positive, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
 import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -32,7 +32,9 @@ import {
   ensureRevaluationReserve,
   ensureRepairsMaintenance,
   ensureVatPayable,
+  ensureAccountsReceivable,
 } from "../../utility/helper/finance-accounts";
+import { CustomerModel } from "../../model/sales/customer-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 
 const POPULATE: [string, string][] = [
@@ -882,6 +884,10 @@ interface DisposeAssetInput {
   receiptMethod?: string;
   // Output VAT on the sale price (selling a used asset is a taxable supply).
   taxPercent?: number;
+  // Sold on credit: the buyer owes the price (+ VAT) and pays later through
+  // addDisposalReceipt. Needs a customer; no bank account is used now.
+  onCredit?: boolean;
+  customerId?: string;
 }
 
 /**
@@ -969,6 +975,12 @@ const dispose = async (
   const bookValue = round2(asset.currentValue || 0);
   const accDep = round2(Math.max(0, grossFa - bookValue));
   const gain = round2(salePrice - bookValue);
+  const onCredit = Boolean(data.onCredit);
+  if (onCredit) {
+    if (salePrice <= 0) invalid("A sale on credit needs a sale price.");
+    if (!data.customerId) invalid("Choose the customer who bought the asset on credit.");
+    await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
+  }
 
   let journalEntryId: string | null = null;
   if (grossFa > 0) {
@@ -980,7 +992,10 @@ const dispose = async (
     }
     if (salePrice > 0) {
       let proceedsAccountId: string;
-      if (data.bankAccountId) {
+      if (onCredit) {
+        // Owed by the customer: lands on Accounts Receivable, cleared by receipts later.
+        proceedsAccountId = String((await ensureAccountsReceivable(scope, actor))._id);
+      } else if (data.bankAccountId) {
         const bankAccount = await BankAccountModel.findOne({ _id: data.bankAccountId, ...inTenant(scope), status: "Active" }).lean();
         if (!bankAccount?.chartAccountId) invalid("Choose an active bank or cash account for the sale proceeds.");
         proceedsAccountId = String(bankAccount!.chartAccountId);
@@ -1043,12 +1058,94 @@ const dispose = async (
     reason: data.reason || null,
     approvedBy: actor as any,
     journalEntryId: journalEntryId as any,
+    customerId: onCredit ? (data.customerId as any) : null,
+    receivable: onCredit ? round2(salePrice + saleVat) : 0,
+    receipts: [],
   };
   asset.assignedToId = null;
   asset.assignedDate = null;
   for (const entry of asset.assignmentHistory || []) {
     if (!entry.returnDate) entry.returnDate = disposalDate;
   }
+  await asset.save();
+  await populateAll(asset);
+  return { errorCode: "success", result: mapDbToDto(asset) };
+};
+
+interface DisposalReceiptInput {
+  date: string;
+  amount: number;
+  method?: string;
+  bankAccountId?: string;
+  reference?: string;
+}
+
+/**
+ * Money received from the customer an asset was sold to on credit:
+ * Dr bank / cash, Cr Accounts Receivable. Cannot exceed what is still owed.
+ */
+const addDisposalReceipt = async (
+  id: string,
+  data: DisposalReceiptInput,
+  filter: Record<string, unknown>,
+  actor: string
+): Promise<AssetResult> => {
+  const asset = await AssetModel.findOne({ _id: id, ...filter });
+  if (!asset) return { errorCode: "not_found", result: null };
+  const disposal: any = asset.disposal;
+  const receivable = round2(Number(disposal?.receivable) || 0);
+  if (asset.status !== "Disposed" || receivable <= 0) invalid("This asset was not sold on credit.");
+  const amount = round2(Number(data.amount) || 0);
+  positive(amount, "Amount");
+  const received = round2((disposal.receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0));
+  if (amount > round2(receivable - received) + 0.004) {
+    return { errorCode: "exceeds_balance", result: null };
+  }
+  if (!data.date) invalid("Enter the date the money was received.");
+  notInFuture(data.date, "Receipt date");
+  const date = toDateOnly(data.date);
+  if (toUtcDateOnly(date) < toUtcDateOnly(disposal.date)) invalid("Receipt date can't be before the sale date.");
+
+  const scope: TenantScope = {
+    adminId: asset.adminId ? String(asset.adminId) : null,
+    merchantId: asset.merchantId ? String(asset.merchantId) : null,
+  };
+  let bankChartId: string;
+  if (data.bankAccountId) {
+    const bank = await BankAccountModel.findOne({ _id: data.bankAccountId, ...inTenant(scope), status: "Active" }).lean();
+    if (!bank?.chartAccountId) return { errorCode: "bank_account_required", result: null };
+    bankChartId = String(bank.chartAccountId);
+  } else if (data.method === "Cash") {
+    bankChartId = String((await ensureCashOnHand(scope, actor))._id);
+  } else {
+    const main = await ChartOfAccountModel.findOne({ ...inTenant(scope), code: "1010" }).lean();
+    if (!main) throw new Error("Chart of Accounts is missing code 1010 for this tenant.");
+    bankChartId = String(main._id);
+  }
+  const receivableAccount = await ensureAccountsReceivable(scope, actor);
+  const journal = await createJournalEntry({
+    tenant: scope,
+    createdBy: actor,
+    date,
+    memo: `Receipt for asset sale ${asset.assetTag} — ${asset.name}`,
+    lines: [
+      { accountId: bankChartId, debit: amount, credit: 0 },
+      { accountId: String(receivableAccount._id), debit: 0, credit: amount },
+    ],
+  });
+  disposal.receipts = [
+    ...(disposal.receipts || []),
+    {
+      date,
+      amount,
+      method: data.method || null,
+      reference: data.reference || null,
+      bankAccountId: data.bankAccountId || null,
+      journalEntryId: journal._id,
+      createdBy: actor,
+    },
+  ];
+  asset.markModified("disposal");
   await asset.save();
   await populateAll(asset);
   return { errorCode: "success", result: mapDbToDto(asset) };
@@ -1596,6 +1693,7 @@ export {
   getDistinctLocations,
   getDistinctLocationsPaged,
   getSummary,
+  addDisposalReceipt,
   postDepreciationTx as postDepreciation,
   postAppreciationTx as postAppreciation,
   addPaymentTx as addPayment,

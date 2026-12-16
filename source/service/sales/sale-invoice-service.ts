@@ -8,6 +8,7 @@ import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
 import { positive } from "../../utility/helper/input-guard";
 import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
+import { listOpenAssetSaleReceivables } from "../asset/asset-sale-receivable";
 import { asOfEnd, upTo } from "../../utility/helper/as-of";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { CustomerModel } from "../../model/sales/customer-model";
@@ -787,8 +788,11 @@ const getReceivables = async (
     });
   }
 
-  // Newest first — latest receivable (invoice or opening balance) on top.
-  const merged = [...openingRows, ...open].sort((a, b) => {
+  // Assets sold on credit are receivables too (cleared from the asset's page).
+  const assetSaleRows = (await listOpenAssetSaleReceivables(filter, options, cutoff)) as saleInvoiceDto[];
+
+  // Newest first — latest receivable (invoice, asset sale or opening balance) on top.
+  const merged = [...openingRows, ...open, ...assetSaleRows].sort((a, b) => {
     const ad = a.date || "";
     const bd = b.date || "";
     return String(bd).localeCompare(String(ad));

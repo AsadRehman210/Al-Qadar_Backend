@@ -74,6 +74,23 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
         reason: dbModel.disposal.reason || null,
         approvedBy: dbModel.disposal.approvedBy ? String(dbModel.disposal.approvedBy) : null,
         journalEntryId: dbModel.disposal.journalEntryId ? String(dbModel.disposal.journalEntryId) : null,
+        customerId: (dbModel.disposal as any).customerId ? String((dbModel.disposal as any).customerId) : null,
+        receivable: Number((dbModel.disposal as any).receivable) || 0,
+        receivedAmount: ((dbModel.disposal as any).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0),
+        balanceDue:
+          Math.round(
+            ((Number((dbModel.disposal as any).receivable) || 0) -
+              ((dbModel.disposal as any).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)) *
+              100
+          ) / 100,
+        receipts: ((dbModel.disposal as any).receipts || []).map((r: any) => ({
+          id: r._id ? String(r._id) : undefined,
+          date: r.date ? new Date(r.date).toISOString().slice(0, 10) : null,
+          amount: Number(r.amount) || 0,
+          method: r.method || null,
+          reference: r.reference || null,
+          bankAccountId: r.bankAccountId ? String(r.bankAccountId) : null,
+        })),
       }
     : null;
 

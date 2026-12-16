@@ -249,6 +249,23 @@ const dispose = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const addDisposalReceipt = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    if (!req.body.date || !req.body.amount) {
+      return res.json(missingError([["date", !req.body.date], ["amount", !req.body.amount]]));
+    }
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await assetService.addDisposalReceipt(req.params.id, req.body, filter, resolveActorId(user));
+    if (result.errorCode !== "success") {
+      return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
 const getSummary = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
@@ -385,6 +402,7 @@ export {
   addDocument,
   removeDocument,
   dispose,
+  addDisposalReceipt,
   getDistinctLocations,
   getSummary,
   postDepreciation,
