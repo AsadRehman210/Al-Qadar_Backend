@@ -79,7 +79,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
 const getReceivables = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string; search?: string; customerId?: string };
+    const query = req.query as { page?: string; limit?: string; adminId?: string; merchantId?: string; search?: string; customerId?: string; asOf?: string };
     const page = !query.page || isNaN(Number(query.page)) ? 1 : Number(query.page);
     // limit=all: every open row in one response (the Aging report buckets
     // all of them; a fixed page size silently dropped the rest).
@@ -91,6 +91,7 @@ const getReceivables = async (req: Request, res: Response): Promise<Response> =>
     const result = await saleInvoiceService.getReceivables(filter, page, limit, {
       search: query.search,
       customerId: query.customerId,
+      asOf: query.asOf,
     });
 
     return res.json(

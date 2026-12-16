@@ -1,3 +1,4 @@
+import { asOfEnd } from "../../utility/helper/as-of";
 import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
@@ -680,7 +681,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
 
 const listOpenPayables = async (
   filter: Record<string, unknown>,
-  options: { search?: string; supplierId?: string } = {}
+  options: { search?: string; supplierId?: string; asOf?: string } = {}
 ): Promise<
   {
     id: string;
@@ -696,6 +697,7 @@ const listOpenPayables = async (
     paymentStatus: string | null;
   }[]
 > => {
+  const cutoff = asOfEnd(options.asOf);
   const query = {
     ...filter,
     posted: true,
@@ -709,6 +711,19 @@ const listOpenPayables = async (
   const rows = [];
   for (const raw of data) {
     const dto = mapDbToDto(raw as any);
+    if (cutoff) {
+      // As of that day: purchases made later are not owed yet, and a payment
+      // counts only if it was made (and not yet reversed) by then.
+      if (dto.date && new Date(dto.date).getTime() > cutoff.getTime()) continue;
+      const paid = (dto.paymentHistory || [])
+        .filter(
+          (p: any) =>
+            (!p.date || new Date(p.date).getTime() <= cutoff.getTime()) &&
+            (!p.reversedAt || new Date(p.reversedAt).getTime() > cutoff.getTime())
+        )
+        .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+      dto.balanceDue = Math.round(((dto.total || 0) - paid) * 100) / 100;
+    }
     if ((dto.balanceDue || 0) <= 0) continue;
     rows.push({
       id: dto.id,
