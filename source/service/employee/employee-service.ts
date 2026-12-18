@@ -24,6 +24,8 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/employee/em
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildPersonSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { pickAllowed } from "../../utility/helper/pick";
+import { invalid, validEmail } from "../../utility/helper/input-guard";
+import { toCalendarDate } from "../../utility/helper/date-only";
 
 interface CreateEmployeeInput {
   employeeCode?: string;
@@ -106,6 +108,111 @@ interface EmployeeResult {
   errorCode: EmployeeErrorCode;
   result: employeeDto | null;
 }
+
+const DAY_MS = 86400000;
+const PHONE_RE = /^\+?[0-9][0-9\s\-()]{5,19}$/;
+const ENUMS: Record<string, string[]> = {
+  gender: ["male", "female"],
+  blood_group: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
+  marital_status: ["single", "married"],
+  nationality_type: ["Saudi", "Expatriate"],
+  employment_type: ["permanent", "contract", "trainee"],
+  status: ["probation", "active", "resigned", "retired", "terminated", "absconding", "contract_ended"],
+};
+const MAX_LEN: Record<string, [string, number]> = {
+  employeeCode: ["Employee code", 20],
+  last_name: ["Last name", 50],
+  address: ["Address", 500],
+  nationality: ["Nationality", 50],
+  national_id: ["National ID", 30],
+  work_permit_no: ["Work permit number", 30],
+  work_location: ["Work location", 100],
+};
+
+const parseDay = (value: unknown, label: string): Date => {
+  const d = toCalendarDate(value as string);
+  if (Number.isNaN(d.getTime())) invalid(`${label} is not a valid date.`);
+  return d;
+};
+
+// Shape/range checks for the person's own fields. findOneAndUpdate skips the
+// schema's enum validators, so every enum and length is checked here for both
+// create and update. `partial` = update (absent fields are left alone).
+const validateEmployeeInput = (data: Partial<CreateEmployeeInput>, partial: boolean): void => {
+  const d = data as Record<string, any>;
+  if (!partial || d.first_name !== undefined) {
+    const name = String(d.first_name ?? "").trim();
+    if (name.length < 1 || name.length > 50) invalid("First name must be 1 to 50 characters.");
+    d.first_name = name;
+  }
+  for (const [field, [label, max]] of Object.entries(MAX_LEN)) {
+    const v = d[field];
+    if (v === undefined || v === null || v === "") continue;
+    if (typeof v !== "string") invalid(`${label} must be text.`);
+    if (v.length > max) invalid(`${label} can be at most ${max} characters.`);
+  }
+  for (const [field, allowed] of Object.entries(ENUMS)) {
+    const v = d[field];
+    if (v === undefined || v === null || v === "") continue;
+    if (!allowed.includes(String(v))) invalid(`${field.replace(/_/g, " ")} has an invalid value.`);
+  }
+  validEmail(d.email);
+  if (typeof d.email === "string" && d.email.length > 100) invalid("Email can be at most 100 characters.");
+  for (const f of ["phone", "emergency_contact"]) {
+    if (d[f] && !PHONE_RE.test(String(d[f]).trim())) invalid(`${f === "phone" ? "Phone number" : "Emergency contact"} is not valid.`);
+  }
+
+  const today = todayCalendarDate().getTime();
+  const dob = d.dob ? parseDay(d.dob, "Date of birth") : null;
+  if (dob) {
+    if (dob.getTime() > today) invalid("Date of birth cannot be in the future.");
+    const age = (today - dob.getTime()) / (365.25 * DAY_MS);
+    if (age < 15) invalid("Employee must be at least 15 years old.");
+    if (age > 100) invalid("Date of birth is not valid.");
+  }
+  const joined = d.joining_date ? parseDay(d.joining_date, "Joining date") : null;
+  if (joined) {
+    if (joined.getUTCFullYear() < 1950) invalid("Joining date is too far in the past.");
+    if (joined.getTime() > today + 365 * DAY_MS) invalid("Joining date must be within a year from today.");
+    if (dob && joined.getTime() < dob.getTime() + 15 * 365 * DAY_MS) invalid("Joining date cannot be before the employee turned 15.");
+  }
+  if (d.probation_end) {
+    const pe = parseDay(d.probation_end, "Probation end date");
+    if (joined && pe < joined) invalid("Probation end date cannot be before the joining date.");
+    if (pe.getTime() > today + 5 * 365 * DAY_MS) invalid("Probation end date is too far ahead.");
+  }
+  for (const [f, label] of [
+    ["national_id_expiry", "National ID expiry"],
+    ["work_permit_expiry", "Work permit expiry"],
+    ["resignation_date", "Resignation date"],
+    ["retirement_date", "Retirement date"],
+    ["termination_date", "Termination date"],
+    ["last_seen_date", "Last seen date"],
+  ] as const) {
+    if (d[f]) parseDay(d[f], label);
+  }
+
+  for (const [f, label] of [["education", "Education"], ["certificates", "Certificates"], ["skills", "Skills"]] as const) {
+    if (d[f] === undefined || d[f] === null) continue;
+    if (!Array.isArray(d[f])) invalid(`${label} must be a list.`);
+    if (d[f].length > 30) invalid(`${label} can have at most 30 entries.`);
+  }
+  for (const sk of (d.skills || []) as Array<Record<string, any>>) {
+    if (sk.proficiency_level && !["beginner", "intermediate", "advanced", "expert"].includes(sk.proficiency_level)) invalid("Skill proficiency level is not valid.");
+    if (sk.skill_type && !["technical", "soft_skill", "language"].includes(sk.skill_type)) invalid("Skill type is not valid.");
+    if (sk.years_experience !== undefined && sk.years_experience !== null && sk.years_experience !== "") {
+      const y = Number(sk.years_experience);
+      if (!Number.isFinite(y) || y < 0 || y > 60) invalid("Skill years of experience must be between 0 and 60.");
+    }
+  }
+  if (Array.isArray(d.weekly_schedule)) {
+    const days = d.weekly_schedule.map((x: any) => x?.day);
+    const valid = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    if (days.some((x: string) => !valid.includes(x)) || new Set(days).size !== days.length) invalid("Weekly schedule has an invalid or repeated day.");
+  }
+};
+
+const isId = (v: unknown): boolean => mongoose.isValidObjectId(v);
 
 const inTenant = (scope: TenantScope) => ({
   adminId: scope.adminId,
@@ -255,18 +362,28 @@ const validateReferences = async (
   scope: TenantScope,
   employeeId?: string
 ): Promise<EmployeeErrorCode | null> => {
-  if (data.departmentId && !(await departmentExists(data.departmentId, scope))) {
+  if (data.departmentId && (!isId(data.departmentId) || !(await departmentExists(data.departmentId, scope)))) {
     return "invalid_department";
   }
-  if (data.designationId && !(await designationExists(data.designationId, scope))) {
+  if (data.designationId && (!isId(data.designationId) || !(await designationExists(data.designationId, scope)))) {
     return "invalid_designation";
   }
+  if (data.managerEmployeeId && !isId(data.managerEmployeeId)) return "invalid_manager";
   const orgError = await validateDepartmentAndDesignation(data, scope, employeeId);
   if (orgError) return orgError;
   const dupError = await findDuplicateIdentity(data, scope, employeeId);
   if (dupError) return dupError;
   if (data.managerEmployeeId && !(await managerExists(data.managerEmployeeId, scope))) {
     return "invalid_manager";
+  }
+  if (data.managerEmployeeId) {
+    const mgrNow = employeeId
+      ? await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).select("managerEmployeeId").lean()
+      : null;
+    if (!mgrNow || !sameId(mgrNow.managerEmployeeId, data.managerEmployeeId)) {
+      const mgr = await EmployeeModel.findOne({ _id: data.managerEmployeeId, ...inTenant(scope) }).select("status").lean();
+      if (!mgr || !["active", "probation"].includes(String(mgr.status))) return "invalid_manager";
+    }
   }
   if (data.managerEmployeeId && (await wouldCreateManagerCycle(employeeId, data.managerEmployeeId, scope))) {
     return "manager_cycle";
@@ -283,6 +400,7 @@ const create = async (
   createdBy: string
 ): Promise<EmployeeResult> => {
   data = pickAllowed(data, EMPLOYEE_EDITABLE_FIELDS) as CreateEmployeeInput;
+  validateEmployeeInput(data, false);
   // A new employee can't start in an exit status — exits go through Offboarding.
   if (data.status && EXIT_STATUSES.includes(String(data.status))) return { errorCode: "use_offboarding", result: null };
   const invalidRef = await validateReferences(data, scope);
@@ -392,6 +510,7 @@ const update = async (
   options: { fromOffboarding?: boolean } = {}
 ): Promise<EmployeeResult> => {
   data = pickAllowed(data as CreateEmployeeInput, EMPLOYEE_EDITABLE_FIELDS);
+  validateEmployeeInput(data, true);
   if (data.status && !options.fromOffboarding) {
     const current = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).select("status").lean();
     if (!current) return { errorCode: "not_found", result: null };
@@ -548,6 +667,8 @@ const extendProbation = async (
   today.setUTCHours(0, 0, 0, 0);
   const floor = employee.probation_end && employee.probation_end > today ? employee.probation_end : today;
   if (newEnd <= floor) return { errorCode: "invalid_date", result: null };
+  if (newEnd.getTime() > today.getTime() + 2 * 365 * DAY_MS) invalid("Probation cannot be extended more than 2 years ahead.");
+  if (data.reason && String(data.reason).length > 500) invalid("Reason can be at most 500 characters.");
   employee.probationHistory = [
     ...(employee.probationHistory || []),
     { previousEnd: employee.probation_end || null, newEnd, reason: data.reason || null, by: new mongoose.Types.ObjectId(actorId), on: new Date() },
