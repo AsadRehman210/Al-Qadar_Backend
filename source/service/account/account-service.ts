@@ -10,9 +10,11 @@ export const DEFAULT_THEME_COLOR = "#3643AB";
 // whatever the client sends.
 const getTenantCurrency = async (scope: TenantScope): Promise<string> => {
   const ownerId = scope.merchantId || scope.adminId;
-  if (!ownerId) return DEFAULT_CURRENCY;
-
-  const owner = await AccountModel.findById(ownerId).select("currency").lean();
+  // No admin and no merchant = the Super Admin's own platform books, which run
+  // in the Super Admin account's currency.
+  const owner = ownerId
+    ? await AccountModel.findById(ownerId).select("currency").lean()
+    : await AccountModel.findOne({ role: "super_admin" }).select("currency").lean();
   return owner?.currency || DEFAULT_CURRENCY;
 };
 

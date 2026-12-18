@@ -517,6 +517,7 @@ const recordPayment = async (
     method: data.method,
     reference: data.reference,
     depositAccountId: data.depositAccountId,
+    payer: { adminId: null, merchantId: String(merchant._id) },
     recordedBy: String(recorder.id),
   };
   if (recorder.role === Enums.AccountRole.super_admin) await postPlatformFeeIncome(fee);

@@ -353,6 +353,7 @@ const recordPayment = async (
     method: data.method,
     reference: data.reference,
     depositAccountId: data.depositAccountId,
+    payer: { adminId: String(admin._id), merchantId: null },
     recordedBy: String(recorder.id),
   });
 
