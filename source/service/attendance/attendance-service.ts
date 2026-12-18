@@ -12,6 +12,17 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { tenantToday } from "../../utility/helper/tenant-books";
+import { invalid } from "../../utility/helper/input-guard";
+
+// Upserts skip Mongoose's enum validation, so the allowed statuses are
+// checked here — a stray "present"/"bogus" would otherwise be stored and
+// never counted by the dashboard, payroll or reports.
+const ATTENDANCE_STATUSES: AttendanceStatus[] = ["Present", "Absent", "Leave", "Holiday", "Half-day"];
+const checkStatus = (status: unknown): void => {
+  if (!ATTENDANCE_STATUSES.includes(status as AttendanceStatus)) {
+    invalid(`Attendance status must be one of: ${ATTENDANCE_STATUSES.join(", ")}.`);
+  }
+};
 
 interface MarkAttendanceInput {
   employeeId: string;
@@ -230,6 +241,7 @@ const markAttendance = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AttendanceResult> => {
+  checkStatus(data.status);
   const dateOnly = toCalendarDate(data.date);
   const check = await validateMark(data.employeeId, dateOnly, data.checkIn, data.checkOut, data.shiftType, scope);
   if (check !== "success") return { errorCode: check, result: null };
@@ -284,6 +296,7 @@ const markAttendanceBulk = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<attendanceDto[]> => {
+  checkStatus(data.status);
   const dates: string[] = [];
   let cursor = moment.utc(toCalendarDate(data.startDate));
   const last = moment.utc(toCalendarDate(data.endDate));
@@ -454,6 +467,7 @@ const update = async (
   filter: Record<string, unknown>,
   scope: TenantScope
 ): Promise<AttendanceResult> => {
+  if (data.status !== undefined) checkStatus(data.status);
   const existing = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
     .select("employeeId checkIn checkOut date leaveId shiftType")
     .lean();
