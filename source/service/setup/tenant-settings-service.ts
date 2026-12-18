@@ -64,7 +64,11 @@ const toDto = (a: any): tenantSettingsDto => {
 };
 
 const getSettings = async (scope: TenantScope): Promise<tenantSettingsDto> => {
-  const account = await AccountModel.findById(tenantOwnerId(scope)).lean();
+  // Platform books (no admin/merchant) belong to the Super Admin account.
+  const ownerId = tenantOwnerId(scope);
+  const account = ownerId
+    ? await AccountModel.findById(ownerId).lean()
+    : await AccountModel.findOne({ role: "super_admin" }).lean();
   if (!account) notFound("Account not found.");
   return toDto(account);
 };
