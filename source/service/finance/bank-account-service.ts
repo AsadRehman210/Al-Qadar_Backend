@@ -68,7 +68,8 @@ const create = async (
     bankName: data.bankName || null,
     accountNumber: data.accountNumber || null,
     type: data.type,
-    currency: data.currency || (await getTenantCurrency(scope)),
+    // Locked to the books' own currency — whatever the client sends is ignored.
+    currency: await getTenantCurrency(scope),
     chartAccountId: chartAccount._id,
     openingBalance: data.openingBalance || 0,
     openingBalanceDate: data.openingBalance ? new Date() : null,
