@@ -9,6 +9,10 @@ import { buildSearchCondition, buildExactFilters } from "../../utility/helper/li
 import { invalid, accountBalance } from "../../utility/helper/input-guard";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 
+import { AccountModel } from "../../model/account/account-model";
+import { AccountRole } from "../../utility/helper/constants/enum";
+import { ensureDefaultBankAccounts } from "./bank-account-service";
+
 const SYSTEM_CODES = new Set(DEFAULT_CHART_OF_ACCOUNTS.map((a) => a.code));
 
 // Called once, right after an Admin or Merchant account is created, so Loan/
@@ -27,6 +31,28 @@ const seedDefaultChartOfAccounts = async (tenant: TenantScope, createdBy: string
   }));
 
   await ChartOfAccountModel.insertMany(docs);
+};
+
+/**
+ * The Super Admin's own platform books live under adminId null / merchantId
+ * null. Idempotent: seeds the default chart and the Cash / Bank money accounts
+ * the first time, and does nothing afterwards. Runs at start-up and on every
+ * Super Admin login (the account can be created after the server started).
+ */
+const ensurePlatformBooks = async (): Promise<void> => {
+  const owner = await AccountModel.findOne({ role: AccountRole.super_admin }).select("_id").lean();
+  if (!owner) return;
+  const tenant = { adminId: null, merchantId: null };
+  const seeded = await ChartOfAccountModel.exists({ adminId: null, merchantId: null });
+  if (!seeded) {
+    try {
+      await seedDefaultChartOfAccounts(tenant, String(owner._id));
+    } catch (err) {
+      // Lost a race with a concurrent first login (unique tenant+code index).
+      if (!(await ChartOfAccountModel.exists({ adminId: null, merchantId: null }))) throw err;
+    }
+  }
+  await ensureDefaultBankAccounts(tenant, String(owner._id));
 };
 
 export interface ChartOfAccountListOptions {
@@ -184,6 +210,7 @@ const updateTx = transactional(update);
 
 export {
   seedDefaultChartOfAccounts,
+  ensurePlatformBooks,
   createTx as create,
   getAll,
   get,

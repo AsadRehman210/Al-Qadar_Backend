@@ -3,7 +3,7 @@ import * as chartOfAccountService from "../../service/finance/chart-of-account-s
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,7 +12,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await chartOfAccountService.create(req.body, scope, user.id);
 
     if (result.errorCode === "duplicate_entry") {
@@ -77,7 +77,7 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const filter = buildBooksFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await chartOfAccountService.update(req.params.id, req.body, filter);
 
     if (result.errorCode === "not_found") {

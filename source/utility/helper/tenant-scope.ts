@@ -56,6 +56,30 @@ const resolveTenantScope = (user: RequestUser, body: ScopeBody): TenantScope => 
 };
 
 /**
+ * Scope for WRITES to the finance books. The Super Admin has its own platform
+ * books (adminId null, merchantId null) and can only ever write there — body
+ * adminId/merchantId are ignored, so it cannot post into an Admin's or a
+ * Merchant's books. Everyone else resolves exactly as resolveTenantScope.
+ */
+const resolveBooksScope = (user: RequestUser, body: ScopeBody): TenantScope => {
+  if (user.role === AccountRole.super_admin) return { adminId: null, merchantId: null };
+  return resolveTenantScope(user, body);
+};
+
+/**
+ * Filter for WRITES that target an existing record (update, void, reverse,
+ * delete). Same rule as resolveBooksScope: the Super Admin only ever reaches
+ * its own platform books, even if it passes ?merchantId= / ?adminId=.
+ */
+const buildBooksFilter = (
+  user: RequestUser,
+  query: { adminId?: string; merchantId?: string }
+): Record<string, unknown> => {
+  if (user.role === AccountRole.super_admin) return { adminId: null, merchantId: null };
+  return buildScopeFilter(user, query);
+};
+
+/**
  * Builds the Mongo filter for LIST/READ endpoints.
  *
  * Employee Management, Finance, etc. are each own-data-only by default —
@@ -134,4 +158,4 @@ const buildOwnerScopeFilter = (user: RequestUser): Record<string, unknown> => {
   return { adminId: null, merchantId: null };
 };
 
-export { resolveTenantScope, buildScopeFilter, buildOwnerScopeFilter, toAggregateFilter, resolveActorId };
+export { resolveTenantScope, resolveBooksScope, buildBooksFilter, buildScopeFilter, buildOwnerScopeFilter, toAggregateFilter, resolveActorId };

@@ -1,3 +1,4 @@
+import { ensurePlatformBooks } from "../finance/chart-of-account-service";
 import bcrypt from "bcrypt";
 import { AccountModel, IAccountModel } from "../../model/account/account-model";
 import { userModel } from "../../model/user/user-model";
@@ -145,6 +146,11 @@ const login = async (
     adminId: account.adminId || null,
     authTime: newAuthTime(),
   });
+
+  // The Super Admin's platform books are created on first use.
+  if (account.role === Enums.AccountRole.super_admin) {
+    await ensurePlatformBooks().catch((err) => console.error("[finance] platform books check failed:", err?.message || err));
+  }
 
   const accountDtoResult = applyOwnerIdentity(await toSessionAccount(account), account);
 

@@ -132,8 +132,19 @@ const MERCHANT_EXCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.adminManagement),
 ]);
 
-// The super_admin portal has only Dashboard, Admins, Merchants and Access Control.
+// The super_admin portal has Dashboard, Admins, Merchants, its own platform
+// Finance books (core: bank, chart, income, expenses, journal/ledger/reports,
+// year-end, budget) and Access Control.
 const SUPER_ADMIN_INCLUDES = new Set<string>([
+  ...Object.values(PERMISSIONS.chartOfAccount),
+  ...Object.values(PERMISSIONS.journal),
+  ...Object.values(PERMISSIONS.ledger),
+  ...Object.values(PERMISSIONS.financeReports),
+  ...Object.values(PERMISSIONS.bankAccount),
+  ...Object.values(PERMISSIONS.incomeEntry),
+  ...Object.values(PERMISSIONS.businessExpense),
+  ...Object.values(PERMISSIONS.yearEndClose),
+  ...Object.values(PERMISSIONS.budget),
   ...Object.values(PERMISSIONS.user),
   ...Object.values(PERMISSIONS.role),
   ...Object.values(PERMISSIONS.dashboard),

@@ -3,7 +3,7 @@ import * as bankAccountService from "../../service/finance/bank-account-service"
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,7 +12,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await bankAccountService.create(req.body, scope, user.id);
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
   } catch (err: any) {
@@ -67,7 +67,7 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const filter = buildBooksFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await bankAccountService.update(req.params.id, req.body, filter);
 
     if (result.errorCode === "not_found") {
@@ -104,7 +104,7 @@ const postEntry = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await bankAccountService.postEntry(
       req.params.id,
       { date: new Date(date), type: type as any, amount, targetBankAccountId, description, reference },
@@ -127,7 +127,7 @@ const postEntry = async (req: Request, res: Response): Promise<Response> => {
 const setOpeningBalance = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await bankAccountService.setOpeningBalance(
       req.params.id,
       { amount: req.body.amount, date: req.body.date },

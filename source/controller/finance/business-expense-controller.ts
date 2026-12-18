@@ -4,7 +4,7 @@ import * as businessExpenseService from "../../service/finance/business-expense-
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -14,7 +14,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await businessExpenseService.create(req.body, scope, user.id);
 
     if (result.errorCode === "not_found") {
@@ -75,7 +75,7 @@ const get = async (req: Request, res: Response): Promise<Response> => {
 const voidEntry = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const filter = buildBooksFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await businessExpenseService.voidEntry(req.params.id, filter, resolveActorId(user), requireReason(req.body?.reason));
     if (result.errorCode === "not_found") return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));

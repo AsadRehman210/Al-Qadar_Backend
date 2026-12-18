@@ -39,6 +39,7 @@ import * as Enums from "./source/utility/helper/constants/enum";
 import { startAgenda, stopAgenda } from "./source/config/agenda";
 import { dbReady } from "./source/config/database";
 import { transactionsSupported } from "./source/utility/helper/transaction";
+import { ensurePlatformBooks } from "./source/service/finance/chart-of-account-service";
 import { ensureDefaultBankAccountsForAllTenants } from "./source/service/finance/bank-account-service";
 import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
@@ -209,6 +210,7 @@ dbReady
   .catch(() => undefined);
 dbReady
   .then(() => ensureDefaultBankAccountsForAllTenants())
+  .then(() => ensurePlatformBooks())
   .catch((err) => console.error("[bank] default accounts check failed:", err?.message || err));
 startAgenda()
   .then(() => {

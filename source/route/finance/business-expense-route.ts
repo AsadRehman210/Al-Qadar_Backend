@@ -6,7 +6,7 @@ import { AccountRole } from "../../utility/helper/constants/enum";
 
 const businessExpenseRoute = Router();
 
-const canWrite = requireRole(AccountRole.admin, AccountRole.merchant);
+const canWrite = requireRole(AccountRole.super_admin, AccountRole.admin, AccountRole.merchant);
 const canRead = requireRole(AccountRole.super_admin, AccountRole.admin, AccountRole.merchant);
 
 businessExpenseRoute

@@ -3,7 +3,7 @@ import * as budgetService from "../../service/finance/budget-service";
 import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser } from "../../utility/helper/tenant-scope";
 import { getSettings } from "../../service/setup/tenant-settings-service";
 
 const upsert = async (req: Request, res: Response): Promise<Response> => {
@@ -14,7 +14,7 @@ const upsert = async (req: Request, res: Response): Promise<Response> => {
     }
 
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await budgetService.upsert(req.body, scope, user.id);
 
     if (result.errorCode === "account_not_found") {
@@ -48,7 +48,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
 const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const filter = buildBooksFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await budgetService.deleteByID(req.params.id, filter);
 
     if (result.errorCode === "not_found") {
@@ -66,7 +66,7 @@ const getBudgetVsActual = async (req: Request, res: Response): Promise<Response>
     const query = req.query as { adminId?: string; merchantId?: string; year?: string };
     const filter = buildScopeFilter(user, query);
     // Fiscal year from Settings → Financial; default = the current one.
-    const settings = await getSettings(resolveTenantScope(user, {}));
+    const settings = await getSettings(resolveBooksScope(user, {}));
     const year = /^\d{4}$/.test(String(query.year || "")) ? String(query.year) : settings.currentFiscalYear.from.slice(0, 4);
     const result = await budgetService.getBudgetVsActual(filter, year, settings.fiscalYearStartMonth);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));

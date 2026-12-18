@@ -4,13 +4,13 @@ import * as yearEndService from "../../service/finance/year-end-close-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
 
 const preview = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const query = req.query as { fromDate?: string; toDate?: string; adminId?: string; merchantId?: string };
-    const scope = resolveTenantScope(user, query);
+    const scope = resolveBooksScope(user, query);
     const result = await yearEndService.getPreview(scope, String(query.fromDate || ""), String(query.toDate || ""));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err: any) {
@@ -23,7 +23,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const { fromDate, toDate } = req.body;
     if (!fromDate || !toDate) return res.json(missingError([["fromDate", !fromDate], ["toDate", !toDate]]));
     const user = req.user as RequestUser;
-    const scope = resolveTenantScope(user, req.body);
+    const scope = resolveBooksScope(user, req.body);
     const result = await yearEndService.create(req.body, scope, resolveActorId(user));
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
   } catch (err: any) {
@@ -49,7 +49,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
 const reverse = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const filter = buildBooksFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await yearEndService.reverse(req.params.id, filter, resolveActorId(user), requireReason(req.body?.reason));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
   } catch (err: any) {
