@@ -10,6 +10,27 @@ import { appraisalDto } from "../../utility/dtos/performance/appraisal-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/performance/appraisal-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { invalid } from "../../utility/helper/input-guard";
+
+const ACTIVE_STATUSES = ["active", "probation"];
+
+const checkText = (value: unknown, label: string, max: number): void => {
+  if (value !== undefined && value !== null && String(value).length > max) invalid(`${label} must be ${max} characters or fewer.`);
+};
+
+const checkYear = (year: unknown): void => {
+  const y = Number(year);
+  if (!Number.isInteger(y) || y < 2000 || y > new Date().getFullYear() + 1) {
+    invalid(`Year must be between 2000 and ${new Date().getFullYear() + 1}.`);
+  }
+};
+
+const checkAppraisalText = (data: Partial<CreateAppraisalInput>): void => {
+  checkText(data.selfComment, "Self comment", 2000);
+  checkText(data.managerComment, "Manager comment", 2000);
+  checkText(data.period, "Period", 50);
+  checkText(data.department, "Department", 100);
+};
 
 export interface AppraisalListOptions {
   search?: string;
@@ -102,6 +123,17 @@ const validateKpis = (kpis: IKpiItem[]): AppraisalErrorCode | null => {
   if (kpis.some((k) => !k.goal || k.goal.length < 5)) {
     return "invalid_kpi_goal";
   }
+  if (kpis.length > 20) invalid("An appraisal can have at most 20 KPIs.");
+  for (const k of kpis) {
+    checkText(k.goal, "KPI goal", 200);
+    checkText(k.comments, "KPI comments", 1000);
+    checkText(k.category, "KPI category", 50);
+    // Weights are percentages: each one positive, together exactly 100.
+    const w = Number(k.weight);
+    if (!Number.isFinite(w) || w <= 0 || w > 100) invalid("Each KPI weight must be between 1 and 100.");
+    if (k.targetScore !== null && k.targetScore !== undefined && !validScore(Number(k.targetScore))) invalid("KPI target score must be between 1 and 5.");
+  }
+  if (new Set(kpis.map((k) => k.id)).size !== kpis.length) invalid("KPI ids must be unique.");
   if (kpis.some((k) => !validScore(k.achievedScore))) return "invalid_score";
   const totalWeight = kpis.reduce((sum, k) => sum + (Number(k.weight) || 0), 0);
   if (Math.round(totalWeight) !== 100) {
@@ -166,10 +198,12 @@ const create = async (
   if (String(data.employeeId) === String(data.reviewerId)) {
     return { errorCode: "reviewer_same_as_employee", result: null };
   }
+  checkYear(data.year);
+  checkAppraisalText(data);
 
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
-  if (!["active", "probation"].includes(String(employee.status || ""))) {
+  if (!ACTIVE_STATUSES.includes(String(employee.status || ""))) {
     return { errorCode: "inactive_employee", result: null };
   }
   if (data.cycle && !APPRAISAL_CYCLES.includes(String(data.cycle))) {
@@ -177,7 +211,7 @@ const create = async (
   }
 
   const reviewer = await EmployeeModel.findOne({ _id: data.reviewerId, ...inTenant(scope) }).lean();
-  if (!reviewer) return { errorCode: "invalid_reviewer", result: null };
+  if (!reviewer || !ACTIVE_STATUSES.includes(String(reviewer.status || ""))) return { errorCode: "invalid_reviewer", result: null };
 
   const kpis = normalizeKpis(data.kpis);
   const kpiError = validateKpis(kpis);
@@ -227,6 +261,8 @@ const update = async (
   if (data.cycle && !APPRAISAL_CYCLES.includes(String(data.cycle))) {
     return { errorCode: "invalid_cycle", result: null };
   }
+  if (data.year !== undefined) checkYear(data.year);
+  checkAppraisalText(data);
 
   // Under review the reviewer only scores: KPI achievedScore / comments and
   // the manager comment. Goals and weights are fixed once submitted.
@@ -236,6 +272,7 @@ const update = async (
       const src = incoming.find((x) => x.id && x.id === k.id) || incoming[i];
       if (!src) return k;
       const score = src.achievedScore === null || src.achievedScore === undefined || (src.achievedScore as unknown) === "" ? null : Number(src.achievedScore);
+      checkText(src.comments, "KPI comments", 1000);
       return { ...k, achievedScore: score, comments: src.comments ?? k.comments };
     });
     if (kpis.some((k) => !validScore(k.achievedScore))) return { errorCode: "invalid_score", result: null };
@@ -258,13 +295,14 @@ const update = async (
   if (data.employeeId) {
     const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
     if (!employee) return { errorCode: "invalid_employee", result: null };
+    if (!ACTIVE_STATUSES.includes(String(employee.status || ""))) return { errorCode: "inactive_employee", result: null };
     appraisal.employeeId = employee._id as any;
     appraisal.employeeName = `${employee.first_name || ""} ${employee.last_name || ""}`.trim() || appraisal.employeeName;
   }
 
   if (data.reviewerId) {
     const reviewer = await EmployeeModel.findOne({ _id: data.reviewerId, ...inTenant(scope) }).lean();
-    if (!reviewer) return { errorCode: "invalid_reviewer", result: null };
+    if (!reviewer || !ACTIVE_STATUSES.includes(String(reviewer.status || ""))) return { errorCode: "invalid_reviewer", result: null };
     appraisal.reviewerId = reviewer._id as any;
     appraisal.reviewerName = `${reviewer.first_name || ""} ${reviewer.last_name || ""}`.trim() || appraisal.reviewerName;
   }
@@ -343,6 +381,7 @@ const finalize = async (
 
   const rating = weightedRating(appraisal.kpis || []);
   if (rating === null) return { errorCode: "scores_incomplete", result: null };
+  checkText(data.hrComment, "HR comment", 2000);
 
   const hasIncrement = data.incrementPercent !== undefined && data.incrementPercent !== null && data.incrementPercent !== "";
   if (hasIncrement) {
@@ -350,6 +389,12 @@ const finalize = async (
     const from = data.incrementEffectiveFrom ? new Date(data.incrementEffectiveFrom) : null;
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100 || !from || Number.isNaN(from.getTime())) {
       return { errorCode: "invalid_increment", result: null };
+    }
+    // An increment starts around now — not years back (it would rewrite paid
+    // months) and not years ahead.
+    const yearMs = 365 * 24 * 60 * 60 * 1000;
+    if (from.getTime() < Date.now() - yearMs || from.getTime() > Date.now() + yearMs) {
+      invalid("Increment effective date must be within a year of today.");
     }
     const current = await SalaryModel.findOne({
       employeeId: appraisal.employeeId,
