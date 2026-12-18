@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { apply, getAll, getByJob, updateStage, hire } from "../../controller/recruitment/candidate-controller";
+import { apply, getAll, getByJob, updateStage, hire, deleteByID } from "../../controller/recruitment/candidate-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -14,6 +14,7 @@ candidateRoute
   .get("/", verifyToken, canRead, getAll)
   .get("/job/:jobId", verifyToken, canRead, getByJob)
   .patch("/:id/stage", verifyToken, canWrite, updateStage)
-  .patch("/:id/hire", verifyToken, canWrite, hire);
+  .patch("/:id/hire", verifyToken, canWrite, hire)
+  .delete("/:id", verifyToken, canWrite, deleteByID);
 
 export default candidateRoute;

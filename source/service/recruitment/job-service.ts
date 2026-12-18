@@ -9,6 +9,31 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { stripProtected } from "../../utility/helper/pick";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { getTenantCurrency } from "../account/account-service";
+import { invalid, notInPast } from "../../utility/helper/input-guard";
+
+const JOB_STATUSES = ["Open", "On Hold", "Closed"];
+
+// Shared by create and update. `current` is the stored job on update: a
+// deadline that is already in the past may stay as it is (editing other
+// fields must not fail), but it can't be moved to another past date.
+const validateJobInput = (data: Partial<CreateJobInput>, current?: { deadline?: Date | null; openings?: number | null }): void => {
+  if (data.openings !== undefined && data.openings !== null) {
+    const n = Number(data.openings);
+    if (!Number.isInteger(n) || n < 1 || n > 100) invalid("Number of openings must be a whole number between 1 and 100.");
+  }
+  if (data.status !== undefined && !JOB_STATUSES.includes(String(data.status))) {
+    invalid(`Status must be one of: ${JOB_STATUSES.join(", ")}.`);
+  }
+  if (data.deadline) {
+    const unchanged =
+      current?.deadline && new Date(current.deadline).toISOString().slice(0, 10) === String(data.deadline).slice(0, 10);
+    if (!unchanged) notInPast(data.deadline, "Deadline");
+  }
+  for (const [label, v] of [["Description", data.description], ["Requirements", data.requirements]] as const) {
+    if (v !== undefined && v !== null && String(v).length > 20000) invalid(`${label} must be 20000 characters or fewer.`);
+  }
+  if (data.experience && String(data.experience).length > 100) invalid("Experience must be 100 characters or fewer.");
+};
 
 export interface JobListOptions {
   search?: string;
@@ -44,6 +69,7 @@ const generateJobCode = async (scope: TenantScope): Promise<string> =>
   nextCode({ model: JobModel, field: "jobCode", prefix: `JOB-${new Date().getFullYear()}-`, pad: 3, scope });
 
 const create = async (data: CreateJobInput, scope: TenantScope, createdBy: string): Promise<JobResult> => {
+  validateJobInput(data);
   const department = await DepartmentModel.findOne({ _id: data.departmentId, ...inTenant(scope) }).lean();
   if (!department) return { errorCode: "invalid_department", result: null };
 
@@ -152,7 +178,17 @@ const update = async (
   data: Partial<CreateJobInput> & { status?: string },
   filter: Record<string, unknown>
 ): Promise<JobResult> => {
+  const existing = await JobModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  if (!existing) return { errorCode: "not_found", result: null };
+  validateJobInput(data, existing);
+  if (data.openings !== undefined && data.openings !== null) {
+    const hired = await CandidateModel.countDocuments({ jobId: id, stage: "Hired", isDeleted: { $ne: true } });
+    if (Number(data.openings) < hired) invalid(`${hired} candidate(s) are already hired for this job, so openings can't be lower than that.`);
+  }
   const updatePayload: Record<string, unknown> = stripProtected(data);
+  // The title always follows the designation (set below) — never typed in.
+  delete updatePayload.title;
+  delete updatePayload.jobCode;
   // Currency is locked to the tenant's own account currency — never
   // updatable via this endpoint no matter what the client sends.
   delete updatePayload.currency;
@@ -161,10 +197,14 @@ const update = async (
   delete updatePayload.salaryMax;
   if (data.deadline) updatePayload.deadline = new Date(data.deadline);
 
-  if (data.designationId) {
+  if (data.designationId || data.departmentId) {
+    const departmentId = data.departmentId || String(existing.departmentId);
+    const designationId = data.designationId || String(existing.designationId);
+    const department = await DepartmentModel.findOne({ _id: departmentId, ...filter, isDeleted: { $ne: true } }).lean();
+    if (!department) return { errorCode: "invalid_department", result: null };
     const designation = await DesignationModel.findOne({
-      _id: data.designationId,
-      departmentId: data.departmentId,
+      _id: designationId,
+      departmentId,
       ...filter,
     }).lean();
     if (!designation) return { errorCode: "invalid_designation", result: null };
@@ -195,4 +235,19 @@ const closeIfPositionsFilled = async (jobId: string): Promise<void> => {
   }
 };
 
-export { create, getAll, getSummary, get, update, closeIfPositionsFilled };
+// Soft delete. A job that has produced a hire is part of the employee's
+// history, so it can't be removed; otherwise its candidates go with it.
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<{ errorCode: "success" | "not_found" | "has_hires" }> => {
+  const job = await JobModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
+  if (!job) return { errorCode: "not_found" };
+  const hired = await CandidateModel.countDocuments({ jobId: id, stage: "Hired", isDeleted: { $ne: true } });
+  if (hired > 0) return { errorCode: "has_hires" };
+  await CandidateModel.updateMany({ jobId: id, isDeleted: { $ne: true } }, { $set: { isDeleted: true } });
+  await JobModel.updateOne({ _id: id }, { $set: { isDeleted: true } });
+  return { errorCode: "success" };
+};
+
+export { create, getAll, getSummary, get, update, closeIfPositionsFilled, deleteByID };

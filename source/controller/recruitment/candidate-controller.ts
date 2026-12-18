@@ -129,4 +129,21 @@ const hire = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
-export { apply, getAll, getByJob, updateStage, hire };
+const deleteByID = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await candidateService.deleteByID(req.params.id, filter);
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "hired") {
+      return res.json(error("A hired candidate is now an employee and can't be deleted here.", Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { apply, getAll, getByJob, updateStage, hire, deleteByID };

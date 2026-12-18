@@ -101,10 +101,31 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
+    if (result.errorCode !== "success") {
+      const { message, code } = errorMessageFor(result.errorCode);
+      return res.json(error(message, code));
+    }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
   } catch (err: any) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
   }
 };
 
-export { create, getAll, getSummary, get, update };
+const deleteByID = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
+    const result = await jobService.deleteByID(req.params.id, filter);
+    if (result.errorCode === "not_found") {
+      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (result.errorCode === "has_hires") {
+      return res.json(error("This job has hired candidates, so it can't be deleted. Close it instead.", Enums.ErrorCode.failed));
+    }
+    return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
+  } catch (err: any) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  }
+};
+
+export { create, getAll, getSummary, get, update, deleteByID };

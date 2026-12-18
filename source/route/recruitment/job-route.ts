@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { create, getAll, getSummary, get, update } from "../../controller/recruitment/job-controller";
+import { create, getAll, getSummary, get, update, deleteByID } from "../../controller/recruitment/job-controller";
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
@@ -14,6 +14,7 @@ jobRoute
   .get("/", verifyToken, canRead, getAll)
   .get("/summary", verifyToken, canRead, getSummary)
   .get("/:id", verifyToken, canRead, get)
-  .put("/:id", verifyToken, canWrite, update);
+  .put("/:id", verifyToken, canWrite, update)
+  .delete("/:id", verifyToken, canWrite, deleteByID);
 
 export default jobRoute;

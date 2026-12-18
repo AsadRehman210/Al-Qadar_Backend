@@ -9,6 +9,20 @@ import * as employeeService from "../employee/employee-service";
 import * as onboardingService from "../onboarding/onboarding-service";
 import * as jobService from "./job-service";
 import { onboardingDto } from "../../utility/dtos/onboarding/onboarding-dto";
+import { invalid, validEmail } from "../../utility/helper/input-guard";
+
+const validateCandidate = (data: Partial<ApplyInput>): void => {
+  const name = String(data.name ?? "").trim();
+  if (name.length < 2 || name.length > 100) invalid("Candidate name must be 2 to 100 characters.");
+  if (data.email) {
+    validEmail(data.email, "Email");
+    if (String(data.email).length > 254) invalid("Email is too long.");
+  }
+  if (data.phone && !/^\+?[0-9][0-9\s\-()]{5,19}$/.test(String(data.phone).trim())) invalid("Phone number is not valid.");
+  if (data.experience && String(data.experience).length > 100) invalid("Experience must be 100 characters or fewer.");
+  if (data.currentCompany && String(data.currentCompany).length > 150) invalid("Current company must be 150 characters or fewer.");
+  if (data.notes && String(data.notes).length > 2000) invalid("Notes must be 2000 characters or fewer.");
+};
 
 interface ApplyInput {
   jobId: string;
@@ -45,7 +59,19 @@ const inTenant = (scope: TenantScope) => ({
   isDeleted: { $ne: true },
 });
 
+// A joining date is a real start date: valid, and within a year either way
+// (an old backdate or a far-future date would corrupt attendance and payroll).
+const validateJoiningDate = (value?: string): void => {
+  if (!value) return;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) invalid("Joining date is not a valid date.");
+  const now = Date.now();
+  const year = 365 * 24 * 60 * 60 * 1000;
+  if (d.getTime() < now - year || d.getTime() > now + year) invalid("Joining date must be within a year of today.");
+};
+
 const apply = async (data: ApplyInput, scope: TenantScope, createdBy: string): Promise<CandidateResult> => {
+  validateCandidate(data);
   const job = await JobModel.findOne({ _id: data.jobId, ...inTenant(scope) }).lean();
   if (!job) return { errorCode: "invalid_job", result: null };
   // Only an Open job whose deadline hasn't passed takes applications.
@@ -66,7 +92,7 @@ const apply = async (data: ApplyInput, scope: TenantScope, createdBy: string): P
 
   const candidate = await CandidateModel.create({
     jobId: data.jobId,
-    name: data.name,
+    name: String(data.name).trim(),
     email: email || null,
     phone: data.phone || null,
     experience: data.experience || null,
@@ -176,6 +202,7 @@ const hire = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<HireResult> => {
+  validateJoiningDate(data.joiningDate);
   const candidate = await findCandidate(id, inTenant(scope));
   if (!candidate) return { errorCode: "not_found", result: null };
 
@@ -251,4 +278,16 @@ const hire = async (
 // Hire writes candidate + employee + onboarding + job status: all or nothing.
 const hireTx = transactional(hire);
 
-export { apply, getAll, getByJob, updateStage, hireTx as hire };
+// Soft delete. A hired candidate is now an employee, so only the others can go.
+const deleteByID = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<{ errorCode: "success" | "not_found" | "hired" }> => {
+  const candidate = await findCandidate(id, filter);
+  if (!candidate) return { errorCode: "not_found" };
+  if (candidate.stage === "Hired") return { errorCode: "hired" };
+  await CandidateModel.updateOne({ _id: candidate._id }, { $set: { isDeleted: true } });
+  return { errorCode: "success" };
+};
+
+export { apply, getAll, getByJob, updateStage, hireTx as hire, deleteByID };
