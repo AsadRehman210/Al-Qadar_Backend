@@ -123,12 +123,14 @@ const create = async (
     });
     if (data.lockBooks) {
       const ownerId = scope.merchantId || scope.adminId;
-      if (ownerId) {
-        await AccountModel.updateOne(
-          { _id: ownerId, $or: [{ booksLockedUntil: null }, { booksLockedUntil: { $lt: to } }] },
-          { $set: { booksLockedUntil: to } }
-        );
-      }
+      // Platform books are owned by the Super Admin account.
+      await AccountModel.updateOne(
+        {
+          ...(ownerId ? { _id: ownerId } : { role: "super_admin" }),
+          $or: [{ booksLockedUntil: null }, { booksLockedUntil: { $lt: to } }],
+        },
+        { $set: { booksLockedUntil: to } }
+      );
     }
     return {
       id: String(journal._id),

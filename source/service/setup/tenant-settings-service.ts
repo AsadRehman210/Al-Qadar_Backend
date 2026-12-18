@@ -84,8 +84,13 @@ const updateSettings = async (
     notifications?: INotificationSettings;
   }
 ): Promise<tenantSettingsDto> => {
-  const account = await AccountModel.findById(tenantOwnerId(scope)).lean();
+  const ownerId = tenantOwnerId(scope);
+  const account = ownerId
+    ? await AccountModel.findById(ownerId).lean()
+    : await AccountModel.findOne({ role: "super_admin" }).lean();
   if (!account) notFound("Account not found.");
+  // Daily alerts are about stock, leave, payroll etc. — tenant-only.
+  if (!ownerId && data.notifications) invalid("Notification settings are not available for the platform account.");
   const set: Record<string, unknown> = {};
 
   if (data.fiscalYearStartMonth !== undefined) {

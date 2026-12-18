@@ -18,8 +18,10 @@ type Scope = { adminId?: unknown; merchantId?: unknown };
 /** Time zone and closed-books date of the company that owns this scope. */
 export const getTenantBooks = async (scope: Scope): Promise<{ timezone: string; lockedUntil: Date | null }> => {
   const ownerId = scope.merchantId || scope.adminId;
-  if (!ownerId) return { timezone: DEFAULT_TIMEZONE, lockedUntil: null };
-  const owner = await AccountModel.findById(ownerId).select("timezone booksLockedUntil").lean();
+  // Platform books (no admin/merchant) belong to the Super Admin account.
+  const owner = ownerId
+    ? await AccountModel.findById(ownerId).select("timezone booksLockedUntil").lean()
+    : await AccountModel.findOne({ role: "super_admin" }).select("timezone booksLockedUntil").lean();
   const tz = owner?.timezone && isValidTimezone(owner.timezone) ? owner.timezone : DEFAULT_TIMEZONE;
   return { timezone: tz, lockedUntil: owner?.booksLockedUntil ? new Date(owner.booksLockedUntil) : null };
 };

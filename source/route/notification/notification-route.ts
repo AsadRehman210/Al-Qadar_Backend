@@ -16,4 +16,6 @@ notificationRoute
 
 // Settings → Financial + Notifications (permission `settings` via MODULE_PERMISSION_MAP).
 export const tenantSettingsRoute = Router();
-tenantSettingsRoute.get("/", verifyToken, tenantOnly, getSettings).put("/", verifyToken, tenantOnly, updateSettings);
+// The Super Admin has its own platform books, so it has Financial settings too.
+const settingsRoles = requireRole(AccountRole.super_admin, AccountRole.admin, AccountRole.merchant);
+tenantSettingsRoute.get("/", verifyToken, settingsRoles, getSettings).put("/", verifyToken, settingsRoles, updateSettings);

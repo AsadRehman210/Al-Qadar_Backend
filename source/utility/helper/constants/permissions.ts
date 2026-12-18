@@ -145,6 +145,7 @@ const SUPER_ADMIN_INCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.businessExpense),
   ...Object.values(PERMISSIONS.yearEndClose),
   ...Object.values(PERMISSIONS.budget),
+  ...Object.values(PERMISSIONS.settings),
   ...Object.values(PERMISSIONS.user),
   ...Object.values(PERMISSIONS.role),
   ...Object.values(PERMISSIONS.dashboard),
