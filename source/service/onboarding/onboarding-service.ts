@@ -5,6 +5,7 @@ import { onboardingDto } from "../../utility/dtos/onboarding/onboarding-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/onboarding/onboarding-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface OnboardingListOptions {
   search?: string;
@@ -55,8 +56,17 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<OnboardingResult> => {
+  if (data.joiningDate) {
+    const d = new Date(data.joiningDate);
+    if (Number.isNaN(d.getTime())) invalid("Joining date is not a valid date.");
+    const year = 365 * 24 * 60 * 60 * 1000;
+    if (d.getTime() < Date.now() - year || d.getTime() > Date.now() + year) invalid("Joining date must be within a year of today.");
+  }
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
+  if (await OnboardingModel.exists({ employeeId: data.employeeId, ...inTenant(scope) })) {
+    invalid("This employee already has an onboarding checklist.");
+  }
 
   const tasks = await snapshotTasks(scope);
   const onboarding = await OnboardingModel.create({
@@ -92,6 +102,9 @@ const toggleTask = async (
   const onboarding = await findOnboarding(id, filter);
   if (!onboarding) return { errorCode: "not_found", result: null };
 
+  if (!(onboarding.tasks || []).some((t) => String(t.templateId) === templateId)) {
+    return { errorCode: "not_found", result: null };
+  }
   const tasks = (onboarding.tasks || []).map((t) => {
     if (String(t.templateId) !== templateId) return t;
     const done = !t.done;
