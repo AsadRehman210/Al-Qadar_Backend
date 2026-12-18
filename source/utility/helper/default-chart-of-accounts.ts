@@ -26,7 +26,10 @@ export const DEFAULT_CHART_OF_ACCOUNTS: DefaultAccountSeed[] = [
   { code: "2160", name: "Payroll Deductions Payable", type: "Liability", subType: "current_liability" },
   { code: "2170", name: "Applied Production Overhead", type: "Liability", subType: "current_liability" },
   { code: "2200", name: "Salaries Payable", type: "Liability", subType: "current_liability" },
+  { code: "2300", name: "Bank Loan Payable", type: "Liability", subType: "long_term_liability" },
   { code: "3000", name: "Retained Earnings", type: "Equity", subType: "retained_earnings" },
+  { code: "3100", name: "Owner's Capital", type: "Equity", subType: "owner_capital" },
+  { code: "3200", name: "Owner's Drawings", type: "Equity", subType: "owner_drawings" },
   { code: "4000", name: "Operating Revenue", type: "Revenue", subType: "operating_revenue" },
   { code: "4100", name: "Gain on Disposal of Asset", type: "Revenue", subType: "other_income" },
   { code: "4200", name: "Interest Income", type: "Revenue", subType: "other_income" },
@@ -48,6 +51,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: DefaultAccountSeed[] = [
   { code: "5330", name: "Samples & Marketing Expense", type: "Expense", subType: "operating_expense" },
   { code: "5340", name: "Manufacturing Overhead Expense", type: "Expense", subType: "operating_expense" },
   { code: "5350", name: "Loss on Disposal of Asset", type: "Expense", subType: "operating_expense" },
+  { code: "5360", name: "Loan Interest Expense", type: "Expense", subType: "operating_expense" },
 ];
 
 // Maps the frontend's expenseType category ids to a default account code.

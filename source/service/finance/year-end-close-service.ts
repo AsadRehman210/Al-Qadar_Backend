@@ -62,7 +62,18 @@ const buildClosing = async (scope: TenantScope, fromDate: string, toDate: string
   const lines: ClosingLine[] = [];
   let revenue = 0;
   let expenses = 0;
+  let drawings = 0;
   for (const r of rows) {
+    // Owner's Drawings (3200) is equity, not P&L: the year's net drawings are
+    // cleared against Retained Earnings together with the profit, so the next
+    // year starts at zero. Period movement only (closing entries are excluded).
+    if (r.type === "Equity" && r.code === "3200") {
+      const net = r2(r.totalDebit - r.totalCredit);
+      if (Math.abs(net) < 0.005) continue;
+      drawings += net;
+      lines.push({ accountId: r.accountId, code: r.code, name: r.name, debit: net < 0 ? -net : 0, credit: net > 0 ? net : 0 });
+      continue;
+    }
     if (r.type === "Revenue") {
       const net = r2(r.totalCredit - r.totalDebit);
       if (Math.abs(net) < 0.005) continue;
@@ -75,13 +86,14 @@ const buildClosing = async (scope: TenantScope, fromDate: string, toDate: string
       lines.push({ accountId: r.accountId, code: r.code, name: r.name, debit: net < 0 ? -net : 0, credit: net > 0 ? net : 0 });
     }
   }
-  return { lines, revenue: r2(revenue), expenses: r2(expenses), profit: r2(revenue - expenses) };
+  // What Retained Earnings moves by: profit, less what the owner took out.
+  return { lines, revenue: r2(revenue), expenses: r2(expenses), profit: r2(revenue - expenses), drawings: r2(drawings), retainedChange: r2(revenue - expenses - drawings) };
 };
 
 const getPreview = async (scope: TenantScope, fromDate: string, toDate: string) => {
   await validatePeriod(scope, fromDate, toDate);
   const built = await buildClosing(scope, fromDate, toDate);
-  return { fromDate, toDate, totalRevenue: built.revenue, totalExpenses: built.expenses, netProfit: built.profit, accounts: built.lines.length };
+  return { fromDate, toDate, totalRevenue: built.revenue, totalExpenses: built.expenses, netProfit: built.profit, drawings: built.drawings, retainedChange: built.retainedChange, accounts: built.lines.length };
 };
 
 const create = async (
@@ -92,14 +104,14 @@ const create = async (
   runInTransaction(async () => {
     const { to } = await validatePeriod(scope, data.fromDate, data.toDate);
     const built = await buildClosing(scope, data.fromDate, data.toDate);
-    if (!built.lines.length) invalid("There is nothing to close — no revenue or expense was booked in this period.");
+    if (!built.lines.length) invalid("There is nothing to close — no revenue, expense or owner drawings were booked in this period.");
     const retained = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: "3000" }).lean();
     if (!retained) invalid("The Chart of Accounts has no Retained Earnings account (3000).");
     const lines = built.lines.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit }));
     lines.push({
       accountId: String(retained!._id),
-      debit: built.profit < 0 ? -built.profit : 0,
-      credit: built.profit > 0 ? built.profit : 0,
+      debit: built.retainedChange < 0 ? -built.retainedChange : 0,
+      credit: built.retainedChange > 0 ? built.retainedChange : 0,
     });
     const journal = await createJournalEntry({
       tenant: scope,
@@ -123,6 +135,7 @@ const create = async (
       journalNo: journal.journalNo,
       date: formatDateOnly(journal.date as Date),
       netProfit: built.profit,
+      drawings: built.drawings,
       accounts: built.lines.length,
     };
   });

@@ -446,4 +446,4 @@ const reverseManual = async (id: string, filter: Record<string, unknown>, actor:
   );
 };
 
-export { createJournalEntry, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get, withReason, requireReason };
+export { createJournalEntry, resolveAccountByCode, postAutoJournal, postMultiLineJournal, postReversal, reverseManual, getAll, get, withReason, requireReason };

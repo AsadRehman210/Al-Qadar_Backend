@@ -1,7 +1,7 @@
 import { nextCode } from "../../utility/helper/sequence";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, nonNegative, notInFuture, assertInTenant, invalid } from "../../utility/helper/input-guard";
+import { positive, nonNegative, notInFuture, invalid } from "../../utility/helper/input-guard";
 import { getTenantCurrency } from "../account/account-service";
 import mongoose from "mongoose";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
@@ -11,8 +11,7 @@ import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scop
 import { bankAccountDto } from "../../utility/dtos/finance/bank-account-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/bank-account-mapper";
 import { buildSearchCondition } from "../../utility/helper/list-query";
-import { createJournalEntry } from "./journal-service";
-import { assertPostableAccounts } from "../../utility/helper/control-accounts";
+import { createJournalEntry, resolveAccountByCode } from "./journal-service";
 
 export interface BankAccountListOptions {
   search?: string;
@@ -188,12 +187,28 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated, balances.get(rawChartAccountId(updated)) || 0) };
 };
 
+// Bank & Cash entries are NOT free-form journals. Every type has a fixed
+// other side, so the user never picks a ledger account: money can only move
+// between the tenant's own bank/cash accounts, or through one of these named
+// events. Revenue and expenses with documents go through Income entries and
+// Business expenses; customer/supplier money through invoice payments.
+export const BANK_ENTRY_TYPES = {
+  bank_charge: { inflow: false, code: "5240", label: "Bank charge" },
+  interest_received: { inflow: true, code: "4200", label: "Interest received" },
+  capital_in: { inflow: true, code: "3100", label: "Owner capital introduced" },
+  owner_drawings: { inflow: false, code: "3200", label: "Owner drawings" },
+  loan_received: { inflow: true, code: "2300", label: "Bank loan received" },
+  loan_repaid: { inflow: false, code: "2300", label: "Bank loan repaid" },
+  loan_interest: { inflow: false, code: "5360", label: "Loan interest paid" },
+} as const;
+
+export type BankEntryType = keyof typeof BANK_ENTRY_TYPES | "transfer";
+export const isBankEntryType = (t: unknown): t is BankEntryType => t === "transfer" || (typeof t === "string" && t in BANK_ENTRY_TYPES);
+
 interface PostEntryInput {
   date: Date;
-  type: "deposit" | "withdrawal" | "bank_charge" | "transfer";
+  type: BankEntryType;
   amount: number;
-  /** Required for deposit / withdrawal / bank charge. */
-  contraAccountId?: string;
   /** Required for transfer: the bank/cash account the money moves to. */
   targetBankAccountId?: string;
   description?: string;
@@ -204,16 +219,13 @@ interface PostEntryResult {
   errorCode: "success" | "not_found";
 }
 
-// A deposit debits the bank/cash account (asset increases) and credits
-// whatever the money came from; a withdrawal or bank charge is the mirror —
-// both are just a 2-line manual entry through the same createJournalEntry
-// engine every other Finance/HR posting shares.
 const postEntry = async (
   id: string,
   input: PostEntryInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<PostEntryResult> => {
+  if (!isBankEntryType(input.type)) invalid("Unsupported entry type.");
   positive(input.amount, "Amount");
   notInFuture(input.date, "Date");
   const bankAccount = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
@@ -225,10 +237,11 @@ const postEntry = async (
   }
   const bankChartAccountId = String(bankAccount.chartAccountId);
 
-  // Transfer: money moves from this account to another bank/cash account.
-  let contraAccountId = input.contraAccountId;
+  let contraAccountId: string;
+  let isInflow: boolean;
   let memo = input.description || undefined;
   if (input.type === "transfer") {
+    // Transfer: money moves from this account to another bank/cash account.
     if (!input.targetBankAccountId || String(input.targetBankAccountId) === String(bankAccount._id)) {
       invalid("Choose a different bank/cash account to transfer to.");
     }
@@ -241,16 +254,25 @@ const postEntry = async (
     }).lean();
     if (!target) invalid("Transfer target account not found or inactive.");
     contraAccountId = String(target!.chartAccountId);
+    isInflow = false;
     memo = input.description || `Transfer — ${bankAccount.name} → ${target!.name}`;
   } else {
-    await assertInTenant(ChartOfAccountModel, contraAccountId, scope, "Contra account");
-    if (String(contraAccountId) === bankChartAccountId) invalid("The contra account can't be this same account.");
-    // No deposits/withdrawals straight into a sub-ledger account (AR, AP,
-    // stock, loans, assets, PF) — those move only through their module.
-    await assertPostableAccounts([contraAccountId], scope);
+    const rule = BANK_ENTRY_TYPES[input.type];
+    const contra = await resolveAccountByCode(scope, rule.code, createdBy);
+    if (!contra) invalid(`Chart of Accounts is missing ${rule.code} for this tenant.`);
+    if (contra!.status && contra!.status !== "Active") invalid(`Account ${rule.code} ${contra!.name || ""} is inactive.`);
+    contraAccountId = String(contra!._id);
+    isInflow = rule.inflow;
+    if (input.type === "loan_repaid") {
+      // Can't repay more than is owed (2300 is a credit-balance account).
+      const owed = -((await balancesByChartAccountIds({ adminId: scope.adminId, merchantId: scope.merchantId }, [contraAccountId])).get(contraAccountId) || 0);
+      if (Number(input.amount) > owed + 0.005) {
+        invalid(`Loan repayment (${Number(input.amount).toFixed(2)}) is more than the loan outstanding (${Math.max(owed, 0).toFixed(2)}).`);
+      }
+    }
+    memo = input.description ? `${rule.label} — ${input.description}` : rule.label;
   }
 
-  const isInflow = input.type === "deposit";
   // Money going out may not take the account below zero (no overdraft).
   if (!isInflow) await assertBankFunds(bankAccount, Number(input.amount), scope);
 
@@ -261,12 +283,12 @@ const postEntry = async (
     memo,
     lines: [
       {
-        accountId: isInflow ? bankChartAccountId : (contraAccountId as string),
+        accountId: isInflow ? bankChartAccountId : contraAccountId,
         debit: input.amount,
         credit: 0,
       },
       {
-        accountId: isInflow ? (contraAccountId as string) : bankChartAccountId,
+        accountId: isInflow ? contraAccountId : bankChartAccountId,
         debit: 0,
         credit: input.amount,
       },

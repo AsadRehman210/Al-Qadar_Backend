@@ -81,28 +81,33 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 
 const postEntry = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { date, type, amount, contraAccountId, targetBankAccountId, description, reference } = req.body as {
+    const { date, type, amount, targetBankAccountId, description, reference } = req.body as {
       date?: string;
-      type?: "deposit" | "withdrawal" | "bank_charge" | "transfer";
+      type?: string;
       amount?: number;
-      contraAccountId?: string;
       targetBankAccountId?: string;
       description?: string;
       reference?: string;
     };
-    const validType = type && ["deposit", "withdrawal", "bank_charge", "transfer"].includes(type);
-    if (type && !validType) {
-      return res.json(error('Invalid entry type. Use deposit, withdrawal, bank_charge or transfer.', Enums.ErrorCode.failed));
+    // Free-form deposit/withdrawal with a user-picked ledger account no longer
+    // exists — every type has a fixed other side (see BANK_ENTRY_TYPES).
+    if (type && !bankAccountService.isBankEntryType(type)) {
+      return res.json(
+        error(
+          `Invalid entry type. Use ${["transfer", ...Object.keys(bankAccountService.BANK_ENTRY_TYPES)].join(", ")}.`,
+          Enums.ErrorCode.failed
+        )
+      );
     }
-    if (!date || !validType || !amount || (type === "transfer" ? !targetBankAccountId : !contraAccountId)) {
-      return res.json(missingError([["date", !date], ["type", !type], ["amount", !amount], type === "transfer" ? ["targetBankAccountId", !targetBankAccountId] : ["contraAccountId", !contraAccountId]]));
+    if (!date || !type || !amount || (type === "transfer" && !targetBankAccountId)) {
+      return res.json(missingError([["date", !date], ["type", !type], ["amount", !amount], ...(type === "transfer" ? [["targetBankAccountId", !targetBankAccountId] as [string, boolean]] : [])]));
     }
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
     const result = await bankAccountService.postEntry(
       req.params.id,
-      { date: new Date(date), type: type!, amount, contraAccountId, targetBankAccountId, description, reference },
+      { date: new Date(date), type: type as any, amount, targetBankAccountId, description, reference },
       scope,
       user.id
     );
