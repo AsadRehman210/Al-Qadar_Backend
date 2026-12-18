@@ -1,4 +1,5 @@
 import { getTenantCurrency } from "../account/account-service";
+import { validCurrency } from "../../utility/helper/input-guard";
 import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
 import { runInTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -107,7 +108,7 @@ const createAdmin = async (
     address: data.address || null,
     taxNumber: data.taxNumber || null,
     website: data.website || null,
-    currency: data.currency || "SAR",
+    currency: data.currency ? validCurrency(data.currency) : "SAR",
     themeColor: data.themeColor || null,
     logoUrl: data.logoUrl || null,
     portalExpiryDate: data.portalExpiryDate ? new Date(data.portalExpiryDate) : null,

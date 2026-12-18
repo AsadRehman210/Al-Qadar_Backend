@@ -181,3 +181,12 @@ export const optionalPastDate = (value: unknown, label: string): Date | null => 
   if (day.getTime() > todayCalendarDate().getTime() + 86400000) invalid(`${label} can't be in the future.`);
   return day;
 };
+
+const KNOWN_CURRENCIES: Set<string> = new Set((Intl as any).supportedValuesOf("currency"));
+
+/** Uppercased ISO-4217 code, or a 400 if it is not a real currency. */
+export const validCurrency = (value: unknown, label = "Currency"): string => {
+  const code = String(value ?? "").trim().toUpperCase();
+  if (!KNOWN_CURRENCIES.has(code)) invalid(`${label} must be a valid 3-letter currency code (e.g. SAR, PKR, USD).`);
+  return code;
+};
