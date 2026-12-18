@@ -80,6 +80,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
+    if (result.errorCode === "duplicate_entry") {
+      return res.json(error(Messages.MSG_DUPLICATE_CODE, Enums.ErrorCode.duplicate_entry));
+    }
     if (result.errorCode === "invalid_hod") {
       return res.json(error(Messages.MSG_INVALID_HOD, Enums.ErrorCode.invalid_id));
     }

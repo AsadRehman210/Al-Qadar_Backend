@@ -1,5 +1,10 @@
+import mongoose from "mongoose";
 import { DepartmentModel } from "../../model/department/department-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { DesignationModel } from "../../model/designation/designation-model";
+import { JobModel } from "../../model/recruitment/job-model";
+import { invalid } from "../../utility/helper/input-guard";
+import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { departmentDto } from "../../utility/dtos/department/department-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/department/department-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -43,11 +48,61 @@ const hodEmployeeIsActive = async (
   return Boolean(employee) && HOD_ALLOWED_STATUSES.has(String(employee?.status || ""));
 };
 
+const STATUSES = ["Active", "Inactive"];
+const escapeRegex = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const checkText = (value: unknown, label: string, max: number): void => {
+  if (value === undefined || value === null || value === "") return;
+  if (typeof value !== "string") invalid(`${label} must be text.`);
+  if (String(value).length > max) invalid(`${label} can be at most ${max} characters.`);
+};
+
+// Shape checks shared by create + update (findOneAndUpdate skips the schema's
+// enum validator, so everything is checked here). `partial` = update.
+const validateInput = (data: Partial<CreateDepartmentInput>, partial: boolean): void => {
+  if (!partial || data.name !== undefined) {
+    const name = String(data.name ?? "").trim();
+    if (name.length < 2 || name.length > 100) invalid("Department name must be 2 to 100 characters.");
+    data.name = name;
+  }
+  if (data.departmentCode !== undefined && data.departmentCode !== null && data.departmentCode !== "") {
+    const code = String(data.departmentCode).trim();
+    if (code.length > 20 || !/^[A-Za-z0-9_-]+$/.test(code)) {
+      invalid("Department code can use letters, numbers, - and _ only (max 20 characters).");
+    }
+    data.departmentCode = code;
+  }
+  checkText(data.description, "Description", 1000);
+  checkText(data.location, "Location", 200);
+  if (data.status !== undefined && data.status !== null && !STATUSES.includes(String(data.status))) {
+    invalid('Status must be "Active" or "Inactive".');
+  }
+  if (data.establishedDate) {
+    const d = toCalendarDate(data.establishedDate as string);
+    if (Number.isNaN(d.getTime())) invalid("Established date is not a valid date.");
+    if (d.getTime() > todayCalendarDate().getTime() + 86400000) invalid("Established date cannot be in the future.");
+    if (d.getUTCFullYear() < 1900) invalid("Established date is too far in the past.");
+  }
+};
+
+const assertUniqueName = async (name: string, tenant: Record<string, unknown>, excludeId?: string): Promise<void> => {
+  const clash = await DepartmentModel.exists({
+    ...tenant,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    isDeleted: { $ne: true },
+    name: { $regex: `^${escapeRegex(name)}$`, $options: "i" },
+  });
+  if (clash) invalid("A department with this name already exists.");
+};
+
 const create = async (
   data: CreateDepartmentInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<DepartmentResult> => {
+  validateInput(data, false);
+  await assertUniqueName(data.name, { adminId: scope.adminId, merchantId: scope.merchantId });
+  if (data.hodEmployeeId && !mongoose.isValidObjectId(data.hodEmployeeId)) return { errorCode: "invalid_hod", result: null };
   if (data.hodEmployeeId && !(await hodEmployeeIsActive(data.hodEmployeeId, { adminId: scope.adminId, merchantId: scope.merchantId }))) {
     return { errorCode: "invalid_hod", result: null };
   }
@@ -118,6 +173,21 @@ const update = async (
   data: Partial<CreateDepartmentInput>,
   filter: Record<string, unknown>
 ): Promise<DepartmentResult> => {
+  validateInput(data, true);
+  const current = await DepartmentModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).select("adminId merchantId").lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  if (data.name) await assertUniqueName(data.name, { adminId: current.adminId, merchantId: current.merchantId }, id);
+  if (data.departmentCode) {
+    const dup = await DepartmentModel.exists({
+      adminId: current.adminId,
+      merchantId: current.merchantId,
+      _id: { $ne: id },
+      departmentCode: data.departmentCode,
+      isDeleted: { $ne: true },
+    });
+    if (dup) return { errorCode: "duplicate_entry", result: null };
+  }
+  if (data.hodEmployeeId && !mongoose.isValidObjectId(data.hodEmployeeId)) return { errorCode: "invalid_hod", result: null };
   if (data.hodEmployeeId && !(await hodEmployeeIsActive(data.hodEmployeeId, filter))) {
     return { errorCode: "invalid_hod", result: null };
   }
@@ -164,7 +234,13 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   if (inUse > 0) {
     return { errorCode: "in_use" };
   }
-  await DepartmentModel.findOneAndUpdate({ _id: id, ...filter }, { $set: { isDeleted: true } });
+  const tenant = { adminId: department.adminId, merchantId: department.merchantId, isDeleted: { $ne: true } };
+  const hasDesignations = await DesignationModel.exists({ departmentId: id, ...tenant });
+  const hasJobs = await JobModel.exists({ departmentId: id, ...tenant });
+  if (hasDesignations || hasJobs) {
+    invalid("This department still has designations or job openings. Remove or move them first.");
+  }
+  await DepartmentModel.findOneAndUpdate({ _id: id, ...filter }, { $set: { isDeleted: true, departmentCode: null } });
   return { errorCode: "success" };
 };
 
