@@ -6,7 +6,7 @@ import mongoose from "mongoose";
 import { AccountModel } from "../../model/account/account-model";
 import { accountDto } from "../../utility/dtos/account/account-dto";
 import { mapDbToDto } from "../../utility/mapper/account/account-mapper";
-import { postPlatformFeeIncome } from "../finance/platform-income-service";
+import { postPlatformFeeIncome, postAdminFeeIncome } from "../finance/platform-income-service";
 import { MerchantPaymentModel } from "../../model/merchant/merchant-payment-model";
 import { merchantPaymentDto } from "../../utility/dtos/merchant/merchant-payment-dto";
 import { mapDbToDto as mapPaymentToDto, mapDbListToDtoList as mapPaymentListToDtoList } from "../../utility/mapper/merchant/merchant-payment-mapper";
@@ -458,7 +458,7 @@ interface RecordPaymentInput {
   notes?: string;
   date: Date | string;
   expiryDate: Date | string;
-  /** Platform Bank/Cash account that receives the money (Super Admin payments only). */
+  /** Platform Bank/Cash account that receives the money (Super Admin or Admin recording). */
   depositAccountId?: string;
 }
 
@@ -507,20 +507,20 @@ const recordPayment = async (
     adminId: merchant.adminId || null,
   });
 
-  // Only a payment the Super Admin records was received by the platform. One
-  // recorded by the Merchant's own Admin is that Admin's money, not the platform's.
-  if (recorder.role === Enums.AccountRole.super_admin) {
-    await postPlatformFeeIncome({
-      kind: "Merchant",
-      name: merchant.name || merchant.email || "Merchant",
-      amount: data.amount,
-      date: periodStart,
-      method: data.method,
-      reference: data.reference,
-      depositAccountId: data.depositAccountId,
-      recordedBy: String(recorder.id),
-    });
-  }
+  // The money goes into the books of whoever received it: the platform when the
+  // Super Admin records it, the Merchant's own Admin when that Admin does.
+  const fee = {
+    kind: "Merchant" as const,
+    name: merchant.name || merchant.email || "Merchant",
+    amount: data.amount,
+    date: periodStart,
+    method: data.method,
+    reference: data.reference,
+    depositAccountId: data.depositAccountId,
+    recordedBy: String(recorder.id),
+  };
+  if (recorder.role === Enums.AccountRole.super_admin) await postPlatformFeeIncome(fee);
+  else await postAdminFeeIncome(String(recorder.id), fee); // the merchant's own Admin (checked above)
 
   merchant.portalExpiryDate = periodEnd;
   merchant.lastPaymentDate = periodStart;
