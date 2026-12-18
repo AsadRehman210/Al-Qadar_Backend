@@ -80,11 +80,31 @@ interface ChartOfAccountResult {
   result: chartOfAccountDto | null;
 }
 
-const create = async (
-  data: CreateChartOfAccountInput,
+// Sub-types a user may pick when creating an account, per account type —
+// mirrors the dropdown in the portals so the API can't be used to bypass it.
+const SUB_TYPES_BY_TYPE: Record<string, string[]> = {
+  Asset: ["current_asset", "fixed_asset", "vat_receivable", "contra_asset"],
+  Liability: ["current_liability", "long_term_liability", "vat_payable"],
+  Equity: ["retained_earnings", "equity", "other_equity"],
+  Revenue: ["operating_revenue", "other_revenue", "other_income"],
+  Expense: ["cogs", "operating_expense", "tax_expense"],
+};
+
+const create = async (  data: CreateChartOfAccountInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<ChartOfAccountResult> => {
+  data.code = String(data.code ?? "").trim();
+  data.name = String(data.name ?? "").trim();
+  if (!/^[A-Za-z0-9\-_/]{2,50}$/.test(data.code)) {
+    invalid("Account code must be 2-50 characters: letters, numbers, - _ / only.");
+  }
+  if (data.name.length < 2 || data.name.length > 100) invalid("Account name must be 2-100 characters.");
+  const allowedSubTypes = SUB_TYPES_BY_TYPE[data.type];
+  if (!allowedSubTypes) invalid("Account type is invalid.");
+  if (!data.subType || !allowedSubTypes.includes(data.subType)) {
+    invalid(`Sub-type is required and must belong to the ${data.type} type.`);
+  }
   const existing = await ChartOfAccountModel.findOne({
     adminId: scope.adminId,
     merchantId: scope.merchantId,
