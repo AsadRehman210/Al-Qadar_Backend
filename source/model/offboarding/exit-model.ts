@@ -58,6 +58,7 @@ export interface IExitModel extends Document {
   employeeId?: mongoose.Types.ObjectId | null;
   exitType?: ExitType | null;
   reason?: string | null;
+  notes?: string | null;
   noticePeriodDays?: number | null;
   resignationDate?: Date | null;
   lastWorkingDay?: Date | null;
@@ -149,7 +150,7 @@ const exitSchema: Schema<IExitModel> = new Schema(
       required: true,
     },
     reason: { type: String, default: null },
-    noticePeriodDays: { type: Number, default: 0 },
+    notes: { type: String, default: null },
     resignationDate: { type: Date, required: false },
     lastWorkingDay: { type: Date, required: true },
     noticeServed: { type: Boolean, default: true },

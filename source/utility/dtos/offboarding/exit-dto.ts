@@ -15,6 +15,7 @@ export interface exitDto {
   designation?: string | null;
   exitType?: ExitType | null;
   reason?: string | null;
+  notes?: string | null;
   noticePeriodDays?: number | null;
   noticeServed?: boolean;
   pfNoticeDeduction?: number | null;

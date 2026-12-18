@@ -23,6 +23,7 @@ import * as pfService from "../provident-fund/pf-service";
 import * as salaryService from "../salary/salary-service";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
+import { invalid } from "../../utility/helper/input-guard";
 
 export interface ExitListOptions {
   search?: string;
@@ -35,6 +36,7 @@ interface InitiateExitInput {
   employeeId: string;
   exitType: string;
   reason?: string;
+  notes?: string;
   noticePeriodDays?: number;
   resignationDate?: string;
   lastWorkingDay: string;
@@ -65,6 +67,21 @@ const EXIT_TYPE_TO_STATUS: Record<string, string> = {
   Termination: "terminated",
   Absconding: "absconding",
   "Contract End": "contract_ended",
+};
+
+const DAY_MS = 86400000;
+const CLEARANCE_STATUSES = ["Pending", "Cleared"];
+
+const checkText = (value: unknown, label: string, max: number): void => {
+  if (value === undefined || value === null || value === "") return;
+  if (typeof value !== "string") invalid(`${label} must be text.`);
+  if (String(value).length > max) invalid(`${label} can be at most ${max} characters.`);
+};
+
+const parseDay = (value: unknown, label: string): Date => {
+  const d = toCalendarDate(value as string);
+  if (Number.isNaN(d.getTime())) invalid(`${label} is not a valid date.`);
+  return d;
 };
 
 const inTenant = (scope: TenantScope) => ({
@@ -114,6 +131,27 @@ const initiateExit = async (
 ): Promise<ExitResult> => {
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
+  if (!["active", "probation"].includes(String(employee.status))) {
+    invalid("This employee has already left — an exit can only be started for a current employee.");
+  }
+
+  const today = todayCalendarDate();
+  const lwd = parseDay(data.lastWorkingDay, "Last working day");
+  const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
+  if (joined && lwd < joined) invalid("Last working day cannot be before the joining date.");
+  if (lwd.getTime() < today.getTime() - 365 * DAY_MS) invalid("Last working day cannot be more than a year in the past.");
+  if (lwd.getTime() > today.getTime() + 365 * DAY_MS) invalid("Last working day must be within a year from today.");
+  if (data.resignationDate) {
+    const rd = parseDay(data.resignationDate, "Resignation date");
+    if (joined && rd < joined) invalid("Resignation date cannot be before the joining date.");
+    if (rd > lwd) invalid("Resignation date cannot be after the last working day.");
+  }
+  if (data.noticePeriodDays !== undefined && data.noticePeriodDays !== null && String(data.noticePeriodDays) !== "") {
+    const n = Number(data.noticePeriodDays);
+    if (!Number.isInteger(n) || n < 0 || n > 365) invalid("Notice period must be a whole number of days between 0 and 365.");
+  }
+  checkText(data.reason, "Reason", 1000);
+  checkText(data.notes, "Notes", 1000);
 
   const active = await getActiveForEmployee(data.employeeId, inTenant(scope));
   if (active) return { errorCode: "active_exit_exists", result: null };
@@ -122,7 +160,8 @@ const initiateExit = async (
     employeeId: data.employeeId,
     exitType: data.exitType,
     reason: data.reason || null,
-    noticePeriodDays: data.noticePeriodDays || 0,
+    notes: data.notes || null,
+    noticePeriodDays: Number(data.noticePeriodDays) || 0,
     resignationDate: data.resignationDate ? new Date(data.resignationDate) : null,
     lastWorkingDay: new Date(data.lastWorkingDay),
     status: "Notice Period",
@@ -143,6 +182,9 @@ const updateClearanceItem = async (
   filter: Record<string, unknown>,
   approverId: string
 ): Promise<ExitResult> => {
+  if (!CLEARANCE_SECTIONS.includes(section)) invalid("Unknown clearance section.");
+  if (!CLEARANCE_STATUSES.includes(String(data.status))) invalid('Clearance status must be "Pending" or "Cleared".');
+  checkText(data.notes, "Notes", 1000);
   const exit = await findExit(id, filter);
   if (!exit) return { errorCode: "not_found", result: null };
   // Clearance is frozen once the exit reached Settlement (or finished):
@@ -207,8 +249,14 @@ const saveExitInterview = async (
   filter: Record<string, unknown>,
   submittedBy: string
 ): Promise<ExitResult> => {
+  checkText(data.reasonCategory, "Reason category", 100);
+  checkText(data.comments, "Comments", 2000);
+  if (data.wouldRehire !== undefined && data.wouldRehire !== null && typeof data.wouldRehire !== "boolean") {
+    invalid("Would rehire must be yes or no.");
+  }
   const exit = await findExit(id, filter);
   if (!exit) return { errorCode: "not_found", result: null };
+  if (exit.status === "Cancelled") return { errorCode: "invalid_status", result: null };
 
   exit.exitInterview = {
     reasonCategory: data.reasonCategory || null,
@@ -511,6 +559,7 @@ const setNoticeDecision = async (
   data: { noticeServed?: boolean; pfDeduction?: number | null; note?: string },
   actorId: string
 ): Promise<ExitResult> => {
+  checkText(data.note, "Note", 1000);
   const exit = await findExit(id, filter);
   if (!exit) return { errorCode: "not_found", result: null };
   if (exit.status === "Completed" || exit.status === "Cancelled") return { errorCode: "invalid_status", result: null };

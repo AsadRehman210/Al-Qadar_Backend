@@ -21,6 +21,7 @@ const mapDbToDto = (dbModel: IExitModel): exitDto => {
     designation: empDoc && typeof empDoc === "object" ? populatedName(empDoc.designationId, "title") : null,
     exitType: dbModel.exitType || null,
     reason: dbModel.reason || null,
+    notes: dbModel.notes || null,
     noticePeriodDays: dbModel.noticePeriodDays ?? null,
     resignationDate: dbModel.resignationDate || null,
     lastWorkingDay: dbModel.lastWorkingDay || null,
