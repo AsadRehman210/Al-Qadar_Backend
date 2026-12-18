@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
 import { runInTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -495,9 +496,17 @@ const recordPayment = async (
   const periodStart = new Date(data.date);
   const periodEnd = new Date(data.expiryDate);
 
+  // The amount is in the receiver's currency (platform for the Super Admin, the
+  // Admin's own for an Admin) — the recorder converts and enters that figure.
+  const currency = await getTenantCurrency(
+    recorder.role === Enums.AccountRole.super_admin
+      ? { adminId: null, merchantId: null }
+      : { adminId: String(recorder.id), merchantId: null }
+  );
   const payment = await MerchantPaymentModel.create({
     merchantId: merchant._id,
     amount: data.amount,
+    currency,
     method: data.method || null,
     periodStart,
     periodEnd,
@@ -517,7 +526,6 @@ const recordPayment = async (
     method: data.method,
     reference: data.reference,
     depositAccountId: data.depositAccountId,
-    payer: { adminId: null, merchantId: String(merchant._id) },
     recordedBy: String(recorder.id),
   };
   if (recorder.role === Enums.AccountRole.super_admin) await postPlatformFeeIncome(fee);

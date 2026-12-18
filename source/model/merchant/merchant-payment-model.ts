@@ -3,6 +3,8 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 export interface IMerchantPaymentModel extends Document {
   merchantId?: mongoose.Types.ObjectId | null;
   amount?: number | null;
+  /** Currency of `amount`: the receiver's (whoever recorded it) — not the payer's. */
+  currency?: string | null;
   method?: string | null;
   periodStart?: Date | null;
   periodEnd?: Date | null;
@@ -24,6 +26,7 @@ const merchantPaymentSchema: Schema<IMerchantPaymentModel> = new Schema(
   {
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", required: true },
     amount: { type: Number, required: true },
+    currency: { type: String, required: false, default: null },
     method: { type: String, required: false },
     periodStart: { type: Date, required: true },
     periodEnd: { type: Date, required: true },

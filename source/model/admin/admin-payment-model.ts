@@ -3,6 +3,8 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 export interface IAdminPaymentModel extends Document {
   adminId?: mongoose.Types.ObjectId | null;
   amount?: number | null;
+  /** Currency of `amount`: the receiver's (whoever recorded it) — not the payer's. */
+  currency?: string | null;
   method?: string | null;
   periodStart?: Date | null;
   periodEnd?: Date | null;
@@ -20,6 +22,7 @@ const adminPaymentSchema: Schema<IAdminPaymentModel> = new Schema(
   {
     adminId: { type: Schema.Types.ObjectId, ref: "Account", required: true },
     amount: { type: Number, required: true },
+    currency: { type: String, required: false, default: null },
     method: { type: String, required: false },
     periodStart: { type: Date, required: true },
     periodEnd: { type: Date, required: true },

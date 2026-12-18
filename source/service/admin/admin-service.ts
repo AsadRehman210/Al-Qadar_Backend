@@ -1,3 +1,4 @@
+import { getTenantCurrency } from "../account/account-service";
 import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
 import { runInTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -333,9 +334,13 @@ const recordPayment = async (
   const periodStart = new Date(data.date);
   const periodEnd = new Date(data.expiryDate);
 
+  // The amount is in the platform's (Super Admin's) currency — the Super Admin
+  // converts whatever the Admin paid and enters the converted figure.
+  const currency = await getTenantCurrency({ adminId: null, merchantId: null });
   const payment = await AdminPaymentModel.create({
     adminId: admin._id,
     amount: data.amount,
+    currency,
     method: data.method || null,
     periodStart,
     periodEnd,
@@ -353,7 +358,6 @@ const recordPayment = async (
     method: data.method,
     reference: data.reference,
     depositAccountId: data.depositAccountId,
-    payer: { adminId: String(admin._id), merchantId: null },
     recordedBy: String(recorder.id),
   });
 

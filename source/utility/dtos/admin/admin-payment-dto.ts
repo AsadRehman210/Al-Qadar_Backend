@@ -2,6 +2,7 @@ export interface adminPaymentDto {
   id: string;
   adminId?: string | null;
   amount?: number | null;
+  currency?: string | null;
   method?: string | null;
   periodStart?: Date | null;
   periodEnd?: Date | null;

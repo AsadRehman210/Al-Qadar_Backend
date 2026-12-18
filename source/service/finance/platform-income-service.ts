@@ -2,7 +2,6 @@ import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { invalid } from "../../utility/helper/input-guard";
-import { getTenantCurrency } from "../account/account-service";
 import { resolveAccountByCode } from "./journal-service";
 import { ensurePlatformBooks } from "./chart-of-account-service";
 import { ensureDefaultBankAccounts } from "./bank-account-service";
@@ -22,8 +21,6 @@ interface PlatformFeeInput {
   reference?: string | null;
   /** Optional: which Bank/Cash account of the receiving books gets the money. */
   depositAccountId?: string | null;
-  /** Whose currency the amount is in (the paying Admin / Merchant). */
-  payer: TenantScope;
   recordedBy: string;
 }
 
@@ -50,13 +47,6 @@ export const postAdminFeeIncome = (adminId: string, input: PlatformFeeInput): Pr
 const postFeeIncome = async (scope: TenantScope, input: PlatformFeeInput): Promise<void> => {
   if (scope.adminId) await ensureDefaultBankAccounts(scope, input.recordedBy);
   else await ensurePlatformBooks();
-  // The amount is in the payer's currency; it can only be booked as-is into
-  // books that run in the same currency (there is no exchange rate here).
-  const [payerCurrency, booksCurrency] = await Promise.all([getTenantCurrency(input.payer), getTenantCurrency(scope)]);
-  if (payerCurrency !== booksCurrency) {
-    console.warn(`[finance] ${input.kind} fee not auto-posted: paid in ${payerCurrency}, books are in ${booksCurrency}.`);
-    return;
-  }
   const books = scope.adminId ? "your books" : "the platform books";
 
   let bankAccountId = input.depositAccountId || null;

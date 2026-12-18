@@ -11,14 +11,15 @@ const DAY = 24 * 60 * 60 * 1000;
 
 type CurrencyTotal = { currency: string; admin: number; directMerchant: number; total: number };
 
-// Payments are in each tenant's own currency, so totals stay per currency
+// Each payment carries the currency it was recorded in (the receiver's; older
+// rows fall back to the payer's), so totals stay per currency
 // (adding SAR to PKR would be meaningless).
 const sumPayments = async (from: Date, to: Date): Promise<CurrencyTotal[]> => {
   const byCurrency = (tenantField: string, extra: Record<string, unknown> = {}) => [
     // periodStart = the payment date the user entered (not when it was typed in).
     { $match: { periodStart: { $gte: from, $lt: to }, ...extra } },
     { $lookup: { from: AccountModel.collection.name, localField: tenantField, foreignField: "_id", as: "t" } },
-    { $group: { _id: { $ifNull: [{ $first: "$t.currency" }, "SAR"] }, total: { $sum: "$amount" } } },
+    { $group: { _id: { $ifNull: ["$currency", { $first: "$t.currency" }, "SAR"] }, total: { $sum: "$amount" } } },
   ];
   const [a, m] = await Promise.all([
     AdminPaymentModel.aggregate(byCurrency("adminId")),
@@ -58,7 +59,7 @@ const monthlyTrend = async (now: Date) => {
   const paymentsByMonth = (tenantField: string, extra: Record<string, unknown> = {}) => [
     { $match: { periodStart: { $gte: from }, ...extra } },
     { $lookup: { from: AccountModel.collection.name, localField: tenantField, foreignField: "_id", as: "t" } },
-    { $group: { _id: { m: ym("$periodStart"), c: { $ifNull: [{ $first: "$t.currency" }, "SAR"] } }, total: { $sum: "$amount" } } },
+    { $group: { _id: { m: ym("$periodStart"), c: { $ifNull: ["$currency", { $first: "$t.currency" }, "SAR"] } }, total: { $sum: "$amount" } } },
   ];
   const [created, adminPay, merchantPay] = await Promise.all([
     AccountModel.aggregate([

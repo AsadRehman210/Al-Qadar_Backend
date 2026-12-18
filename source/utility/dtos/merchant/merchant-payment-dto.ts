@@ -2,6 +2,7 @@ export interface merchantPaymentDto {
   id: string;
   merchantId?: string | null;
   amount?: number | null;
+  currency?: string | null;
   method?: string | null;
   periodStart?: Date | null;
   periodEnd?: Date | null;

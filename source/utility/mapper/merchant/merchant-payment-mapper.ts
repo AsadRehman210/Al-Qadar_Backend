@@ -7,6 +7,7 @@ const mapDbToDto = (dbModel: IMerchantPaymentModel): merchantPaymentDto => {
     id: dbModel._id ? String(dbModel._id) : "",
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     amount: dbModel.amount ?? null,
+    currency: dbModel.currency || null,
     method: dbModel.method || null,
     periodStart: dbModel.periodStart || null,
     periodEnd: dbModel.periodEnd || null,

@@ -7,6 +7,7 @@ const mapDbToDto = (dbModel: IAdminPaymentModel): adminPaymentDto => {
     id: dbModel._id ? String(dbModel._id) : "",
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     amount: dbModel.amount ?? null,
+    currency: dbModel.currency || null,
     method: dbModel.method || null,
     periodStart: dbModel.periodStart || null,
     periodEnd: dbModel.periodEnd || null,
