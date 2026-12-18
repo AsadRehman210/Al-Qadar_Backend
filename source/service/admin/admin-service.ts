@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import { AccountModel } from "../../model/account/account-model";
 import { accountDto } from "../../utility/dtos/account/account-dto";
 import { mapDbToDto } from "../../utility/mapper/account/account-mapper";
+import { postPlatformFeeIncome } from "../finance/platform-income-service";
 import { AdminPaymentModel } from "../../model/admin/admin-payment-model";
 import { adminPaymentDto } from "../../utility/dtos/admin/admin-payment-dto";
 import { mapDbToDto as mapPaymentToDto, mapDbListToDtoList as mapPaymentListToDtoList } from "../../utility/mapper/admin/admin-payment-mapper";
@@ -309,6 +310,8 @@ interface RecordAdminPaymentInput {
   notes?: string;
   date: Date | string;
   expiryDate: Date | string;
+  /** Platform Bank/Cash account that receives the money (default: by method). */
+  depositAccountId?: string;
 }
 
 type AdminPaymentResult = { errorCode: Enums.ErrorCode; result: adminPaymentDto | null };
@@ -339,6 +342,18 @@ const recordPayment = async (
     reference: data.reference || null,
     notes: data.notes || null,
     recordedBy: recorder.id,
+  });
+
+  // The platform received this money: it goes into the Super Admin's books.
+  await postPlatformFeeIncome({
+    kind: "Admin",
+    name: admin.name || admin.email || "Admin",
+    amount: data.amount,
+    date: periodStart,
+    method: data.method,
+    reference: data.reference,
+    depositAccountId: data.depositAccountId,
+    recordedBy: String(recorder.id),
   });
 
   admin.portalExpiryDate = periodEnd;
