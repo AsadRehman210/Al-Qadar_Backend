@@ -120,6 +120,25 @@ export const resolveLifeEndInclusive = (lifeStart: Date, usefulLifeYears: number
 };
 
 /**
+ * The life depreciation runs over. Opening / late-recorded NBV: if the calendar
+ * life was already over when the asset was recorded, usefulLifeYears is read as
+ * the remaining life from that day (change in accounting estimate). Anchored on
+ * createdAt, which never moves — re-anchoring on the last depreciation date used
+ * to restart a fresh N-year life every time, so depreciation never ended.
+ */
+export const resolveDepreciationLife = (asset: DepAssetSnapshot): { start: Date; endInclusive: Date } | null => {
+  const acquired = resolveLifeStart(asset);
+  if (!acquired) return null;
+  const years = Math.max(1, Math.floor(asset.usefulLifeYears || 5));
+  const endInclusive = resolveLifeEndInclusive(acquired, years);
+  if (asset.createdAt && endInclusive < toUtcDateOnly(asset.createdAt)) {
+    const start = toUtcDateOnly(asset.createdAt);
+    return { start, endInclusive: resolveLifeEndInclusive(start, years) };
+  }
+  return { start: acquired, endInclusive };
+};
+
+/**
  * Compute depreciation for one closed calendar month (or a custom yearMonth).
  * Prospective carrying-amount basis after any revaluation (currentValue).
  */
@@ -157,20 +176,8 @@ export const computeMonthDepreciation = (
     return { skip: true, reason: "fully_depreciated", bookBefore };
   }
 
-  // Default IAS timeline: acquisition → end of useful life.
-  let lifeStart = acquired;
-  let lifeEndInclusive = resolveLifeEndInclusive(lifeStart, years);
-
-  // Opening / late-recorded NBV: the calendar life was already over when the
-  // asset was recorded, so usefulLifeYears is read as the remaining life from
-  // the day it was recorded (change in accounting estimate). Anchored on
-  // createdAt, which never moves — re-anchoring on the last depreciation
-  // date used to restart a fresh N-year life every time, so depreciation
-  // never ended.
-  if (asset.createdAt && lifeEndInclusive < toUtcDateOnly(asset.createdAt)) {
-    lifeStart = toUtcDateOnly(asset.createdAt);
-    lifeEndInclusive = resolveLifeEndInclusive(lifeStart, years);
-  }
+  // Acquisition → end of useful life (see resolveDepreciationLife).
+  const { start: lifeStart, endInclusive: lifeEndInclusive } = resolveDepreciationLife(asset)!;
 
   // Life is over but value above residual is still left (rounding, a month
   // that could not be posted): write the rest off in this month so the

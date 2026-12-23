@@ -15,7 +15,7 @@ import {
   round2,
   toUtcDateOnly,
   addUtcDays,
-  resolveLifeStart,
+  resolveDepreciationLife,
   yearMonthKey,
 } from "../../utility/helper/asset-depreciation";
 import { NotificationModel } from "../../model/notification/notification-model";
@@ -46,7 +46,9 @@ const monthsToDepreciate = (asset: any, target: string): string[] => {
   if (!asset) return [];
   const from = asset.lastDepreciationThrough
     ? addUtcDays(toUtcDateOnly(asset.lastDepreciationThrough), 1)
-    : resolveLifeStart(asset);
+    // Not the purchase date of a late-recorded asset: more than 120 months
+    // back, the cap below would end the list before it ever reached today.
+    : resolveDepreciationLife(asset)?.start;
   if (!from) return [];
   const out: string[] = [];
   let ym = yearMonthKey(from);
@@ -72,7 +74,7 @@ const notifyDepreciationFailure = async (asset: any, yearMonth: string, message:
           ...tenant,
           type: "asset_depreciation",
           title: `Depreciation not posted — ${asset.assetTag || asset.name || "asset"}`,
-          message: `Automatic depreciation for ${yearMonth} could not be posted: ${message}`,
+          message: `Automatic depreciation for ${yearMonth} could not be posted: ${message.replace(/^(VALIDATION|NOTFOUND):\s*/, "")}`,
           link: `/assets/detail/${asset._id}`,
           refKey,
           readBy: [],

@@ -34,6 +34,9 @@ const WORDS: Record<string, [ur: string, ar: string]> = {
 const word = (value: string, lang: Lang): string => WORDS[value]?.[lang === "ur" ? 0 : 1] ?? value;
 const words = (list: string, lang: Lang): string => list.split(", ").map((part) => word(part, lang)).join("، ");
 
+// Alerts stored before the job stripped it carry the service's error prefix.
+const PREFIX = /^(VALIDATION|NOTFOUND):\s*/;
+
 const RULES: Rule[] = [
   // Titles
   rule(/^Low stock$/, () => "کم اسٹاک", () => "مخزون منخفض"),
@@ -82,8 +85,8 @@ const RULES: Rule[] = [
   ),
   rule(
     /^Automatic depreciation for (\d{4}-\d{2}) could not be posted: ([\s\S]*)$/,
-    ([m, why]) => `${m} کی خودکار فرسودگی درج نہیں ہو سکی: ${translate(why, "ur")}`,
-    ([m, why]) => `تعذّر ترحيل الإهلاك التلقائي لشهر ${m}: ${translate(why, "ar")}`
+    ([m, why]) => `${m} کی خودکار فرسودگی درج نہیں ہو سکی: ${translate(why.replace(PREFIX, ""), "ur")}`,
+    ([m, why]) => `تعذّر ترحيل الإهلاك التلقائي لشهر ${m}: ${translate(why.replace(PREFIX, ""), "ar")}`
   ),
 
   // Detail lines
