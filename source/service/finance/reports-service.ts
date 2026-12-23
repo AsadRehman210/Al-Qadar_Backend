@@ -1,3 +1,6 @@
+import { JournalEntryModel } from "../../model/finance/journal-entry-model";
+import { cashFlowGroups, refreshCashflow } from "../../utility/helper/cashflow-rollup";
+import { rollupSums } from "../../utility/helper/ledger-rollup";
 import mongoose from "mongoose";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
@@ -235,10 +238,15 @@ const getVatSummary = async (
         ]),
         // Balance still sitting in the two accounts (as of the period end),
         // settlements included — what the next settlement would clear.
-        LedgerLineModel.aggregate([
-          { $match: { ...base, ...(dateRange.$lte ? { date: { $lte: dateRange.$lte } } : {}) } },
-          { $group: { _id: "$accountId", debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
-        ]),
+        rollupSums(toAggregateFilter(filter), { to: dateRange.$lte, accountIds: ids, closing: "include", groupBy: "account" }).then(
+          (fast) =>
+            fast
+              ? fast.map((r) => ({ _id: r.accountId, debit: r.debit, credit: r.credit }))
+              : LedgerLineModel.aggregate([
+                  { $match: { ...base, ...(dateRange.$lte ? { date: { $lte: dateRange.$lte } } : {}) } },
+                  { $group: { _id: "$accountId", debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
+                ])
+        ),
       ])
     : [[], []];
 
@@ -339,6 +347,19 @@ const getCashFlow = async (
 }> =>
   getOrSet(buildCacheKey("reports:getCashFlow", filter, options), CACHE_TTL_SECONDS, () => getCashFlowImpl(filter, options));
 
+// Start-up / periodic warm-up: build or extend every tenant's cash-flow rollup.
+const warmCashFlowRollups = async (): Promise<void> => {
+  if (process.env.DISABLE_ROLLUPS === "1") return; // kill switch: leave the summaries alone
+  const tenants = await JournalEntryModel.aggregate([{ $group: { _id: { a: "$adminId", m: "$merchantId" } } }]);
+  for (const t of tenants) {
+    const filter = { adminId: t._id.a ?? null, merchantId: t._id.m ?? null };
+    const defaults = await ChartOfAccountModel.find({ ...filter, code: { $in: ["1000", "1010"] } }).select("_id").lean();
+    const banks = await BankAccountModel.find(filter).select("chartAccountId").lean();
+    const ids = [...new Set([...defaults.map((a) => String(a._id)), ...banks.map((b) => String(b.chartAccountId)).filter(Boolean)])];
+    if (ids.length) await refreshCashflow(filter as any, ids.map((id) => new mongoose.Types.ObjectId(id)));
+  }
+};
+
 const getCashFlowImpl = async (
   filter: Record<string, unknown>,
   options: { fromDate?: string; toDate?: string } = {}
@@ -368,10 +389,18 @@ const getCashFlowImpl = async (
 
   let openingBalance = 0;
   if (options.fromDate) {
-    const prior = await LedgerLineModel.aggregate([
-      { $match: { ...base, date: { $lt: new Date(options.fromDate) } } },
-      { $group: { _id: null, dr: { $sum: "$debit" }, cr: { $sum: "$credit" } } },
-    ]);
+    const fastPrior = await rollupSums(toAggregateFilter(filter), {
+      before: new Date(options.fromDate),
+      accountIds: cashOids,
+      closing: "include",
+      groupBy: "none",
+    });
+    const prior = fastPrior
+      ? fastPrior.map((r) => ({ dr: r.debit, cr: r.credit }))
+      : await LedgerLineModel.aggregate([
+          { $match: { ...base, date: { $lt: new Date(options.fromDate) } } },
+          { $group: { _id: null, dr: { $sum: "$debit" }, cr: { $sum: "$credit" } } },
+        ]);
     openingBalance = prior.length ? (prior[0].dr || 0) - (prior[0].cr || 0) : 0;
   }
 
@@ -382,87 +411,79 @@ const getCashFlowImpl = async (
     end.setUTCHours(23, 59, 59, 999);
     dateFilter.$lte = end;
   }
-  const lines = await LedgerLineModel.find({ ...base, ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) })
-    .select("debit credit source journalEntryId")
-    .lean();
+  const inRange = Object.keys(dateFilter).length ? { date: dateFilter } : {};
 
-  // A transfer between two of the business's own bank/cash accounts moves
-  // no money in or out of the business: it stays in the balances but is
-  // left out of the in/out totals.
-  const journalIds = [...new Set(lines.map((l) => String(l.journalEntryId || "")).filter(Boolean))];
-  const nonCash = journalIds.length
-    ? await LedgerLineModel.distinct("journalEntryId", {
-        journalEntryId: { $in: journalIds.map((id) => new mongoose.Types.ObjectId(id)) },
-        accountId: { $nin: cashOids },
-      })
-    : [];
-  const touchesOutside = new Set(nonCash.map(String));
-
-  // Main counterpart account (largest amount) of each such journal.
-  const counterpartByJournal = new Map<string, string>();
-  if (touchesOutside.size) {
-    const otherLines = await LedgerLineModel.find({
-      journalEntryId: { $in: [...touchesOutside].map((id) => new mongoose.Types.ObjectId(id)) },
-      accountId: { $nin: cashOids },
-    })
-      .select("journalEntryId accountId debit credit")
-      .lean();
-    const best = new Map<string, { accountId: string; amount: number }>();
-    for (const l of otherLines) {
-      const key = String(l.journalEntryId);
-      const amount = (l.debit || 0) + (l.credit || 0);
-      const cur = best.get(key);
-      if (!cur || amount > cur.amount) best.set(key, { accountId: String(l.accountId), amount });
-    }
-    const accounts = await ChartOfAccountModel.find({ _id: { $in: [...new Set([...best.values()].map((b) => b.accountId))] } })
-      .select("code type")
-      .lean();
-    const accById = new Map(accounts.map((a) => [String(a._id), a]));
-    for (const [journalId, b] of best) {
-      const acc = accById.get(b.accountId);
-      counterpartByJournal.set(journalId, categoryForCounterpart(String(acc?.code || ""), String(acc?.type || "")));
-    }
-  }
-
-  // Each journal counts once, by its NET effect on cash: a transfer between
-  // two own accounts with a bank fee is a 10 outflow, not 1,000 in and
-  // 1,010 out. Opening balances typed in for a bank/cash account aren't
-  // money coming in — they're shown on their own line so the statement
-  // still reconciles (opening + flows + opening balances = closing).
-  const byJournal = new Map<string, { net: number; source: string | null; journalId: string | null }>();
-  let net = 0;
-  lines.forEach((line, i) => {
-    const delta = (line.debit || 0) - (line.credit || 0);
-    net += delta;
-    const jid = line.journalEntryId ? String(line.journalEntryId) : null;
-    if (jid && !touchesOutside.has(jid)) return;
-    const key = jid || `line-${i}`;
-    const entry = byJournal.get(key) || { net: 0, source: line.source || null, journalId: jid };
-    entry.net += delta;
-    byJournal.set(key, entry);
+  // Closing balance = opening + every cash line in range (index-backed sum).
+  const fastRange = await rollupSums(toAggregateFilter(filter), {
+    from: options.fromDate ? new Date(options.fromDate) : undefined,
+    to: dateFilter.$lte as Date | undefined,
+    accountIds: cashOids,
+    closing: "include",
+    groupBy: "none",
   });
+  const rangeSum = fastRange
+    ? fastRange.map((r) => ({ dr: r.debit, cr: r.credit }))
+    : await LedgerLineModel.aggregate([
+        { $match: { ...base, ...inRange } },
+        { $group: { _id: null, dr: { $sum: "$debit" }, cr: { $sum: "$credit" } } },
+      ]);
+  const net = rangeSum.length ? (rangeSum[0].dr || 0) - (rangeSum[0].cr || 0) : 0;
+
+  // Everything below is computed INSIDE the database from the journal's own
+  // lines, so a business with millions of ledger lines never ships them to
+  // Node (the old line-by-line version loaded every cash line into memory).
+  // Each journal counts once by its NET effect on cash; transfers between own
+  // accounts (no non-cash line) are left out of the in/out totals; the
+  // journal's main non-cash account classifies it when the memo doesn't.
+  // Cheap literal prefix test (a regex per journal costs ~3x more at millions of rows).
+  const grouped = await cashFlowGroups(toAggregateFilter(filter), cashOids, (dateFilter.$gte || dateFilter.$lte ? (dateFilter as { $gte?: Date; $lte?: Date }) : null));
+
+  const cpIds = [...new Set(grouped.map((g) => (g._id.counterpart ? String(g._id.counterpart) : "")).filter(Boolean))];
+  const cpAccounts = cpIds.length
+    ? await ChartOfAccountModel.find({ _id: { $in: cpIds } }).select("code type").lean()
+    : [];
+  const cpById = new Map(cpAccounts.map((a) => [String(a._id), a]));
+
+  // Old per-line rows with no journal link (legacy data) count line by line.
+  const legacy = await LedgerLineModel.aggregate([
+    { $match: { ...base, ...inRange, journalEntryId: null } },
+    { $group: { _id: "$source", inn: { $sum: "$debit" }, out: { $sum: "$credit" } } },
+  ]);
 
   const byCategory = new Map<string, { in: number; out: number }>();
   let totalIn = 0;
   let totalOut = 0;
   let openingBalancesRecorded = 0;
-  for (const entry of byJournal.values()) {
-    if (Math.abs(entry.net) < 0.005) continue;
-    if (entry.source && entry.source.startsWith("Opening balance")) {
-      openingBalancesRecorded += entry.net;
+  const add = (label: string, inn: number, out: number) => {
+    const row = byCategory.get(label) || { in: 0, out: 0 };
+    row.in += inn;
+    row.out += out;
+    byCategory.set(label, row);
+    totalIn += inn;
+    totalOut += out;
+  };
+  for (const g of grouped) {
+    if (g._id.bucket === "opening") {
+      openingBalancesRecorded += g.total;
       continue;
     }
-    const match = CASH_FLOW_CATEGORIES.find((c) => entry.source && c.test(entry.source));
-    const label = match ? match.label : counterpartByJournal.get(String(entry.journalId || "")) || "Other";
-    const row = byCategory.get(label) || { in: 0, out: 0 };
-    if (entry.net > 0) {
-      row.in += entry.net;
-      totalIn += entry.net;
-    } else {
-      row.out += -entry.net;
-      totalOut += -entry.net;
+    let label = g._id.bucket as string;
+    if (label === "counterpart") {
+      const acc = g._id.counterpart ? cpById.get(String(g._id.counterpart)) : null;
+      label = acc ? categoryForCounterpart(String(acc.code || ""), String(acc.type || "")) : "Other";
     }
-    byCategory.set(label, row);
+    add(label, g.inn, g.out);
+  }
+  for (const g of legacy) {
+    const source = String(g._id || "");
+    const netLine = (g.inn || 0) - (g.out || 0);
+    if (Math.abs(netLine) < 0.005) continue;
+    if (source.startsWith("Opening balance")) {
+      openingBalancesRecorded += netLine;
+      continue;
+    }
+    const match = CASH_FLOW_CATEGORIES.find((c) => c.test(source));
+    add(match ? match.label : "Other", g.inn || 0, g.out || 0);
   }
 
   const categories: CashFlowCategoryRow[] = Array.from(byCategory.entries())
@@ -488,4 +509,4 @@ const getCashFlowImpl = async (
   };
 };
 
-export { getTrialBalance, getProfitAndLoss, getBalanceSheet, getVatSummary, getCashFlow };
+export { getTrialBalance, getProfitAndLoss, getBalanceSheet, getVatSummary, getCashFlow, warmCashFlowRollups };

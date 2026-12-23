@@ -10,7 +10,7 @@ import { loanDto } from "../../utility/dtos/loan/loan-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/loan/loan-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
-import { invalid } from "../../utility/helper/input-guard";
+import { invalid, positive } from "../../utility/helper/input-guard";
 import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
 import { getHrSettings, LoanInterestMethod } from "../account/account-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
@@ -101,8 +101,10 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
   // Infinity/NaN that got saved as monthlyDeduction and then silently
   // corrupted every future Payroll Run's deduction sum for this employee.
   if (!(data.loanAmount > 0) || !Number.isInteger(data.numberOfInstallments) || data.numberOfInstallments <= 0) {
-    return { errorCode: "invalid_amount", result: null };
+    return { errorCode: "invalid_amount", result: null }
   }
+  positive(data.loanAmount, "Loan amount"); // also caps at 999,999,999
+  if (data.numberOfInstallments > 600) invalid("Number of installments cannot exceed 600.");
   if (
     data.interestPercent !== undefined &&
     data.interestPercent !== null &&

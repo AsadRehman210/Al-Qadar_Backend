@@ -44,6 +44,12 @@ const ledgerLineSchema: Schema<ILedgerLineModel> = new Schema(
 ledgerLineSchema.index({ adminId: 1, merchantId: 1, createdAt: -1, _id: -1 });
 // Serves ledger-service.ts's getByAccount (tenant + accountId, sorted date:1,_id:1 for running-balance walk).
 ledgerLineSchema.index({ adminId: 1, merchantId: 1, accountId: 1, date: 1, _id: 1 });
+ledgerLineSchema.index({ journalEntryId: 1 }); // journal -> its lines
+ledgerLineSchema.index({ adminId: 1, merchantId: 1, journalEntryId: 1, accountId: 1, date: 1 }); // legacy (no-journal) cash lines
+ledgerLineSchema.index({ adminId: 1, merchantId: 1, _id: 1 }); // rollup catch-up (lines newer than the watermark)
+ledgerLineSchema.index({ adminId: 1, merchantId: 1, date: -1, createdAt: -1, _id: -1 }); // Ledger list order
+ledgerLineSchema.index({ adminId: 1, merchantId: 1, ref: 1 }); // search
+ledgerLineSchema.index({ adminId: 1, merchantId: 1, source: 1 }); // search
 
 export const LedgerLineModel: Model<ILedgerLineModel> = model<ILedgerLineModel>(
   "LedgerLine",

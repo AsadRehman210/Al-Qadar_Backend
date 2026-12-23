@@ -51,5 +51,7 @@ const stockBatchSchema: Schema<IStockBatchModel> = new Schema(
 stockBatchSchema.index({ variantId: 1, warehouseId: 1, remainingQty: 1, expiryDate: 1 });
 // Serves stock-batch-service.ts's getAll list (tenant-scoped, sorted expiryDate:1).
 stockBatchSchema.index({ adminId: 1, merchantId: 1, expiryDate: 1 });
+stockBatchSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 }); // default list order
+stockBatchSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // stock summary catch-up
 
 export const StockBatchModel: Model<IStockBatchModel> = model<IStockBatchModel>("StockBatch", stockBatchSchema);

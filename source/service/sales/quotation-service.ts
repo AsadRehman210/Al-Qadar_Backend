@@ -3,6 +3,7 @@ import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/activ
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { assertInTenant, assertAllInTenant, validateLines, notInPast, percent } from "../../utility/helper/input-guard";
+import { fillProductNames } from "../../utility/helper/line-names";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
@@ -120,7 +121,7 @@ const computeTotals = (lines: { qty: number; price: number; taxAmount?: number |
 };
 
 const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: TenantScope, isCreate: boolean) => {
-  if (isCreate || data.lines !== undefined) validateLines(data.lines as any);
+  if (isCreate || data.lines !== undefined) validateLines(data.lines as any, { moneyPrice: true });
   if (data.validUntil !== undefined) notInPast(data.validUntil, "Valid until");
   percent(data.taxPercent, "Tax %");
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
@@ -130,6 +131,7 @@ const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: Te
     await assertAllInTenant(VariantModel, data.lines.map((l) => l.variantId), scope, "Product variant");
     await assertActiveVariants(scope, data.lines.map((l) => l.variantId));
     await assertAllInTenant(StockBatchModel, data.lines.map((l) => l.batchId), scope, "Stock batch");
+    await fillProductNames(data.lines);
   }
 };
 

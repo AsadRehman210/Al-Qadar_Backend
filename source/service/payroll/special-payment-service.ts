@@ -69,8 +69,8 @@ const resolveGross = async (
 };
 
 const resolveAmount = (amountMode: string, amountValue: number, basic: number, gross: number): number => {
-  if (amountMode === "pct_basic") return Math.round((basic * amountValue) / 100);
-  if (amountMode === "pct_gross") return Math.round((gross * amountValue) / 100);
+  if (amountMode === "pct_basic") return r2((basic * amountValue) / 100);
+  if (amountMode === "pct_gross") return r2((gross * amountValue) / 100);
   return amountValue;
 };
 

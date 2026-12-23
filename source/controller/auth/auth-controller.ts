@@ -20,6 +20,9 @@ const login = async (req: Request, res: Response): Promise<Response> => {
     if (!email || !password) {
       return res.json(error(Messages.MSG_EMAIL_PASSWORD_REQUIRED, Enums.ErrorCode.failed));
     }
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.json(error("Email and password must be text.", Enums.ErrorCode.failed));
+    }
 
     const allowedPortals = Object.values(Enums.AccountRole);
     const requestedPortal = portal && allowedPortals.includes(portal) ? (portal as Enums.AccountRole) : undefined;
@@ -62,6 +65,9 @@ const forgotPassword = async (req: Request, res: Response): Promise<Response> =>
     if (!email) {
       return res.json(missingError([["email", !email]]));
     }
+    if (typeof email !== "string") {
+      return res.json(error("Invalid input: values must be text.", Enums.ErrorCode.failed));
+    }
     const result = await requestPasswordResetOtp(email);
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(result.message, result.errorCode));
@@ -78,7 +84,10 @@ const verifyOtp = async (req: Request, res: Response): Promise<Response> => {
     if (!email || !otp) {
       return res.json(missingError([["email", !email], ["otp", !otp]]));
     }
-    const result = await verifyPasswordResetOtp(email, otp);
+    if (typeof email !== "string" || (typeof otp !== "string" && typeof otp !== "number")) {
+      return res.json(error("Invalid input: values must be text.", Enums.ErrorCode.failed));
+    }
+    const result = await verifyPasswordResetOtp(email, String(otp));
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(result.message, result.errorCode));
     }
@@ -96,7 +105,10 @@ const resetPassword = async (req: Request, res: Response): Promise<Response> => 
     if (!email || !otp || !password) {
       return res.json(missingError([["email", !email], ["otp", !otp], ["password", !password]]));
     }
-    const result = await resetPasswordWithOtp(email, otp, password);
+    if (typeof email !== "string" || (typeof otp !== "string" && typeof otp !== "number") || typeof password !== "string") {
+      return res.json(error("Invalid input: values must be text.", Enums.ErrorCode.failed));
+    }
+    const result = await resetPasswordWithOtp(email, String(otp), password);
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(result.message, result.errorCode));
     }

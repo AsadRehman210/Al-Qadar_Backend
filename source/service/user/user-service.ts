@@ -5,6 +5,7 @@ import { userModel } from "../../model/user/user-model";
 import { roleModel } from "../../model/role/role-model";
 import { AccountModel } from "../../model/account/account-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { invalid } from "../../utility/helper/input-guard";
 import { userDto } from "../../utility/dtos/user/user-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/user/user-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -88,7 +89,24 @@ const checkEmployeeLink = async (
   return clash ? "employee_already_linked" : "ok";
 };
 
+// Trims the names in place and refuses blank / oversized names and unknown
+// statuses (findOneAndUpdate skips the schema enum, so "banana" was stored).
+const checkProfile = (data: UserInput): void => {
+  if (data.first_name !== undefined) {
+    data.first_name = String(data.first_name ?? "").trim();
+    if (!data.first_name) invalid("First name is required.");
+  }
+  if (data.last_name !== undefined) data.last_name = String(data.last_name ?? "").trim();
+  if ([data.first_name, data.last_name].some((n) => (n || "").length > 100)) {
+    invalid("Name cannot be longer than 100 characters.");
+  }
+  if (data.status !== undefined && !["active", "inactive"].includes(data.status)) {
+    invalid("Status must be active or inactive.");
+  }
+};
+
 const create = async (data: UserInput, scope: TenantScope, createdBy: string): Promise<UserResult> => {
+  checkProfile(data);
   const email = normalizeEmail(data.email);
   if (!email || !data.password || !data.first_name) {
     return { errorCode: "invalid", result: null };
@@ -180,6 +198,7 @@ const update = async (
   const current = await userModel.findOne({ _id: id, ...filter, ...NOT_DELETED }).lean();
   if (!current) return { errorCode: "not_found", result: null };
 
+  checkProfile(data);
   const payload: Record<string, unknown> = { action_type: ActivityFlag.edit };
 
   if (data.email !== undefined) {

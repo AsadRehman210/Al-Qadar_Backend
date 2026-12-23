@@ -1,7 +1,7 @@
 import { AccountModel } from "../../model/account/account-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { accountBalance, invalid, nonNegative, notInFuture, notFound } from "../../utility/helper/input-guard";
+import { accountBalance, invalid, nonNegativeMoney, notInFuture, notBeforeYear2000, notFound } from "../../utility/helper/input-guard";
 import { runInTransaction } from "../../utility/helper/transaction";
 import * as vatConfigService from "../finance/vat-config-service";
 import { ensureDefaultBankAccounts, setOpeningBalance } from "../finance/bank-account-service";
@@ -77,7 +77,7 @@ const cleanProfile = (data: CompanyProfileInput): Record<string, string | null> 
     out[key] = value || null;
   }
   if ("companyName" in out && (!out.companyName || out.companyName.length < 2)) invalid("Company name is required.");
-  if (out.phone && !/^[0-9+\-() ]{7,20}$/.test(out.phone)) invalid("Enter a valid phone number.");
+  if (out.phone && (!/^[0-9+\-() ]{7,20}$/.test(out.phone) || out.phone.replace(/\D/g, "").length < 7)) invalid("Enter a valid phone number.");
   if (out.website && !/^(https?:\/\/)?[^\s.]+\.[^\s]{2,}$/i.test(out.website)) invalid("Enter a valid website address.");
   return out;
 };
@@ -85,6 +85,14 @@ const cleanProfile = (data: CompanyProfileInput): Record<string, string | null> 
 const getProfile = async (scope: TenantScope): Promise<companyProfileDto> => toProfileDto(await loadOwner(scope));
 
 const updateProfile = async (scope: TenantScope, data: CompanyProfileInput): Promise<companyProfileDto> => {
+  const raw = data as Record<string, unknown>;
+  const owner = await loadOwner(scope);
+  if (raw.email !== undefined && String(raw.email).trim().toLowerCase() !== String(owner.email || "").toLowerCase()) {
+    invalid("Email is the login identity and cannot be changed.");
+  }
+  if (raw.currency !== undefined && String(raw.currency).trim().toUpperCase() !== String(owner.currency || "").toUpperCase()) {
+    invalid("Currency is locked for this account and cannot be changed.");
+  }
   const set = cleanProfile(data);
   const updated = await AccountModel.findByIdAndUpdate(tenantOwnerId(scope), { $set: set }, { new: true }).lean();
   if (!updated) notFound("Account not found.");
@@ -137,8 +145,11 @@ export interface CompleteSetupInput {
 }
 
 const amountOf = (value: unknown, label: string): number => {
-  if (value === undefined || value === null || value === "" || isNaN(Number(value))) invalid(`${label} is required.`);
-  nonNegative(value, label);
+  // Number() turns true into 1 and [] into 0, so only real numbers / numeric text.
+  if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "" || isNaN(Number(value))) {
+    invalid(`${label} is required.`);
+  }
+  nonNegativeMoney(value, label);
   return round2(Number(value));
 };
 
@@ -149,6 +160,7 @@ const completeSetup = async (scope: TenantScope, input: CompleteSetupInput, acto
 
     if (!input.openingDate || isNaN(new Date(input.openingDate).getTime())) invalid("Opening balance date is required.");
     notInFuture(input.openingDate, "Opening balance date");
+    notBeforeYear2000(input.openingDate, "Opening balance date");
     const cashAmount = amountOf(input.cashOpeningBalance, "Cash on Hand opening balance");
     const bankAmount = amountOf(input.bankOpeningBalance, "Bank opening balance");
     const bankLabel = String(input.bankAccountName || "").trim();

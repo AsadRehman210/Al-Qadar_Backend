@@ -1,5 +1,6 @@
 import { transactional, runInTransaction } from "../../utility/helper/transaction";
-import { assertInTenant } from "../../utility/helper/input-guard";
+import { assertUniqueName } from "../../utility/helper/unique-name";
+import { assertInTenant, invalid } from "../../utility/helper/input-guard";
 import { CategoryModel } from "../../model/inventory/category-model";
 import { ProductModel, ProductType } from "../../model/inventory/product-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -37,6 +38,7 @@ const create = async (
   createdBy: string
 ): Promise<ProductResult> => {
   await assertInTenant(CategoryModel, data.categoryId, scope, "Category");
+  await assertUniqueName(ProductModel, "productName", data.productName, scope, "product");
   const product = await ProductModel.create({
     productName: data.productName,
     categoryId: data.categoryId,
@@ -126,6 +128,10 @@ const update = async (
     const owner = await ProductModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();
     if (owner) await assertInTenant(CategoryModel, data.categoryId, owner, "Category");
   }
+  if (data.productName !== undefined) {
+    const owner = await ProductModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();
+    if (owner) await assertUniqueName(ProductModel, "productName", data.productName, owner, "product", id);
+  }
   const updatePayload: Record<string, unknown> = {};
   if (data.productName !== undefined) updatePayload.productName = data.productName;
   if (data.categoryId !== undefined) updatePayload.categoryId = data.categoryId;
@@ -169,6 +175,14 @@ const createBulk = async (
   // create path checks it, the bulk one did not.
   for (const categoryId of new Set(rows.map((r) => String(r.categoryId)))) {
     await assertInTenant(CategoryModel, categoryId, scope, "Category");
+  }
+  // Neither against what is already there, nor twice inside the file itself.
+  const inFile = new Set<string>();
+  for (const row of rows) {
+    const key = String(row.productName ?? "").trim().toLowerCase();
+    if (key && inFile.has(key)) invalid(`"${String(row.productName).trim()}" appears more than once in the file.`);
+    inFile.add(key);
+    await assertUniqueName(ProductModel, "productName", row.productName, scope, "product");
   }
   const docs = await ProductModel.insertMany(
     rows.map((row) => ({

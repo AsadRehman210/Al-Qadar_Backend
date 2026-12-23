@@ -150,19 +150,24 @@ export const buildRefSearch = async (
   search: string | undefined | null,
   ownFields: string[],
   tenantFilter: Record<string, unknown>,
-  refs: { model: string; path: string; fields: string[]; on: string[] }[]
+  refs: { model: string; path: string; fields: string[]; on: string[]; kind?: "customer" | "supplier" }[],
+  ownKind?: "sale_invoice" | "purchase_invoice"
 ): Promise<Record<string, unknown>> => {
   if (!search || !search.trim()) return {};
   const mongoose = require("mongoose");
+  const { candidateIds } = require("./search-gram");
   const regex = new RegExp(escapeRegex(search.trim()), "i");
   const tenant: Record<string, unknown> = {};
   if (tenantFilter.adminId !== undefined) tenant.adminId = tenantFilter.adminId;
   if (tenantFilter.merchantId !== undefined) tenant.merchantId = tenantFilter.merchantId;
-  const or: Record<string, unknown>[] = ownFields.map((f) => ({ [f]: regex }));
+  const ownIds = ownKind ? await candidateIds(ownKind, tenantFilter, search) : null;
+  const ownOr = ownFields.map((f) => ({ [f]: regex }));
+  const or: Record<string, unknown>[] = ownIds ? [{ _id: { $in: ownIds }, $or: ownOr }] : ownOr;
   for (const ref of refs) {
     const mod = require(ref.path)[ref.model];
+    const refIds = ref.kind ? await candidateIds(ref.kind, tenantFilter, search) : null;
     const ids = await mod
-      .find({ ...tenant, $or: ref.fields.map((f) => ({ [f]: regex })) })
+      .find({ ...tenant, ...(refIds ? { _id: { $in: refIds } } : {}), $or: ref.fields.map((f) => ({ [f]: regex })) })
       .select("_id")
       .limit(500)
       .lean();
@@ -170,4 +175,76 @@ export const buildRefSearch = async (
   }
   void mongoose;
   return { $or: or };
+};
+
+const hasRegex = (o: unknown): boolean => {
+  if (o instanceof RegExp) return true;
+  if (Array.isArray(o)) return o.some(hasRegex);
+  if (o && typeof o === "object") return Object.values(o as Record<string, unknown>).some(hasRegex);
+  return false;
+};
+
+const SEARCH_ID_CAP = 5000;
+
+/**
+ * One page of a list plus its total. A text search (regex) used to run twice —
+ * once for the page, once for the count — and each run walks every candidate
+ * key. Here the matching ids are found once (newest first); the count is their
+ * number and the page is loaded by id. Searches matching more than
+ * SEARCH_ID_CAP rows, and plain (non-search) lists, take the normal route with
+ * the find and the count running side by side.
+ */
+export const pageWithCount = async (
+  model: any,
+  query: Record<string, unknown>,
+  sort: Record<string, 1 | -1>,
+  startIndex: number,
+  limit: number,
+  decorate: (cursor: any) => any = (c) => c
+): Promise<{ data: any[]; count: number }> => {
+  if (hasRegex(query)) {
+    // No DB-side sort here: with one, the planner walks the sort index and
+    // fetches every document to test the regex. Without it the regex runs on
+    // the indexed keys and only matches are read; the (few) matches are
+    // ordered here.
+    const sortKeys = Object.keys(sort);
+    const found: Record<string, any>[] = await model.find(query).select(["_id", ...sortKeys].join(" ")).limit(SEARCH_ID_CAP + 1).lean();
+    const ids = found.sort((a, b) => {
+      for (const k of sortKeys) {
+        const av = a[k] instanceof Date ? a[k].getTime() : a[k];
+        const bv = b[k] instanceof Date ? b[k].getTime() : b[k];
+        if (av !== bv) return (av > bv ? 1 : -1) * sort[k];
+      }
+      return String(b._id).localeCompare(String(a._id));
+    });
+    if (ids.length <= SEARCH_ID_CAP) {
+      const pageIds = ids.slice(startIndex, startIndex + limit).map((d) => d._id);
+      const rows: any[] = pageIds.length ? await decorate(model.find({ _id: { $in: pageIds } })).lean() : [];
+      const byId = new Map(rows.map((r) => [String(r._id), r]));
+      return { data: pageIds.map((id) => byId.get(String(id))).filter(Boolean), count: ids.length };
+    }
+  }
+  const [data, count] = await Promise.all([
+    decorate(model.find(query).skip(startIndex).limit(limit).sort(sort)).lean(),
+    model.countDocuments(query),
+  ]);
+  return { data, count };
+};
+
+/**
+ * Search condition for a list, narrowed through the trigram index when it can
+ * be: `_id` must be one of the candidate ids AND the usual regex still matches
+ * (so results equal a plain regex search). Falls back to the plain condition.
+ */
+export const buildSearchConditionFast = async (
+  search: string | undefined | null,
+  fields: string[],
+  tenantFilter: Record<string, unknown>,
+  kind: "customer" | "supplier" | "sale_invoice" | "purchase_invoice"
+): Promise<Record<string, unknown>> => {
+  const plain = buildSearchCondition(search, fields);
+  if (!Object.keys(plain).length) return plain;
+  const { candidateIds } = require("./search-gram");
+  const ids = await candidateIds(kind, tenantFilter, search);
+  return ids ? { ...plain, _id: { $in: ids } } : plain;
 };

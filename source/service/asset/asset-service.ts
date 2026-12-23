@@ -3,7 +3,7 @@ import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-fun
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { tenantToday } from "../../utility/helper/tenant-books";
-import { positive, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
 import { AssetModel, AssetStatus, DepreciationMethod, AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -55,6 +55,13 @@ const round2 = (n: number): number => Math.round((n || 0) * 100) / 100;
 
 // Disposed and voided assets are both closed: nothing may change on them.
 const isClosed = (asset: { status?: string | null }) => asset.status === "Disposed" || asset.status === "Voided";
+
+// Nothing can happen to an asset before it was bought.
+const notBeforePurchase = (asset: { purchaseDate?: Date | string | null }, value: string | Date | undefined, label: string): void => {
+  if (value && asset.purchaseDate && toUtcDateOnly(toDateOnly(value as string)) < toUtcDateOnly(asset.purchaseDate)) {
+    invalid(`${label} can't be before the purchase date.`);
+  }
+};
 
 // Payments that still count (a reversed payment stays on record but no
 // longer counts as paid).
@@ -145,9 +152,13 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AssetResult> => {
-  nonNegative(data.purchaseCost, "Purchase cost");
-  nonNegative(data.salvageValue, "Salvage value");
-  nonNegative(data.currentValue, "Current value");
+  nonNegativeMoney(data.purchaseCost, "Purchase cost");
+  nonNegativeMoney(data.salvageValue, "Salvage value");
+  nonNegativeMoney(data.currentValue, "Current value");
+  nonNegativeMoney(data.paidAmount, "Paid amount");
+  if (data.acquisitionType === "opening" && Number(data.currentValue) > 0 && Number(data.salvageValue) > Number(data.currentValue)) {
+    invalid("Salvage value cannot be more than the current value.");
+  }
   if (data.usefulLifeYears !== undefined && data.usefulLifeYears !== null && !(Number(data.usefulLifeYears) > 0)) {
     invalid("Useful life must be greater than zero.");
   }
@@ -530,8 +541,9 @@ const update = async (
     invalid("The purchase date can't be changed after the asset is booked or depreciated.");
   }
   if (data.purchaseDate) notInFuture(data.purchaseDate, "Purchase date");
+  nonNegativeMoney(data.purchaseCost, "Purchase cost");
   if (data.salvageValue !== undefined) {
-    nonNegative(data.salvageValue, "Salvage value");
+    nonNegativeMoney(data.salvageValue, "Salvage value");
     const cost = Number(data.purchaseCost ?? asset.purchaseCost ?? 0);
     if (cost > 0 && Number(data.salvageValue) > cost) invalid("Salvage value cannot be more than the purchase cost.");
   }
@@ -589,6 +601,7 @@ const assign = async (
     invalid("Assets can only be assigned to an active employee.");
   }
   if (data.assignedDate) notInFuture(data.assignedDate, "Assigned date");
+  notBeforePurchase(asset, data.assignedDate, "Assigned date");
 
   const assignedDate = data.assignedDate ? toDateOnly(data.assignedDate) : new Date();
   asset.assignmentHistory.unshift({
@@ -627,8 +640,12 @@ const returnAsset = async (
     return { errorCode: "not_assigned", result: null };
   }
 
+  if (data.returnDate) notInFuture(data.returnDate, "Return date");
   const returnDate = data.returnDate ? toDateOnly(data.returnDate) : new Date();
   const openEntry = asset.assignmentHistory.find((h) => !h.returnDate);
+  if (openEntry?.assignedDate && toUtcDateOnly(returnDate) < toUtcDateOnly(openEntry.assignedDate)) {
+    invalid("Return date can't be before the assigned date.");
+  }
   if (openEntry) {
     openEntry.returnDate = returnDate;
     if (data.notes) openEntry.notes = data.notes;
@@ -666,7 +683,11 @@ const addMaintenance = async (
     return { errorCode: "already_disposed", result: null };
   }
 
-  nonNegative(data.cost, "Maintenance cost");
+  nonNegativeMoney(data.cost, "Maintenance cost");
+  notBeforePurchase(asset, data.date, "Maintenance date");
+  if (data.nextMaintenanceDate && toDateOnly(data.nextMaintenanceDate) < toDateOnly(data.date || (await tenantToday({ adminId: asset.adminId ? String(asset.adminId) : null, merchantId: asset.merchantId ? String(asset.merchantId) : null })))) {
+    invalid("Next maintenance date can't be before the maintenance date.");
+  }
   const cost = round2(Number(data.cost) || 0);
   const maintDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
   // A maintenance cost is a real expense: it is booked as Repairs &
@@ -742,6 +763,11 @@ const updateMaintenance = async (
   if (!record) {
     return { errorCode: "maintenance_record_not_found", result: null };
   }
+  notBeforePurchase(asset, data.date, "Maintenance date");
+  const newDate = data.date ? toDateOnly(data.date) : record.date;
+  if (data.nextMaintenanceDate && newDate && toDateOnly(data.nextMaintenanceDate) < newDate) {
+    invalid("Next maintenance date can't be before the maintenance date.");
+  }
   if (data.date !== undefined) record.date = data.date ? toDateOnly(data.date) : null;
   if (data.type !== undefined) record.type = data.type;
   if (data.description !== undefined) record.description = data.description;
@@ -783,6 +809,13 @@ const updateInsurance = async (
   if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
+  if (data) {
+    nonNegativeMoney(data.premiumAmount, "Premium amount");
+    nonNegativeMoney(data.coverageAmount, "Coverage amount");
+    if (data.startDate && data.expiryDate && toDateOnly(data.expiryDate) < toDateOnly(data.startDate)) {
+      invalid("Insurance expiry date can't be before the start date.");
+    }
+  }
   asset.insurance = data
     ? {
         policyNo: data.policyNo || null,
@@ -818,6 +851,8 @@ const transferLocation = async (
   if (isClosed(asset)) {
     return { errorCode: "already_disposed", result: null };
   }
+  if (data.date) notInFuture(data.date, "Transfer date");
+  notBeforePurchase(asset, data.date, "Transfer date");
   asset.locationHistory.unshift({
     location: data.location,
     date: data.date ? toDateOnly(data.date) : new Date(),
@@ -846,6 +881,8 @@ const addDocument = async (
   if (!asset) {
     return { errorCode: "not_found", result: null };
   }
+  // The link is opened from the asset page, so only a web address is allowed.
+  if (data.url && !/^https?:\/\//i.test(String(data.url).trim())) invalid("Document link must start with http:// or https://.");
   asset.documents.unshift({
     name: data.name,
     docType: data.docType || null,
@@ -958,6 +995,7 @@ const dispose = async (
     merchantId: asset.merchantId ? String(asset.merchantId) : null,
   };
   if (data.date) notInFuture(data.date, "Disposal date");
+  nonNegativeMoney(data.salePrice, "Sale price");
   const disposalDate = data.date ? toDateOnly(data.date) : new Date();
   if (asset.purchaseDate && toUtcDateOnly(disposalDate) < toUtcDateOnly(asset.purchaseDate)) {
     invalid("Disposal date can't be before the purchase date.");
@@ -1095,8 +1133,8 @@ const addDisposalReceipt = async (
   const disposal: any = asset.disposal;
   const receivable = round2(Number(disposal?.receivable) || 0);
   if (asset.status !== "Disposed" || receivable <= 0) invalid("This asset was not sold on credit.");
-  const amount = round2(Number(data.amount) || 0);
-  positive(amount, "Amount");
+  positiveMoney(data.amount, "Amount");
+  const amount = round2(Number(data.amount));
   const received = round2((disposal.receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0));
   if (amount > round2(receivable - received) + 0.004) {
     return { errorCode: "exceeds_balance", result: null };
@@ -1326,6 +1364,7 @@ const postDepreciation = async (
   filter: Record<string, unknown>,
   actor: string
 ): Promise<AssetResult> => {
+  positiveMoney(data.amount, "Amount");
   const amount = round2(data.amount);
   if (amount <= 0) {
     return { errorCode: "invalid_amount", result: null };
@@ -1407,6 +1446,7 @@ const postAppreciation = async (
   filter: Record<string, unknown>,
   actor: string
 ): Promise<AssetResult> => {
+  positiveMoney(data.amount, "Amount");
   const amount = round2(data.amount);
   if (amount <= 0) {
     return { errorCode: "invalid_amount", result: null };
@@ -1428,6 +1468,7 @@ const postAppreciation = async (
   const fixedAssets = await ensureFixedAssetsAccount(scope, actor);
   const revaluation = await ensureRevaluationReserve(scope, actor);
   if (data.date) notInFuture(data.date, "Appreciation date");
+  notBeforePurchase(asset, data.date, "Appreciation date");
   const entryDate = data.date ? toDateOnly(data.date) : toDateOnly(new Date());
   const journal = await createJournalEntry({
     tenant: scope,
@@ -1487,7 +1528,7 @@ const addPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<AssetResult> => {
-  positive((data as { amount?: unknown }).amount, "Amount");
+  positiveMoney((data as { amount?: unknown }).amount, "Amount");
   const amount = round2(data.amount);
   if (amount <= 0) {
     return { errorCode: "invalid_amount", result: null };

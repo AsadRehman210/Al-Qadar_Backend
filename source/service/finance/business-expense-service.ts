@@ -1,9 +1,10 @@
+import { assertNotBeforeBooksStart } from "../../utility/helper/tenant-books";
 import { isExplicitlyNotVatRegistered } from "./vat-config-service";
 import { ensureVatReceivable } from "../../utility/helper/finance-accounts";
 import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
+import { cleanText, notInFuture, assertAccountType, positiveMoney, nonNegativeMoney } from "../../utility/helper/input-guard";
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -45,8 +46,11 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BusinessExpenseResult> => {
-  positive(data.amount, "Amount");
+  positiveMoney(data.amount, "Amount");
+  data.category = cleanText(data.category, "Category", { max: 150, required: true });
+  data.description = cleanText(data.description, "Description", { max: 500 });
   notInFuture(data.date, "Date");
+  await assertNotBeforeBooksStart(data.date, scope, "Date");
   await assertAccountType(data.expenseAccountId, scope, ["Expense"], "Expense account");
   await assertPostableAccounts([data.expenseAccountId], scope);
   const bankAccount = await BankAccountModel.findOne({
@@ -66,6 +70,7 @@ const create = async (
   // Input VAT on the bill (optional, included in the amount): reclaimable,
   // so it goes to VAT Receivable instead of the expense — only for a
   // VAT-registered business.
+  if (data.taxAmount) nonNegativeMoney(data.taxAmount, "VAT");
   const taxAmount = Math.round((Number(data.taxAmount) || 0) * 100) / 100;
   if (taxAmount < 0 || taxAmount >= Number(data.amount)) invalid("VAT must be 0 or more and less than the amount.");
   const vatLines = [];

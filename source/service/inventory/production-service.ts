@@ -2,7 +2,7 @@ import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, positive, nonNegative, assertAllInTenant } from "../../utility/helper/input-guard";
+import { invalid, positive, nonNegativeMoney, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
 import { ProductionOrderModel } from "../../model/inventory/production-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
@@ -332,7 +332,7 @@ const validateOrderInput = async (
   }
   rawLines.forEach((r, i) => positive(r.quantity, `Raw line ${i + 1} quantity`));
   outputLines.forEach((o, i) => positive(o.quantity, `Output line ${i + 1} quantity`));
-  (otherCostLines || []).forEach((c, i) => nonNegative(c.amount, `Other cost ${i + 1}`));
+  (otherCostLines || []).forEach((c, i) => nonNegativeMoney(c.amount, `Other cost ${i + 1}`));
   const variantIds = [outputVariantId, ...rawLines.map((r) => r.variantId)];
   await assertAllInTenant(VariantModel, variantIds, scope, "Product variant");
   await assertActiveVariants(scope, variantIds);
@@ -359,6 +359,7 @@ const create = async (
     if (!(await findWarehouse(wid, scope))) return { errorCode: "warehouse_not_found", result: null };
   }
   await validateOrderInput(scope, data.outputVariantId, rawLines, outputLines, data.otherCostLines);
+  notInFuture(data.completedDate || data.scheduledDate, "Production date");
 
   const warehouseIds = collectWarehouseIds(rawLines, outputLines);
   for (const wid of warehouseIds) {
@@ -510,6 +511,7 @@ const update = async (
 
   if (data.scheduledDate !== undefined || data.completedDate !== undefined) {
     const completedDateInput = resolveCompletedDateInput(data);
+    notInFuture(completedDateInput, "Production date");
     order.completedDate = completedDateInput ? toDateOnly(completedDateInput) : null;
     order.scheduledDate = null;
   }

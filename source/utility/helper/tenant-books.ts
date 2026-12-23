@@ -16,14 +16,39 @@ export const isValidTimezone = (tz: string): boolean => {
 type Scope = { adminId?: unknown; merchantId?: unknown };
 
 /** Time zone and closed-books date of the company that owns this scope. */
-export const getTenantBooks = async (scope: Scope): Promise<{ timezone: string; lockedUntil: Date | null }> => {
+export const getTenantBooks = async (
+  scope: Scope
+): Promise<{ timezone: string; lockedUntil: Date | null; fiscalYearStartMonth: number }> => {
   const ownerId = scope.merchantId || scope.adminId;
   // Platform books (no admin/merchant) belong to the Super Admin account.
   const owner = ownerId
-    ? await AccountModel.findById(ownerId).select("timezone booksLockedUntil").lean()
-    : await AccountModel.findOne({ role: "super_admin" }).select("timezone booksLockedUntil").lean();
+    ? await AccountModel.findById(ownerId).select("timezone booksLockedUntil fiscalYearStartMonth").lean()
+    : await AccountModel.findOne({ role: "super_admin" }).select("timezone booksLockedUntil fiscalYearStartMonth").lean();
   const tz = owner?.timezone && isValidTimezone(owner.timezone) ? owner.timezone : DEFAULT_TIMEZONE;
-  return { timezone: tz, lockedUntil: owner?.booksLockedUntil ? new Date(owner.booksLockedUntil) : null };
+  return {
+    timezone: tz,
+    lockedUntil: owner?.booksLockedUntil ? new Date(owner.booksLockedUntil) : null,
+    fiscalYearStartMonth: Math.min(12, Math.max(1, Number(owner?.fiscalYearStartMonth) || 1)),
+  };
+};
+
+/**
+ * Back-dating floor for manually entered income/expense: with books closed,
+ * the closing date already blocks (journal engine); with no lock, nothing may
+ * be dated before the start of the current fiscal year.
+ */
+export const assertNotBeforeBooksStart = async (date: string, scope: Scope, label = "Date"): Promise<void> => {
+  const books = await getTenantBooks(scope);
+  if (books.lockedUntil) return;
+  const today = calendarDayIn(new Date(), books.timezone);
+  const [y, m] = today.split("-").map(Number);
+  const fyYear = m >= books.fiscalYearStartMonth ? y : y - 1;
+  const floor = `${fyYear}-${String(books.fiscalYearStartMonth).padStart(2, "0")}-01`;
+  if (String(date).slice(0, 10) < floor) {
+    throw new Error(
+      `VALIDATION: ${label} cannot be before ${floor} (start of the current fiscal year).`
+    );
+  }
 };
 
 /** YYYY-MM-DD of `d` on the given time zone's calendar. */

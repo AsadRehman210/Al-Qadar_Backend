@@ -1,6 +1,7 @@
+import { assertNotBeforeBooksStart } from "../../utility/helper/tenant-books";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, notInFuture, assertAccountType } from "../../utility/helper/input-guard";
+import { notInFuture, assertAccountType, cleanText, positiveMoney } from "../../utility/helper/input-guard";
 import { IncomeEntryModel } from "../../model/finance/income-entry-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -40,8 +41,11 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<IncomeEntryResult> => {
-  positive(data.amount, "Amount");
+  positiveMoney(data.amount, "Amount");
+  data.source = cleanText(data.source, "Source", { max: 150, required: true });
+  data.description = cleanText(data.description, "Description", { max: 500 });
   notInFuture(data.date, "Date");
+  await assertNotBeforeBooksStart(data.date, scope, "Date");
   await assertAccountType(data.revenueAccountId, scope, ["Revenue"], "Revenue account");
   await assertPostableAccounts([data.revenueAccountId], scope);
   const bankAccount = await BankAccountModel.findOne({

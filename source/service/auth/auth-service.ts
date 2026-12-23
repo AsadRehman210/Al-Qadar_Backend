@@ -1,4 +1,5 @@
 import { ensurePlatformBooks } from "../finance/chart-of-account-service";
+import crypto from "crypto";
 import bcrypt from "bcrypt";
 import { AccountModel, IAccountModel } from "../../model/account/account-model";
 import { userModel } from "../../model/user/user-model";
@@ -23,6 +24,35 @@ import { countryCodeByName } from "../reference/geo-service";
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const OTP_TTL_MS = 60 * 1000; // 1 minute, per the requested forgot-password flow
+// Wrong guesses allowed against one OTP before it is burned. Independent of the
+// per-IP route limiter, so rotating IPs can't brute-force a 6-digit code.
+const MAX_OTP_ATTEMPTS = 5;
+
+// Compared against when no account matches an email (see loginAsSubUser).
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync("timing-equaliser-not-a-real-password", BCRYPT_SALT_ROUNDS);
+
+// OTPs are stored as a keyed hash, never in plaintext (a DB read must not
+// reveal a live reset code). The email is mixed in so equal codes differ.
+const hashOtp = (email: string, code: string): string =>
+  crypto.createHmac("sha256", process.env.TOKEN_KEY || "").update(`${String(email).toLowerCase()}:${String(code)}`).digest("hex");
+
+/**
+ * Checks `otp` against the newest live OTP for the email. A wrong guess is
+ * counted against that OTP and burns it at MAX_OTP_ATTEMPTS. Returns the
+ * OTP document on a match, otherwise null.
+ */
+const matchLatestOtp = async (email: string, otp: unknown) => {
+  const record = await OtpModel.findOne({ email, used: false, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
+  if (!record) return null;
+  const given = typeof otp === "string" || typeof otp === "number" ? String(otp) : "";
+  const a = Buffer.from(hashOtp(email, given));
+  const b = Buffer.from(String(record.code));
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return record;
+  record.attempts = (record.attempts || 0) + 1;
+  if (record.attempts >= MAX_OTP_ATTEMPTS) record.used = true;
+  await record.save();
+  return null;
+};
 
 interface LoginResult {
   errorCode: Enums.ErrorCode;
@@ -102,8 +132,11 @@ const login = async (
     return loginAsSubUser(email.toLowerCase(), password, portal);
   }
 
+  // A locked account answers exactly like a wrong password (same message, same
+  // bcrypt cost) so the response never tells a stranger that the email exists.
   if (account.lock_until && account.lock_until.getTime() > Date.now()) {
-    return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_TEMP_ACCOUNT_BLOCKED, result: null };
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
   }
 
   // Password first: status / portal / role are only revealed to someone who
@@ -133,6 +166,13 @@ const login = async (
 
   if (portal && account.role !== portal) {
     return { errorCode: Enums.ErrorCode.unauthorized, message: Messages.MSG_PORTAL_MISMATCH, result: null };
+  }
+
+  // Older accounts carry a cheaper hash than today's. They answer a wrong
+  // password faster than an unknown email does, which tells a stranger the
+  // email exists, so upgrade the hash while we have the password.
+  if (bcrypt.getRounds(account.password as string) < BCRYPT_SALT_ROUNDS) {
+    account.password = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
   }
 
   account.failed_attempts = 0;
@@ -177,11 +217,17 @@ const loginAsSubUser = async (
   });
 
   if (!user) {
+    // Burn the same bcrypt time a real account costs, so response time doesn't
+    // reveal whether the email exists.
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
   }
 
+  // A locked account answers exactly like a wrong password (same message, same
+  // bcrypt cost) so the response never tells a stranger that the email exists.
   if (user.lock_until && user.lock_until.getTime() > Date.now()) {
-    return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_TEMP_ACCOUNT_BLOCKED, result: null };
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_INVALID_CRED, result: null };
   }
 
   // Password first: status / portal / role are only revealed to someone who
@@ -302,14 +348,15 @@ const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => 
     return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };
   }
 
+  // Locked: no OTP is sent, but the reply is the same as for any other email.
   if (account.lock_until && account.lock_until.getTime() > Date.now()) {
-    return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_ACCOUNT_LOCKED_CANNOT_RESET };
+    return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };
   }
 
   const code = HelperFunctions.generateCode();
   await OtpModel.create({
     email: account.email,
-    code,
+    code: hashOtp(account.email as string, code),
     expiresAt: new Date(Date.now() + OTP_TTL_MS),
   });
 
@@ -340,7 +387,8 @@ const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => 
 // Read-only check the frontend calls right after the user types the 6-digit
 // code, so a wrong/expired OTP surfaces immediately (its own step) instead
 // of only at the very end after they've also filled in a new password.
-// Deliberately does NOT mark the OTP used or touch failed_attempts — that
+// Deliberately does NOT mark the OTP used or touch failed_attempts (wrong
+// guesses only count toward the OTP's own attempt cap) — that
 // stays resetPasswordWithOtp's job, so this can be called freely (rate
 // limiting on the route is what keeps it from being a guessing oracle).
 const verifyPasswordResetOtp = async (email: string, otp: string): Promise<SimpleResult> => {
@@ -349,12 +397,7 @@ const verifyPasswordResetOtp = async (email: string, otp: string): Promise<Simpl
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }
 
-  const otpRecord = await OtpModel.findOne({
-    email: account.email,
-    code: otp,
-    used: false,
-    expiresAt: { $gt: new Date() },
-  }).select("_id").lean();
+  const otpRecord = await matchLatestOtp(account.email as string, otp);
 
   if (!otpRecord) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
@@ -376,15 +419,10 @@ const resetPasswordWithOtp = async (
   // Re-checked here, not just at request time — an account can lock (3 more
   // failed logins) in the window between requesting the OTP and using it.
   if (account.lock_until && account.lock_until.getTime() > Date.now()) {
-    return { errorCode: Enums.ErrorCode.locked_account, message: Messages.MSG_ACCOUNT_LOCKED_CANNOT_RESET };
+    return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };
   }
 
-  const otpRecord = await OtpModel.findOne({
-    email: account.email,
-    code: otp,
-    used: false,
-    expiresAt: { $gt: new Date() },
-  }).sort({ createdAt: -1 });
+  const otpRecord = await matchLatestOtp(account.email as string, otp);
 
   if (!otpRecord) {
     return { errorCode: Enums.ErrorCode.invalid_credentials, message: Messages.MSG_OTP_INVALID_OR_EXPIRED };

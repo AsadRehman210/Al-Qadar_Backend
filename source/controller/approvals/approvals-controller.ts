@@ -14,7 +14,7 @@ const getPending = async (req: Request, res: Response): Promise<Response> => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const selfEmployeeId = user.isSubUser && user.employeeId ? String(user.employeeId) : null;
-    const data = await approvalsService.getPending(filter, bucket, page, limit, selfEmployeeId);
+    const data = await approvalsService.getPending(filter, bucket, page, limit, selfEmployeeId, user.isSubUser ? user.permissions || [] : null);
     return res.json(
       success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, {
         result: data.result,

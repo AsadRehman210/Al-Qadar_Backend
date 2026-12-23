@@ -95,6 +95,9 @@ const creditNoteSchema: Schema<ICreditNoteModel> = new Schema(
 
 // Serves credit-note-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 creditNoteSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+creditNoteSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 });
+creditNoteSchema.index({ adminId: 1, merchantId: 1, status: 1, originalInvoiceId: 1 });
+creditNoteSchema.index({ adminId: 1, merchantId: 1, cnNumber: 1 }); // search
 
 creditNoteSchema.plugin(auditPlugin);
 

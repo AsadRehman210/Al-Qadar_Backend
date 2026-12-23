@@ -2,6 +2,7 @@ import { AccountModel } from "../../model/account/account-model";
 import { AdminPaymentModel } from "../../model/admin/admin-payment-model";
 import { MerchantPaymentModel } from "../../model/merchant/merchant-payment-model";
 import * as Enums from "../../utility/helper/constants/enum";
+import { tenantToday } from "../../utility/helper/tenant-books";
 
 // Super admin Dashboard — real platform numbers. "Collected" = money the
 // platform itself received: Admin subscriptions plus payments of Merchants
@@ -82,9 +83,11 @@ const monthlyTrend = async (now: Date) => {
 const getDashboard = async (now: Date = new Date()) => {
   const R = Enums.AccountRole;
   const active = Enums.AccountStatus.active;
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-  const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  // "This month / year" on the platform's calendar, not UTC's.
+  const today = new Date(`${await tenantToday({ adminId: null, merchantId: null })}T00:00:00.000Z`);
+  const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const nextMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1));
+  const yearStart = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
   const soon = new Date(now.getTime() + 30 * DAY);
   const tenants = { role: { $in: [R.admin, R.merchant] } };
   // Same rule as the login gate (isPaymentExpired): a portal works through the
@@ -114,7 +117,7 @@ const getDashboard = async (now: Date = new Date()) => {
       .limit(10)
       .populate("adminId", "name")
       .lean(),
-    monthlyTrend(now),
+    monthlyTrend(today),
   ]);
 
   return {

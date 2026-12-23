@@ -108,7 +108,11 @@ supplierSchema.index({ adminId: 1, merchantId: 1, phone: 1 }, { unique: true, sp
 
 // Serves supplier-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 supplierSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+supplierSchema.index({ adminId: 1, merchantId: 1, openingBalance: 1 });
+supplierSchema.index({ adminId: 1, merchantId: 1, name: 1 }); // search
+supplierSchema.index({ adminId: 1, merchantId: 1, email: 1 }); // search
 
 supplierSchema.plugin(auditPlugin);
 
+supplierSchema.index({ updatedAt: 1 }); // search-index catch-up
 export const SupplierModel: Model<ISupplierModel> = model<ISupplierModel>("Supplier", supplierSchema);

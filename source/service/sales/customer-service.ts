@@ -1,7 +1,7 @@
 import { transactional } from "../../utility/helper/transaction";
 import { AssetModel } from "../../model/asset/asset-model";
 import { assetSaleOwedByCustomer } from "../asset/asset-sale-receivable";
-import { positive, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
+import { positiveMoney, nonNegativeMoney, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
@@ -10,7 +10,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { customerDto } from "../../utility/dtos/sales/customer-dto";
 import { mapDbToDto } from "../../utility/mapper/sales/customer-mapper";
 import { mapDbListToDtoList as mapInvoiceList } from "../../utility/mapper/sales/sale-invoice-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { pageWithCount, buildSearchCondition, buildSearchConditionFast, buildExactFilters } from "../../utility/helper/list-query";
 import { formatDateOnly, toDateOnly } from "../../utility/helper/date-only";
 import { money, computeCustomerBalance, sumOpeningPayments } from "../../utility/helper/customer-balance";
 import {
@@ -83,7 +83,9 @@ const create = async (
 ): Promise<CustomerResult> => {
   data = clientFields(data);
   validEmail(data.email);
-  nonNegative((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
+  nonNegativeMoney((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
+  nonNegativeMoney((data as { creditLimit?: unknown }).creditLimit, "Credit limit");
+  nonNegative((data as { creditDays?: unknown }).creditDays, "Credit days");
   const existing = await findDuplicatePhone(data.phone, scope);
   if (existing) {
     return { errorCode: "duplicate_phone", result: null };
@@ -147,7 +149,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["name", "email", "phone"]),
+    ...(await buildSearchConditionFast(options.search, ["name", "email", "phone"], filter, "customer")),
     ...buildExactFilters(options as Record<string, unknown>, {
       customerType: "customerType",
       status: "status",
@@ -157,8 +159,7 @@ const getAll = async (
   // Newest first — matches Sale/Purchase Invoice's own list ordering, so a
   // just-added customer shows up on page 1 immediately instead of wherever
   // its name happens to fall alphabetically.
-  const data = await CustomerModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 }).lean();
-  const count = await CustomerModel.countDocuments(query);
+  const { data, count } = await pageWithCount(CustomerModel, query, { createdAt: -1 }, startIndex, limit);
 
   const customerIds = data.map((c) => c._id);
   const invoices = await SaleInvoiceModel.find({ customerId: { $in: customerIds }, ...notCancelled })
@@ -530,6 +531,8 @@ const update = async (
 ): Promise<CustomerResult> => {
   data = clientFields(data);
   validEmail(data.email);
+  nonNegativeMoney((data as { creditLimit?: unknown }).creditLimit, "Credit limit");
+  nonNegative((data as { creditDays?: unknown }).creditDays, "Credit days");
   const customer = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!customer) {
     return { errorCode: "not_found", result: null };
@@ -598,7 +601,7 @@ const addOpeningPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<CustomerResult> => {
-  positive(data.amount, "Amount");
+  positiveMoney(data.amount, "Amount");
   const customer = await CustomerModel.findOne({ _id: id, ...filter });
   if (!customer) {
     return { errorCode: "not_found", result: null };

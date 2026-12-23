@@ -94,7 +94,7 @@ const updateSettings = async (
   const set: Record<string, unknown> = {};
 
   if (data.fiscalYearStartMonth !== undefined) {
-    const month = Number(data.fiscalYearStartMonth);
+    const month = typeof data.fiscalYearStartMonth === "boolean" ? NaN : Number(data.fiscalYearStartMonth);
     if (!Number.isInteger(month) || month < 1 || month > 12) invalid("Fiscal year start month must be between 1 and 12.");
     set.fiscalYearStartMonth = month;
   }
@@ -112,14 +112,22 @@ const updateSettings = async (
     if (!raw) {
       set.booksLockedUntil = null;
     } else {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(new Date(raw).getTime())) invalid("Books closing date must be a valid date.");
+      // Must read back the same: "2026-02-31" otherwise closes up to 3 March.
+      const parsed = new Date(`${raw}T00:00:00.000Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) {
+        invalid("Books closing date must be a valid date.");
+      }
+      if (raw < "2000-01-01") invalid("Books closing date cannot be before 2000-01-01.");
       const tz = (set.timezone as string) || (account!.timezone && isValidTimezone(account!.timezone) ? account!.timezone : DEFAULT_TIMEZONE);
       if (raw >= calendarDayIn(new Date(), tz)) invalid("Books can only be closed up to a past date.");
       set.booksLockedUntil = new Date(`${raw}T00:00:00.000Z`);
     }
   }
 
-  if (data.notifications) {
+  if (data.notifications !== undefined) {
+    const given = data.notifications as Record<string, unknown> | null;
+    if (!given || typeof given !== "object" || Array.isArray(given)) invalid("Invalid notification settings.");
+    if (TOGGLES.some((k) => given![k] !== undefined && typeof given![k] !== "boolean")) invalid("Each alert setting must be on or off.");
     const next = resolveNotificationSettings({ ...resolveNotificationSettings(account!.notificationSettings), ...data.notifications });
     const email = String(next.alertEmail || "").trim().toLowerCase();
     if (email && (email.length > 100 || !EMAIL_RE.test(email))) invalid("Enter a valid alert email.");

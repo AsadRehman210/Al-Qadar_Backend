@@ -41,6 +41,7 @@ const productSchema: Schema<IProductModel> = new Schema(
 
 // Serves product-service.ts's getAll list (tenant-scoped, sorted productName:1).
 productSchema.index({ adminId: 1, merchantId: 1, productName: 1 });
+productSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // stock summary catch-up
 
 productSchema.plugin(auditPlugin);
 

@@ -41,7 +41,7 @@ const enforceAppliedVia = (approvePermission: string) => {
       return;
     }
     const requested = req.body?.appliedVia;
-    const targetEmployeeId = req.body?.employeeId ? String(req.body.employeeId) : "";
+    const targetEmployeeId = req.body?.employeeId ? String(req.body.employeeId).toLowerCase() : "";
     const isSelf = Boolean(user.employeeId) && targetEmployeeId === String(user.employeeId);
     const canFileAsHr = (user.permissions || []).includes(approvePermission);
 

@@ -1,8 +1,9 @@
 import { nextCode } from "../../utility/helper/sequence";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { positive, nonNegative, notInFuture, invalid } from "../../utility/helper/input-guard";
+import { notInFuture, notBeforeYear2000, invalid, positiveMoney, nonNegativeMoney } from "../../utility/helper/input-guard";
 import { getTenantCurrency } from "../account/account-service";
+import { rollupSums } from "../../utility/helper/ledger-rollup";
 import mongoose from "mongoose";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
@@ -41,7 +42,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BankAccountResult> => {
-  nonNegative(data.openingBalance, "Opening balance");
+  nonNegativeMoney(data.openingBalance, "Opening balance");
   // An opening balance needs 3000 Retained Earnings as its other side — it
   // used to be saved with no journal at all when that account was missing.
   const retainedEarnings = data.openingBalance
@@ -112,10 +113,17 @@ const balancesByChartAccountIds = async (
 ): Promise<Map<string, number>> => {
   if (!chartAccountIds.length) return new Map();
   const match = { ...toAggregateFilter(filter), accountId: { $in: chartAccountIds.map((id) => new mongoose.Types.ObjectId(id)) } };
-  const grouped = await LedgerLineModel.aggregate([
-    { $match: match },
-    { $group: { _id: "$accountId", totalDebit: { $sum: "$debit" }, totalCredit: { $sum: "$credit" } } },
-  ]);
+  const fast = await rollupSums(toAggregateFilter(filter), {
+    accountIds: chartAccountIds.map((id) => new mongoose.Types.ObjectId(id)),
+    closing: "include",
+    groupBy: "account",
+  });
+  const grouped = fast
+    ? fast.map((r) => ({ _id: r.accountId, totalDebit: r.debit, totalCredit: r.credit }))
+    : await LedgerLineModel.aggregate([
+        { $match: match },
+        { $group: { _id: "$accountId", totalDebit: { $sum: "$debit" }, totalCredit: { $sum: "$credit" } } },
+      ]);
   const map = new Map<string, number>();
   grouped.forEach((g) => map.set(String(g._id), (g.totalDebit || 0) - (g.totalCredit || 0)));
   return map;
@@ -227,7 +235,7 @@ const postEntry = async (
   createdBy: string
 ): Promise<PostEntryResult> => {
   if (!isBankEntryType(input.type)) invalid("Unsupported entry type.");
-  positive(input.amount, "Amount");
+  positiveMoney(input.amount, "Amount");
   notInFuture(input.date, "Date");
   const bankAccount = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId }).lean();
   if (!bankAccount) {
@@ -314,10 +322,11 @@ const setOpeningBalance = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BankAccountResult> => {
-  nonNegative(input.amount, "Opening balance");
+  nonNegativeMoney(input.amount, "Opening balance");
   if (input.amount === undefined || input.amount === null || isNaN(Number(input.amount))) invalid("Opening balance is required.");
   if (!input.date || isNaN(new Date(input.date).getTime())) invalid("Opening balance date is required.");
   notInFuture(input.date, "Opening balance date");
+  notBeforeYear2000(input.date, "Opening balance date");
   const bank = await BankAccountModel.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId });
   if (!bank) return { errorCode: "not_found", result: null };
 

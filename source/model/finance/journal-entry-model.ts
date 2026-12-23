@@ -65,6 +65,9 @@ const journalEntrySchema: Schema<IJournalEntryModel> = new Schema(
 
 // Serves journal-service.ts's getAll list (tenant-scoped, sorted _id:-1).
 journalEntrySchema.index({ adminId: 1, merchantId: 1, _id: -1 });
+journalEntrySchema.index({ adminId: 1, merchantId: 1, date: -1 }); // date-range reports (cash flow, journal list)
+journalEntrySchema.index({ adminId: 1, merchantId: 1, journalNo: 1 }); // search
+journalEntrySchema.index({ adminId: 1, merchantId: 1, memo: 1 }); // search
 
 journalEntrySchema.plugin(auditPlugin);
 

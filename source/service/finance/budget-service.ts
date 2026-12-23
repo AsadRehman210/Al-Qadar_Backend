@@ -1,9 +1,10 @@
-import { invalid, nonNegative } from "../../utility/helper/input-guard";
+import { invalid, nonNegativeMoney } from "../../utility/helper/input-guard";
 import { BudgetModel } from "../../model/finance/budget-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { budgetDto } from "../../utility/dtos/finance/budget-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/budget-mapper";
+import { rollupSums } from "../../utility/helper/ledger-rollup";
 import mongoose from "mongoose";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
@@ -35,7 +36,7 @@ const upsert = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BudgetResult> => {
-  nonNegative(data.budgetAmount, "Budget amount");
+  nonNegativeMoney(data.budgetAmount, "Budget amount");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(data.period || ""))) invalid("Period must be a valid month (YYYY-MM).");
   const account = await ChartOfAccountModel.findOne({
     _id: data.accountId,
@@ -154,7 +155,18 @@ const getBudgetVsActualImpl = async (
   // (it used to read each account's whole ledger separately).
   const end = new Date(toDate);
   end.setUTCHours(23, 59, 59, 999);
-  const actuals = byAccount.size
+  const fastActuals = byAccount.size
+    ? await rollupSums(toAggregateFilter(filter), {
+        from: new Date(fromDate),
+        to: end,
+        accountIds: [...byAccount.keys()].map((id) => new mongoose.Types.ObjectId(id)),
+        closing: "include",
+        groupBy: "accountMonth",
+      })
+    : null;
+  const actuals = fastActuals
+    ? fastActuals.map((r) => ({ _id: { accountId: r.accountId, month: r.month }, debit: r.debit, credit: r.credit }))
+    : byAccount.size
     ? await LedgerLineModel.aggregate([
         {
           $match: {

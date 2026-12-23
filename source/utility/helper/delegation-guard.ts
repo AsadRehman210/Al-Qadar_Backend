@@ -35,7 +35,7 @@ export const canManageRole = async (user: RequestUser | undefined, roleId: strin
   if (!user?.isSubUser) return true;
   if (user.sub) {
     const me = await userModel.findById(user.sub).select("roleId").lean();
-    if (me?.roleId && String(me.roleId) === String(roleId)) return false;
+    if (me?.roleId && String(me.roleId) === String(roleId).toLowerCase()) return false;
   }
   const perms = await rolePermissions(roleId);
   return perms === null || !exceedsOwnPermissions(user, perms);

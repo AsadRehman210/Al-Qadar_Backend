@@ -375,7 +375,7 @@ const computeLine = async (
   const overtimeOverride = numOrUndef(override.overtimeHours);
   const overtimeHours =
     overtimeOverride ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
-  const overtime = Math.round(overtimeHours * overtimeRate);
+  const overtime = r2(overtimeHours * overtimeRate);
 
   const bonus = Number(override.bonus) || 0;
   const arrears = Number(override.arrears) || 0;
@@ -393,13 +393,13 @@ const computeLine = async (
   const pfEmployee = pfAlreadyPosted
     ? 0
     : pfPercentage > 0
-      ? Math.round((basic * pfPercentage) / 100)
+      ? r2((basic * pfPercentage) / 100)
       : prorate(salary.deductions.provident_fund || 0);
-  const pfEmployer = Math.round(pfEmployee * pfEmployerMultiplier);
+  const pfEmployer = r2(pfEmployee * pfEmployerMultiplier);
 
   // Tax: the Salary tax % of what was actually earned (fixed amount when no %).
   const d = salary.deductions;
-  const incomeTax = salary.tax_percentage > 0 ? Math.round((Math.max(0, earned) * salary.tax_percentage) / 100) : prorate(d.tax || 0);
+  const incomeTax = salary.tax_percentage > 0 ? r2((Math.max(0, earned) * salary.tax_percentage) / 100) : prorate(d.tax || 0);
   const insurance = prorate(d.insurance_deduction || 0);
   const advance = prorate(d.advance_salary || 0);
   const otherDeductions = prorate(d.other_deductions || 0);
@@ -670,10 +670,20 @@ const refsForInstallments = async (
   return refs;
 };
 
-const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: string): Promise<RunResult> => {
+const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: string, payEarly = false): Promise<RunResult> => {
   const before = await findRun(id, filter);
   if (!before) return { errorCode: "not_found", result: null };
   if (await blockedByMakerChecker(before, before.createdBy, actorId)) return { errorCode: "maker_checker", result: null };
+  // Absences are counted only up to the day the lines were calculated, so a
+  // run needs an explicit "pay early" confirmation before the last day of its
+  // month (e.g. salary disbursed ahead of a holiday).
+  if (!payEarly && before.month && MONTH_RE.test(String(before.month))) {
+    const [y, m] = String(before.month).split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    if (new Date().toISOString().slice(0, 10) < lastDay) {
+      throw new Error(`VALIDATION:This month isn't over yet. Payroll for ${before.month} can be paid from ${lastDay} — or confirm \"pay early\" to disburse before the month ends.`);
+    }
+  }
   const priorStatus = before.status;
   const now = new Date();
   // Atomic claim — only one concurrent request can move the run to Paid,

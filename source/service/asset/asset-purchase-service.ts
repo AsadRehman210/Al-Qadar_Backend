@@ -3,7 +3,7 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { positive, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { positive, positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { AssetModel } from "../../model/asset/asset-model";
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
@@ -185,6 +185,7 @@ const resolvePaymentIntent = (
 const checkInputs = async (data: Partial<CreateInput>, scope: TenantScope) => {
   if (data.supplierId !== undefined) await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
   if (data.date) notInFuture(data.date, "Purchase date");
+  nonNegativeMoney(data.paidAmount, "Paid amount");
   if (data.paymentDate) notInFuture(data.paymentDate, "Payment date");
   if (data.taxPercent !== undefined && data.taxPercent !== null) {
     nonNegative(data.taxPercent, "VAT %");
@@ -192,7 +193,7 @@ const checkInputs = async (data: Partial<CreateInput>, scope: TenantScope) => {
   }
   for (const line of data.lines || []) {
     positive(line.qty, "Quantity");
-    nonNegative(line.price, "Price");
+    nonNegativeMoney(line.price, "Price");
     if (line.taxPercent !== undefined && line.taxPercent !== null) {
       nonNegative(line.taxPercent, "Line VAT %");
       if (Number(line.taxPercent) > 100) invalid("VAT % can't be more than 100.");
@@ -523,7 +524,7 @@ async function addPayment(
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<Result> {
-  positive(data.amount, "Amount");
+  positiveMoney(data.amount, "Amount");
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (!doc.posted) return { errorCode: "not_posted", result: null };

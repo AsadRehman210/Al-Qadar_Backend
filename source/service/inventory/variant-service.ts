@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { assertInTenant, nonNegative, invalid } from "../../utility/helper/input-guard";
+import { assertInTenant, nonNegative, nonNegativeMoney, invalid } from "../../utility/helper/input-guard";
 import { variantInUse } from "./reference-guard";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { ProductModel } from "../../model/inventory/product-model";
@@ -42,19 +42,26 @@ interface VariantResult {
   result: variantDto | null;
 }
 
+// SKUs are compared ignoring case/outer spaces: "AB-1" and "ab-1" are the
+// same product code to a person, and must not both exist.
+const skuMatch = (sku: string) => ({
+  $regex: `^${String(sku).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+  $options: "i",
+});
+
 const create = async (
   data: CreateVariantInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<VariantResult> => {
-  nonNegative(data.costPrice, "Cost price");
-  nonNegative(data.salePrice, "Sale price");
+  nonNegativeMoney(data.costPrice, "Cost price");
+  nonNegativeMoney(data.salePrice, "Sale price");
   nonNegative(data.lowStockQty, "Low stock quantity");
   await assertInTenant(ProductModel, data.productId, scope, "Product");
   const existing = await VariantModel.findOne({
     adminId: scope.adminId,
     merchantId: scope.merchantId,
-    sku: data.sku,
+    sku: skuMatch(data.sku),
   }).select("_id").lean();
   if (existing) {
     return { errorCode: "duplicate_sku", result: null };
@@ -165,11 +172,11 @@ const update = async (
   data: Partial<CreateVariantInput>,
   filter: Record<string, unknown>
 ): Promise<VariantResult> => {
-  nonNegative(data.costPrice, "Cost price");
-  nonNegative(data.salePrice, "Sale price");
+  nonNegativeMoney(data.costPrice, "Cost price");
+  nonNegativeMoney(data.salePrice, "Sale price");
   nonNegative(data.lowStockQty, "Low stock quantity");
   if (data.sku) {
-    const existing = await VariantModel.findOne({ ...filter, sku: data.sku, _id: { $ne: id } }).select("_id").lean();
+    const existing = await VariantModel.findOne({ ...filter, sku: skuMatch(data.sku), _id: { $ne: id } }).select("_id").lean();
     if (existing) {
       return { errorCode: "duplicate_sku", result: null };
     }

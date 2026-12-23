@@ -291,7 +291,7 @@ export const Messages = {
     MSG_SP_TYPE_INVALID_TAX:"Tax must be none, a fixed % (above 0 and up to 100) or the employee's salary tax %.",
     MSG_SP_INVALID_PERIOD:"Period must be a month in YYYY-MM format, not in the future.",
     MSG_SETUP_REQUIRED:"Please complete your account setup first.",
-    MSG_SETUP_OWNER_ONLY:"Account setup is pending with the account owner.",
+    MSG_SETUP_OWNER_ONLY:"Only the account owner can complete account setup.",
     MSG_SETUP_ALREADY_DONE:"Account setup is already complete.",
     MSG_SETTINGS_OWNER_ONLY:"Only the account owner can do this.",
     MSG_EMPLOYEE_USE_OFFBOARDING:"An employee's leaving status is set through Offboarding (clearance and final settlement), not by editing the employee.",

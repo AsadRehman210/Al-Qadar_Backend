@@ -148,8 +148,14 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
 
 // Serves sale-invoice-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+saleInvoiceSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // open-invoice summary catch-up
+saleInvoiceSchema.index({ adminId: 1, merchantId: 1, deliveryStatus: 1, warehouseId: 1 }); // stock reservation (open invoices only)
+saleInvoiceSchema.index({ adminId: 1, merchantId: 1, invoiceNumber: 1 }); // search
+saleInvoiceSchema.index({ adminId: 1, merchantId: 1, receiverName: 1 }); // search
 // Serves sale-invoice-service.ts's customer-statement query (tenant + customerId).
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, customerId: 1, createdAt: 1 });
+saleInvoiceSchema.index({ customerId: 1 }); // customer lists: invoices of a page of customers
+saleInvoiceSchema.index({ updatedAt: 1 }); // search-index catch-up
 
 // Serves the date-ranged sales reports.
 saleInvoiceSchema.index({ adminId: 1, merchantId: 1, invoiceDate: 1 });

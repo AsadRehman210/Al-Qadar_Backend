@@ -1,10 +1,13 @@
+import { splitOpenInvoices, registerOpenKind } from "../../utility/helper/open-balances";
+
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
 import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, assertInTenant, assertAllInTenant, validateLines, notInFuture, percent, positive } from "../../utility/helper/input-guard";
+import { invalid, assertInTenant, assertAllInTenant, validateLines, notInFuture, percent, positiveMoney, validateReportDate } from "../../utility/helper/input-guard";
+import { fillProductNames } from "../../utility/helper/line-names";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -17,7 +20,7 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { purchaseInvoiceDto } from "../../utility/dtos/purchase/purchase-invoice-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/purchase/purchase-invoice-mapper";
-import { buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
+import { pageWithCount, buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { sumOpeningPayments } from "../../utility/helper/supplier-balance";
 import { adjustStock, getStockByVariant } from "../warehouse/stock-level-service";
 import { updateCostWeightedAverage } from "../inventory/variant-service";
@@ -27,6 +30,9 @@ import { ensureAccountsPayable, getActiveAccountByCode } from "../../utility/hel
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
 import { asOfEnd, upTo } from "../../utility/helper/as-of";
 import { listOpenPayables as listAssetPurchasePayables } from "../asset/asset-purchase-service";
+
+// most open invoices ever loaded for one request
+const OPEN_ROWS_CAP = 50000;
 
 const POPULATE: [string, string][] = [
   ["supplierId", "name"],
@@ -204,7 +210,7 @@ const withLineTaxAmounts = (products: PurchaseLineInput[], invoiceTaxPercent: nu
 // entry until Received (see updateStatus).
 /** Lines, dates, tax and every referenced id must be valid and in this tenant. */
 const validatePurchaseInput = async (data: Partial<CreatePurchaseInvoiceInput>, scope: TenantScope, isCreate: boolean) => {
-  if (isCreate || data.products !== undefined) validateLines(data.products as any);
+  if (isCreate || data.products !== undefined) validateLines(data.products as any, { moneyPrice: true });
   if (data.date !== undefined) notInFuture(data.date, "Invoice date");
   percent(data.taxPercent, "Tax %");
   await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
@@ -214,6 +220,7 @@ const validatePurchaseInput = async (data: Partial<CreatePurchaseInvoiceInput>, 
     await assertAllInTenant(VariantModel, data.products.map((l) => l.variantId), scope, "Product variant");
     await assertActiveVariants(scope, data.products.map((l) => l.variantId));
     await fillUnitsFromVariant(data.products);
+    await fillProductNames(data.products);
   }
 };
 
@@ -295,15 +302,15 @@ const getAll = async (
 
   const query = {
     ...filter,
-    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"], kind: "supplier" }], "purchase_invoice")),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId", status: "status", paymentStatus: "paymentStatus" }),
     ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}),
   };
 
-  let cursor = PurchaseInvoiceModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
-  const data = await cursor.lean();
-  const count = await PurchaseInvoiceModel.countDocuments(query);
+  const { data, count } = await pageWithCount(PurchaseInvoiceModel, query, { createdAt: -1 }, startIndex, limit, (c) => {
+    for (const [field, select] of POPULATE) c = c.populate(field, select);
+    return c;
+  });
 
   const result = mapDbListToDtoList(data);
   const debitedByInvoice = await getDebitedAmounts(result.map((r) => r.id));
@@ -337,9 +344,9 @@ const getRecoverableTaxReport = async (
   if (end) range.$lte = end;
   const hasRange = Object.keys(range).length > 0;
   const supplierFilter = buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" });
-  const supplierRef = [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }];
+  const supplierRef = [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"], kind: "supplier" as const }];
 
-  const invoiceSearch = await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, supplierRef);
+  const invoiceSearch = await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, supplierRef, "purchase_invoice");
   const invoices = await PurchaseInvoiceModel.find({
     ...filter,
     ...supplierFilter,
@@ -482,7 +489,7 @@ const getPayables = async (
   // "As of": what was owed at the end of that day — goods received later are
   // left out, and payments, refunds and debit notes dated later are not yet
   // counted. (Cancelled orders stay out: their cancellation date is not kept.)
-  const cutoff = asOfEnd(options.asOf);
+  const cutoff = asOfEnd(validateReportDate(options.asOf, "As of date"));
   const asOfView = (dto: purchaseInvoiceDto) => {
     if (!cutoff) return dto;
     dto.paymentHistory = upTo(dto.paymentHistory, cutoff);
@@ -499,7 +506,7 @@ const getPayables = async (
         ? { stockApplied: true, status: { $ne: "Cancelled" } }
         : { $or: [{ stockApplied: true }, { status: "Cancelled" }] },
     ],
-    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
+    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"], kind: "supplier" }], "purchase_invoice")),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
 
@@ -507,7 +514,38 @@ const getPayables = async (
   // (below) — populating every invoice of the tenant made this slow.
   // Line items aren't needed to work out what's owed — leaving them out
   // keeps this all-invoices read light.
-  const data = await PurchaseInvoiceModel.find(query).select("-products").sort({ date: -1 }).lean();
+  const startIndexForSplit = (page - 1) * limit;
+  const PURCHASE_OPEN_SUMMARY = {
+    kind: "purchase" as const,
+    baseMatch: { $or: [{ stockApplied: true }, { status: "Cancelled" }] },
+  };
+  registerOpenKind(
+    { invoiceModel: PurchaseInvoiceModel as any, noteModel: DebitNoteModel as any, sortDate: "$date", cancelledOwesNothing: true },
+    PURCHASE_OPEN_SUMMARY
+  );
+  const split = cutoff
+    ? null
+    : await splitOpenInvoices({
+        invoiceModel: PurchaseInvoiceModel as any,
+        noteModel: DebitNoteModel as any,
+        scope: filter,
+        query,
+        sortDate: "$date",
+        cancelledOwesNothing: true,
+        topN: Math.min(OPEN_ROWS_CAP, startIndexForSplit + limit),
+        summary: options.search || options.supplierId ? undefined : PURCHASE_OPEN_SUMMARY,
+      });
+  const data = split
+    ? await PurchaseInvoiceModel.find({
+        $or: [
+          { ...query, _id: { $in: split.creditedIds } },
+          { _id: { $in: split.aTopIds } },
+        ],
+      })
+        .select("-products")
+        .lean()
+    : await PurchaseInvoiceModel.find(query).select("-products").sort({ date: -1 }).lean();
+  const aIds = new Set(split ? split.aTopIds : []);
 
   const mapped = mapDbListToDtoList(data);
   const debitedByInvoice = await getDebitedAmounts(mapped.map((r) => r.id), cutoff);
@@ -579,8 +617,10 @@ const getPayables = async (
     return String(bd).localeCompare(String(ad));
   });
 
-  const totalBalanceDue = round2(merged.reduce((sum, d) => sum + (d.balanceDue || 0), 0));
-  const totalRefundDue = round2(merged.reduce((sum, d) => sum + (d.refundDue || 0), 0));
+  const counted = merged.filter((d) => !aIds.has(d.id as string));
+  const totalBalanceDue = round2(counted.reduce((sum, d) => sum + (d.balanceDue || 0), 0) + (split?.aBalanceDue || 0));
+  const totalRefundDue = round2(counted.reduce((sum, d) => sum + (d.refundDue || 0), 0) + (split?.aRefundDue || 0));
+  const totalCountAll = counted.length + (split?.aCount || 0);
 
   const startIndex = (page - 1) * limit;
   const pageRows = merged.slice(startIndex, startIndex + limit);
@@ -600,7 +640,7 @@ const getPayables = async (
   }
   const result = pageRows.map((r) => (r.source === "invoice" && r.id ? populatedById.get(r.id) || r : r));
 
-  return { totalCount: merged.length, totalBalanceDue, totalRefundDue, result };
+  return { totalCount: split ? totalCountAll : merged.length, totalBalanceDue, totalRefundDue, result };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<purchaseInvoiceDto | null> => {
@@ -852,13 +892,21 @@ const updateStatus = async (
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };
 
+/** A payment or refund can't be dated before the invoice it belongs to. */
+const assertNotBeforeInvoice = (date: unknown, invoice: { date?: unknown }, label: string): void => {
+  const d = String(date || "").slice(0, 10);
+  const ref: any = invoice.date;
+  const inv = String(ref?.toISOString?.() || ref || "").slice(0, 10);
+  if (inv && d && d < inv) invalid(`${label} can't be before the invoice date (${inv}).`);
+};
+
 const addPayment = async (
   id: string,
   data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
-  positive((data as { amount?: unknown }).amount, "Amount");
+  positiveMoney((data as { amount?: unknown }).amount, "Amount");
   notInFuture(data.date, "Date");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
@@ -868,6 +916,7 @@ const addPayment = async (
   if (invoice.status === "Cancelled") {
     invalid("This purchase invoice is cancelled — no payment can be recorded against it.");
   }
+  assertNotBeforeInvoice(data.date, invoice, "Payment date");
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const debitedAmount = (await getDebitedAmounts([id])).get(id) || 0;
   const balanceDue = (invoice.total || 0) - debitedAmount - paidToDate;
@@ -915,13 +964,14 @@ const addRefund = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
-  positive((data as { amount?: unknown }).amount, "Amount");
+  positiveMoney((data as { amount?: unknown }).amount, "Amount");
   notInFuture(data.date, "Date");
   const invoice = await PurchaseInvoiceModel.findOne({ _id: id, ...filter });
   if (!invoice) {
     return { errorCode: "not_found", result: null };
   }
 
+  assertNotBeforeInvoice(data.date, invoice, "Refund date");
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const refundedToDate = (invoice.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const debitedAmount = (await getDebitedAmounts([id])).get(id) || 0;
@@ -1000,3 +1050,9 @@ export {
   getDebitedAmounts,
   applyReturnFigures,
 };
+
+// Lets the start-up warm-up build the open-invoice summary of every tenant.
+registerOpenKind(
+  { invoiceModel: PurchaseInvoiceModel as any, noteModel: DebitNoteModel as any, sortDate: "$date", cancelledOwesNothing: true },
+  { kind: "purchase", baseMatch: { $or: [{ stockApplied: true }, { status: "Cancelled" }] } }
+);

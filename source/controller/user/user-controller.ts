@@ -68,7 +68,7 @@ const get = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     // Sub-user (is_default_user false) must not fetch their own detail via Users API.
-    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
+    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id).toLowerCase()) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     const result = await userService.get(req.params.id, buildOwnerScopeFilter(user));
@@ -86,7 +86,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     const credErr = credentialsError(req.body);
     if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
     const user = req.user as RequestUser;
-    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
+    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id).toLowerCase()) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     if (!(await canManageUser(user, req.params.id))) {
@@ -124,7 +124,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
 const changeStatus = (status: "active" | "inactive") => async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
+    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id).toLowerCase()) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     if (!(await canManageUser(user, req.params.id))) {
@@ -143,7 +143,7 @@ const changeStatus = (status: "active" | "inactive") => async (req: Request, res
 const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
-    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id)) {
+    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id).toLowerCase()) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     if (!(await canManageUser(user, req.params.id))) {

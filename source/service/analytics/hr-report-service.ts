@@ -12,6 +12,7 @@ import { tenantToday } from "../../utility/helper/tenant-books";
 import { toCalendarDate } from "../../utility/helper/date-only";
 import { invalid, validateDateRange } from "../../utility/helper/input-guard";
 import { buildSearchCondition } from "../../utility/helper/list-query";
+import { buildCacheKey, getOrSetShared } from "../../utility/helper/cache";
 import { isWorkingDay, dateKey } from "../attendance/work-calendar";
 
 /**
@@ -103,8 +104,15 @@ export const employedOn = (
 const EMPLOYEE_FIELDS =
   "employeeCode first_name last_name status joining_date departmentId designationId gender employment_type weekly_schedule weeklyScheduleHistory resignation_date retirement_date termination_date last_seen_date updatedAt";
 
-export const loadEmployees = async (filter: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-  EmployeeModel.find({ ...filter, isDeleted: { $ne: true }, ...extra }).select(EMPLOYEE_FIELDS).sort({ first_name: 1, last_name: 1 }).lean();
+// A company's people change rarely but are read by every HR report; the list is
+// kept for a minute (and dropped on any write for that tenant), as a shared
+// read-only array.
+export const loadEmployees = async (filter: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+  const rows = await getOrSetShared(buildCacheKey("hr-report:employees", filter, JSON.stringify(extra, (_k, v) => (v instanceof RegExp ? `re:${v.source}/${v.flags}` : v))), 240, () =>
+    EmployeeModel.find({ ...filter, isDeleted: { $ne: true }, ...extra }).select(EMPLOYEE_FIELDS).sort({ first_name: 1, last_name: 1 }).lean()
+  );
+  return [...rows];
+};
 
 const nameOf = (e: { first_name?: string | null; last_name?: string | null }) => `${e.first_name || ""} ${e.last_name || ""}`.trim() || "—";
 
@@ -162,6 +170,34 @@ export interface RegisterOptions {
   limit: number;
 }
 
+// Totals for a whole company take a few seconds to build at tens of thousands
+// of people. They are served instantly from the last computation and rebuilt in
+// the background once older than the TTL (rows for the page are always fresh).
+const totalsStore = new Map<string, { v: Record<string, number>; t: number; run?: Promise<void> }>();
+const swrTotals = async (key: string, ttlMs: number, fn: () => Promise<Record<string, number>>) => {
+  const hit = totalsStore.get(key);
+  if (hit) {
+    if (Date.now() - hit.t > ttlMs && !hit.run) {
+      hit.run = fn()
+        .then((v) => {
+          hit.v = v;
+          hit.t = Date.now();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          hit.run = undefined;
+        });
+    }
+    return hit.v;
+  }
+  const v = await fn();
+  if (totalsStore.size >= 500) totalsStore.delete(totalsStore.keys().next().value as string);
+  totalsStore.set(key, { v, t: Date.now() });
+  return v;
+};
+
+const REGISTER_KEYS = ["workingDays", "present", "halfDay", "absent", "leavePaid", "leaveUnpaid", "notMarked", "lateCount", "lateMinutes", "earlyMinutes", "overtimeHours"] as const;
+
 export const getAttendanceRegister = async (filter: Record<string, unknown>, options: RegisterOptions) => {
   const { from, to, today } = await resolveRange(filter, options.fromDate, options.toDate, 92);
   const searchCond = options.search?.trim() ? buildSearchCondition(options.search, ["first_name", "last_name", "employeeCode"]) : {};
@@ -173,93 +209,115 @@ export const getAttendanceRegister = async (filter: Record<string, unknown>, opt
   const days = eachDay(from, to);
   const inRange = employees.filter((e) => days.some((d) => employedOn(e, d, exits)));
 
-  const records = await AttendanceModel.find({
-    ...toAggregateFilter(filter),
-    isDeleted: { $ne: true },
-    employeeId: { $in: inRange.map((e) => e._id) },
-    date: { $gte: from, $lte: new Date(to.getTime() + DAY_MS - 1) },
-  })
-    .select("employeeId date status leaveId leavePaid lateMinutes earlyLeaveMinutes overtimeHours lateApproved")
-    .lean();
-  const recByEmployee = new Map<string, Map<string, (typeof records)[number]>>();
-  for (const r of records) {
-    const k = String(r.employeeId);
-    if (!recByEmployee.has(k)) recByEmployee.set(k, new Map());
-    recByEmployee.get(k)!.set(dateKey(day(r.date as Date)), r);
-  }
-  const deptNames = await departmentNames(inRange.map((e) => e.departmentId));
-
-  const rows = inRange.map((e) => {
-    const recs = recByEmployee.get(String(e._id)) || new Map();
-    const row = {
-      employeeId: String(e._id),
-      employeeCode: e.employeeCode || null,
-      employeeName: nameOf(e),
-      departmentName: e.departmentId ? deptNames.get(String(e.departmentId)) || "—" : null,
-      status: e.status || null,
-      daysEmployed: 0,
-      workingDays: 0,
-      present: 0,
-      halfDay: 0,
-      absent: 0,
-      leavePaid: 0,
-      leaveUnpaid: 0,
-      holidayOrOff: 0,
-      notMarked: 0,
-      lateCount: 0,
-      lateMinutes: 0,
-      earlyMinutes: 0,
-      overtimeHours: 0,
-    };
-    for (const d of days) {
-      if (!employedOn(e, d, exits)) continue;
-      row.daysEmployed += 1;
-      const working = isWorkingDay(e, d, holidays);
-      if (working) row.workingDays += 1;
-      else row.holidayOrOff += 1;
-      const r = recs.get(dateKey(d));
-      if (!r) {
-        if (working && d.getTime() <= lastJudged.getTime()) row.notMarked += 1;
-        continue;
-      }
-      const leaveDay = (n: number) => (r.leavePaid === false ? (row.leaveUnpaid += n) : (row.leavePaid += n));
-      if (r.status === "Present") row.present += 1;
-      else if (r.status === "Absent") row.absent += 1;
-      else if (r.status === "Leave") leaveDay(1);
-      else if (r.status === "Half-day") {
-        row.halfDay += 1;
-        if (r.leaveId) leaveDay(0.5);
-      }
-      if ((Number(r.lateMinutes) || 0) > 0) {
-        row.lateCount += 1;
-        row.lateMinutes += Number(r.lateMinutes) || 0;
-      }
-      row.earlyMinutes += Number(r.earlyLeaveMinutes) || 0;
-      row.overtimeHours += Number(r.overtimeHours) || 0;
+  // One group of employees at a time: their records are read, turned into rows,
+  // and (for the totals) dropped again — memory stays flat however many people.
+  const buildRows = async (group: typeof inRange) => {
+    const records = await AttendanceModel.find({
+      ...toAggregateFilter(filter),
+      isDeleted: { $ne: true },
+      employeeId: { $in: group.map((e) => e._id) },
+      date: { $gte: from, $lte: new Date(to.getTime() + DAY_MS - 1) },
+    })
+      .select("employeeId date status leaveId leavePaid lateMinutes earlyLeaveMinutes overtimeHours lateApproved")
+      .lean();
+    const recByEmployee = new Map<string, Map<string, (typeof records)[number]>>();
+    for (const r of records) {
+      const k = String(r.employeeId);
+      if (!recByEmployee.has(k)) recByEmployee.set(k, new Map());
+      recByEmployee.get(k)!.set(dateKey(day(r.date as Date)), r);
     }
-    row.overtimeHours = round2(row.overtimeHours);
-    return row;
-  });
+    const deptNames = await departmentNames(group.map((e) => e.departmentId));
 
-  const total = rows.reduce(
-    (acc, r) => {
-      for (const k of ["workingDays", "present", "halfDay", "absent", "leavePaid", "leaveUnpaid", "notMarked", "lateCount", "lateMinutes", "earlyMinutes", "overtimeHours"] as const) {
-        acc[k] = round2((acc[k] || 0) + (r[k] as number));
+    return group.map((e) => {
+      const recs = recByEmployee.get(String(e._id)) || new Map();
+      const row = {
+        employeeId: String(e._id),
+        employeeCode: e.employeeCode || null,
+        employeeName: nameOf(e),
+        departmentName: e.departmentId ? deptNames.get(String(e.departmentId)) || "—" : null,
+        status: e.status || null,
+        daysEmployed: 0,
+        workingDays: 0,
+        present: 0,
+        halfDay: 0,
+        absent: 0,
+        leavePaid: 0,
+        leaveUnpaid: 0,
+        holidayOrOff: 0,
+        notMarked: 0,
+        lateCount: 0,
+        lateMinutes: 0,
+        earlyMinutes: 0,
+        overtimeHours: 0,
+      };
+      for (const d of days) {
+        if (!employedOn(e, d, exits)) continue;
+        row.daysEmployed += 1;
+        const working = isWorkingDay(e, d, holidays);
+        if (working) row.workingDays += 1;
+        else row.holidayOrOff += 1;
+        const r = recs.get(dateKey(d));
+        if (!r) {
+          if (working && d.getTime() <= lastJudged.getTime()) row.notMarked += 1;
+          continue;
+        }
+        const leaveDay = (n: number) => (r.leavePaid === false ? (row.leaveUnpaid += n) : (row.leavePaid += n));
+        if (r.status === "Present") row.present += 1;
+        else if (r.status === "Absent") row.absent += 1;
+        else if (r.status === "Leave") leaveDay(1);
+        else if (r.status === "Half-day") {
+          row.halfDay += 1;
+          if (r.leaveId) leaveDay(0.5);
+        }
+        if ((Number(r.lateMinutes) || 0) > 0) {
+          row.lateCount += 1;
+          row.lateMinutes += Number(r.lateMinutes) || 0;
+        }
+        row.earlyMinutes += Number(r.earlyLeaveMinutes) || 0;
+        row.overtimeHours += Number(r.overtimeHours) || 0;
       }
-      return acc;
-    },
-    {} as Record<string, number>
+      row.overtimeHours = round2(row.overtimeHours);
+      return row;
+    });
+  };
+
+  // The page asked for: only these people's rows are built.
+  const pageEmployees = options.limit === 0 ? inRange : inRange.slice((options.page - 1) * options.limit, (options.page - 1) * options.limit + options.limit);
+  const pageRows = await buildRows(pageEmployees);
+
+  // Totals cover everyone but are computed group by group (a few at a time) and
+  // kept briefly — flipping pages must not redo them.
+  const total = await swrTotals(
+    buildCacheKey("hr-report:attendance-register-totals", filter, { from, to, dept: options.departmentId || null, q: options.search?.trim() || null }),
+    60_000,
+    async () => {
+      const sums: Record<string, number> = {};
+      const GROUP = 1500;
+      const groups: (typeof inRange)[] = [];
+      for (let i = 0; i < inRange.length; i += GROUP) groups.push(inRange.slice(i, i + GROUP));
+      let next = 0;
+      const worker = async () => {
+        while (next < groups.length) {
+          const g = groups[next++];
+          for (const r of await buildRows(g)) for (const k of REGISTER_KEYS) sums[k] = (sums[k] || 0) + (r[k] as number);
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      const out: Record<string, number> = {};
+      for (const k of REGISTER_KEYS) out[k] = round2(sums[k] || 0);
+      return out;
+    }
   );
   const attended = (total.present || 0) + (total.halfDay || 0) * 0.5;
   const expected = (total.workingDays || 0) - (total.leavePaid || 0) - (total.leaveUnpaid || 0);
 
   return {
-    totalCount: rows.length,
-    result: paginate(rows, options.page, options.limit),
+    totalCount: inRange.length,
+    result: pageRows,
     summary: {
       fromDate: dateKey(from),
       toDate: dateKey(to),
-      employees: rows.length,
+      employees: inRange.length,
       ...total,
       // Share of the days people were due at work (working days less leave) that they were there.
       attendanceRate: expected > 0 ? round2((attended / expected) * 100) : null,
@@ -477,4 +535,16 @@ export const getLeaveReport = async (filter: Record<string, unknown>, options: L
         .sort((a, b) => b.days - a.days),
     },
   };
+};
+
+/** Start-up / periodic warm-up: this month's register totals for every company. */
+export const warmAttendanceRegisters = async (): Promise<void> => {
+  const tenants = await EmployeeModel.aggregate([{ $group: { _id: { a: "$adminId", m: "$merchantId" } } }]);
+  for (const t of tenants) {
+    const scope = { adminId: t._id.a ?? null, merchantId: t._id.m ?? null };
+    await getAttendanceRegister(scope, { page: 1, limit: 1 } as RegisterOptions).catch(() => undefined);
+    // Also the dashboard's HR cards for today, so the first visit is instant.
+    const { getAttendanceTrend } = require("./hr-analytics-service");
+    await getAttendanceTrend(scope).catch(() => undefined);
+  }
 };

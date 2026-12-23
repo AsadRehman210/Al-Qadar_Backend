@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+import { AccountModel } from "../../model/account/account-model";
 import { Request, Response } from "express";
 import {
   createMerchant,
@@ -19,13 +21,15 @@ import { success, error, pagination, missingError } from "../../utility/helper/c
 import { portalExpiryError, paymentInputError } from "../../utility/helper/payment-expiry";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
-import { credentialsError } from "../../utility/helper/credentials";
+import { credentialsError, profileTextError } from "../../utility/helper/credentials";
 import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
     const credErr = credentialsError(req.body);
     if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
+    const textErr = profileTextError(req.body);
+    if (textErr) return res.json(error(textErr, Enums.ErrorCode.failed));
     const { name, email, password } = req.body;
     if (!name || !email || !password) {
       return res.json(missingError([["name", !name], ["email", !email], ["password", !password]]));
@@ -70,6 +74,14 @@ const update = async (req: Request, res: Response): Promise<Response> => {
   try {
     const credErr = credentialsError(req.body);
     if (credErr) return res.json(error(credErr, Enums.ErrorCode.failed));
+    const textErr = profileTextError(req.body);
+    if (textErr) return res.json(error(textErr, Enums.ErrorCode.failed));
+    if (typeof req.body.email === "string" && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      const current = await AccountModel.findById(req.params.id).select("email").lean();
+      if (current && String(current.email).toLowerCase() !== req.body.email.trim().toLowerCase()) {
+        return res.json(error("Email is the login identity and cannot be changed.", Enums.ErrorCode.failed));
+      }
+    }
     const requester = {
       id: req.user?.id as string,
       role: req.user?.role as Enums.AccountRole,

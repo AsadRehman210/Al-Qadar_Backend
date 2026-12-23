@@ -2,7 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { ReconciliationSessionModel } from "../../model/finance/reconciliation-session-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import * as ledgerService from "./ledger-service";
-import { invalid } from "../../utility/helper/input-guard";
+import { invalid, notInFuture, MAX_AMOUNT } from "../../utility/helper/input-guard";
 
 export interface reconciliationSessionDto {
   id: string;
@@ -61,6 +61,14 @@ const create = async (
   scope: { adminId: string | null; merchantId: string | null },
   createdBy: string
 ): Promise<SessionResult> => {
+  const start = new Date(data.periodStart);
+  const end = new Date(data.periodEnd);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) invalid("Enter a valid period start and end date.");
+  if (start.getTime() > end.getTime()) invalid("The period start can't be after the period end.");
+  notInFuture(data.periodEnd, "Period end");
+  const stmt = Number(data.statementEndingBalance);
+  if (!Number.isFinite(stmt) || Math.abs(stmt) > MAX_AMOUNT) invalid("Enter a valid statement ending balance.");
+  if (Math.abs(Math.round(stmt * 100) - stmt * 100) > 1e-6) invalid("Statement ending balance can have at most 2 decimal places.");
   const bankAccount = await BankAccountModel.findOne({
     _id: data.bankAccountId,
     adminId: scope.adminId,

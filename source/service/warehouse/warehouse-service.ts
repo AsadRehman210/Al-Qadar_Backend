@@ -1,4 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
+import { assertUniqueName } from "../../utility/helper/unique-name";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { StockLevelModel } from "../../model/warehouse/stock-level-model";
 import { nextCode } from "../../utility/helper/sequence";
@@ -8,7 +9,7 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/w
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { hasWarehouseStock } from "./stock-level-service";
 import { warehouseInUse } from "../inventory/reference-guard";
-import { invalid } from "../../utility/helper/input-guard";
+import { invalid, nonNegative } from "../../utility/helper/input-guard";
 
 export interface WarehouseListOptions {
   search?: string;
@@ -41,6 +42,8 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<WarehouseResult> => {
+  nonNegative(data.capacity, "Capacity");
+  await assertUniqueName(WarehouseModel, "name", data.name, scope, "warehouse");
   const code = await generateWarehouseCode(scope);
 
   const warehouse = await WarehouseModel.create({
@@ -134,6 +137,11 @@ const update = async (
   data: Partial<CreateWarehouseInput>,
   filter: Record<string, unknown>
 ): Promise<WarehouseResult> => {
+  nonNegative(data.capacity, "Capacity");
+  if (data.name !== undefined) {
+    const owner = await WarehouseModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();
+    if (owner) await assertUniqueName(WarehouseModel, "name", data.name, owner, "warehouse", id);
+  }
   const updatePayload: Record<string, unknown> = {};
   UPDATABLE_FIELDS.forEach((key) => {
     if (data[key] !== undefined) updatePayload[key] = data[key];

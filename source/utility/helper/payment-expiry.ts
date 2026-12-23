@@ -55,11 +55,19 @@ export const portalExpiryError = (value: unknown): string | null => {
 
 /** Record-payment body check: positive amount, valid payment date, and a
  * valid expiry that is not in the past and not before the payment date. */
-export const paymentInputError = (body: { amount?: unknown; date?: unknown; expiryDate?: unknown }): string | null => {
-  const amount = Number(body.amount);
+export const PAYMENT_METHODS = ["Bank Transfer", "Card", "Cash", "Online"];
+
+export const paymentInputError = (body: { amount?: unknown; date?: unknown; expiryDate?: unknown; method?: unknown }): string | null => {
+  // Number(true) is 1 — only a real number or numeric text is an amount.
+  const amount = typeof body.amount === "number" || typeof body.amount === "string" ? Number(body.amount) : NaN;
   if (!Number.isFinite(amount) || amount <= 0) return "Amount must be a number greater than 0.";
+  if (amount > 999_999_999) return "Amount cannot be more than 999,999,999.";
   const paid = new Date(body.date as string);
   if (Number.isNaN(paid.getTime())) return "Payment date is not a valid date.";
+  // One day of slack: the user's calendar can be ahead of the server's (UTC).
+  if (paid.getTime() > Date.now() + 24 * 60 * 60 * 1000) return "Payment date cannot be in the future.";
+  if (paid.getUTCFullYear() < 2000) return "Payment date cannot be before 2000-01-01.";
+  if (!PAYMENT_METHODS.includes(body.method as string)) return `Payment method is required (${PAYMENT_METHODS.join(", ")}).`;
   const expiryErr = portalExpiryError(body.expiryDate);
   if (expiryErr) return expiryErr;
   if (new Date(body.expiryDate as string).getTime() < paid.getTime()) return "Expiry date cannot be before the payment date.";

@@ -6,6 +6,15 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/led
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
+import { rollupSums } from "../../utility/helper/ledger-rollup";
+
+const dayStart = (d?: string) => (d ? new Date(d) : undefined);
+const dayEnd = (d?: string) => {
+  if (!d) return undefined;
+  const e = new Date(d);
+  e.setUTCHours(23, 59, 59, 999);
+  return e;
+};
 
 // Trial Balance is the single shared aggregation every other Finance report
 // (P&L, Balance Sheet, VAT Summary) re-derives from — Dashboard/Reports can
@@ -55,13 +64,21 @@ const getAll = async (
   // Entry date first (every new entry is stored as a plain calendar day), then
   // posting order inside the day — so a back-dated entry sits where its date
   // says instead of at the top because it was typed last.
-  const data = await LedgerLineModel.find(query)
-    .populate("accountId", "code name type")
-    .skip(startIndex)
-    .limit(limit)
-    .sort({ date: -1, createdAt: -1, _id: -1 })
-    .lean();
-  const count = await LedgerLineModel.countDocuments(query);
+  const unfiltered = Object.keys(query).every((k) => k === "adminId" || k === "merchantId");
+  const [data, count] = await Promise.all([
+    LedgerLineModel.find(query)
+      .populate("accountId", "code name type")
+      .skip(startIndex)
+      .limit(limit)
+      .sort({ date: -1, createdAt: -1, _id: -1 })
+      .lean(),
+    // Counting millions of lines is the slow part of page 1; the whole-book count
+    // only moves when something is posted, so it is kept briefly (and dropped on
+    // any change to the tenant).
+    unfiltered
+      ? getOrSet(buildCacheKey("ledger:count", filter), 60, () => LedgerLineModel.countDocuments(query))
+      : LedgerLineModel.countDocuments(query),
+  ]);
 
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
@@ -87,16 +104,25 @@ const getByAccount = async (
   if (options.fromDate) {
     // Summed in the database — loading every earlier line into memory got
     // slower with every month of history.
-    const [prior] = await LedgerLineModel.aggregate([
-      {
-        $match: {
-          ...toAggregateFilter(filter),
-          accountId: new mongoose.Types.ObjectId(String(account._id)),
-          date: { $lt: new Date(options.fromDate) },
-        },
-      },
-      { $group: { _id: null, debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
-    ]);
+    const accountOid = new mongoose.Types.ObjectId(String(account._id));
+    const fast = await rollupSums(toAggregateFilter(filter), {
+      before: new Date(options.fromDate),
+      accountIds: [accountOid],
+      closing: "include",
+      groupBy: "none",
+    });
+    const [prior] = fast
+      ? fast.map((r) => ({ debit: r.debit, credit: r.credit }))
+      : await LedgerLineModel.aggregate([
+          {
+            $match: {
+              ...toAggregateFilter(filter),
+              accountId: accountOid,
+              date: { $lt: new Date(options.fromDate) },
+            },
+          },
+          { $group: { _id: null, debit: { $sum: "$debit" }, credit: { $sum: "$credit" } } },
+        ]);
     const dr = prior?.debit || 0;
     const cr = prior?.credit || 0;
     openingBalance = debitNormal ? dr - cr : cr - dr;
@@ -156,10 +182,18 @@ const getTrialBalanceImpl = async (
     ...(closing === "exclude" ? { isClosing: { $ne: true } } : closing === "only" ? { isClosing: true } : {}),
   };
 
-  const grouped = await LedgerLineModel.aggregate([
-    { $match: match },
-    { $group: { _id: "$accountId", totalDebit: { $sum: "$debit" }, totalCredit: { $sum: "$credit" } } },
-  ]);
+  const fast = await rollupSums(toAggregateFilter(filter), {
+    from: dayStart(options.fromDate),
+    to: dayEnd(options.toDate),
+    closing,
+    groupBy: "account",
+  });
+  const grouped = fast
+    ? fast.map((r) => ({ _id: r.accountId, totalDebit: r.debit, totalCredit: r.credit }))
+    : await LedgerLineModel.aggregate([
+        { $match: match },
+        { $group: { _id: "$accountId", totalDebit: { $sum: "$debit" }, totalCredit: { $sum: "$credit" } } },
+      ]);
 
   if (!grouped.length) {
     return { rows: [], totalDebit: 0, totalCredit: 0 };
@@ -197,7 +231,15 @@ const getMonthlyTotals = async (
   toDate: string
 ): Promise<Map<string, { revenue: number; expenses: number }>> => {
   const match = { ...toAggregateFilter(filter), ...buildDateFilter(fromDate, toDate), isClosing: { $ne: true } };
-  const grouped = await LedgerLineModel.aggregate([
+  const fast = await rollupSums(toAggregateFilter(filter), {
+    from: dayStart(fromDate),
+    to: dayEnd(toDate),
+    closing: "exclude",
+    groupBy: "accountMonth",
+  });
+  const grouped = fast
+    ? fast.map((r) => ({ _id: { month: r.month, accountId: r.accountId }, debit: r.debit, credit: r.credit }))
+    : await LedgerLineModel.aggregate([
     { $match: match },
     {
       $group: {

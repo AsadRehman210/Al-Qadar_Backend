@@ -40,5 +40,6 @@ stockLevelSchema.index({ adminId: 1, merchantId: 1, warehouseId: 1, variantId: 1
 // (tenant + variantId, across all warehouses) — doesn't hit the unique index
 // above since warehouseId isn't part of this filter.
 stockLevelSchema.index({ adminId: 1, merchantId: 1, variantId: 1 });
+stockLevelSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // stock summary catch-up
 
 export const StockLevelModel: Model<IStockLevelModel> = model<IStockLevelModel>("StockLevel", stockLevelSchema);

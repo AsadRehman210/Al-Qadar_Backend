@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positive, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
+import { positiveMoney, nonNegativeMoney, validEmail, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
@@ -8,7 +8,7 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { supplierDto } from "../../utility/dtos/purchase/supplier-dto";
 import { mapDbToDto } from "../../utility/mapper/purchase/supplier-mapper";
 import { mapDbListToDtoList as mapInvoiceList } from "../../utility/mapper/purchase/purchase-invoice-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { pageWithCount, buildSearchCondition, buildSearchConditionFast, buildExactFilters } from "../../utility/helper/list-query";
 import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
 import { money, computeSupplierBalance, sumOpeningPayments } from "../../utility/helper/supplier-balance";
 import {
@@ -92,7 +92,7 @@ const create = async (
 ): Promise<SupplierResult> => {
   data = clientFields(data);
   validEmail(data.email);
-  nonNegative((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
+  nonNegativeMoney((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   const existing = await findDuplicatePhone(data.phone, scope);
   if (existing) {
     return { errorCode: "duplicate_phone", result: null };
@@ -148,15 +148,14 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["name", "email", "phone"]),
+    ...(await buildSearchConditionFast(options.search, ["name", "email", "phone"], filter, "supplier")),
     ...buildExactFilters(options as Record<string, unknown>, {
       supplierType: "supplierType",
       status: "status",
     }),
   };
 
-  const data = await SupplierModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 }).lean();
-  const count = await SupplierModel.countDocuments(query);
+  const { data, count } = await pageWithCount(SupplierModel, query, { createdAt: -1 }, startIndex, limit);
 
   const supplierIds = data.map((s) => s._id);
   const invoices = await PurchaseInvoiceModel.find({ supplierId: { $in: supplierIds } })
@@ -500,6 +499,7 @@ const update = async (
   let patch: Partial<CreateSupplierInput> = { ...data };
   let openingDelta = 0;
   if (data.openingBalance !== undefined) {
+    nonNegativeMoney(data.openingBalance, "Opening balance");
     const next = money(data.openingBalance);
     const current = money(supplier.openingBalance);
     const paid = sumOpeningPayments(supplier.openingPaymentHistory);
@@ -554,7 +554,7 @@ const addOpeningPayment = async (
   filter: Record<string, unknown>,
   createdBy: string
 ): Promise<SupplierResult> => {
-  positive(data.amount, "Amount");
+  positiveMoney(data.amount, "Amount");
   const supplier = await SupplierModel.findOne({ _id: id, ...filter });
   if (!supplier) {
     return { errorCode: "not_found", result: null };

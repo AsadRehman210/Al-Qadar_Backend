@@ -14,7 +14,12 @@ const getSetup = async (req: Request, res: Response): Promise<Response> => {
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, {});
     const result = await setupService.getSetup(scope);
-    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, { ...result, isOwner: !user.isSubUser }));
+    // This route has no permission key (it must work before setup), and the
+    // full answer carries cash/bank balances — a sub-user only needs the status.
+    const body = user.isSubUser
+      ? { setupCompleted: result.setupCompleted, setupCompletedAt: result.setupCompletedAt }
+      : result;
+    return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, { ...body, isOwner: !user.isSubUser }));
   } catch (err: any) {
     return fail(res, err);
   }

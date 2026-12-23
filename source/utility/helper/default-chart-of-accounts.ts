@@ -52,6 +52,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: DefaultAccountSeed[] = [
   { code: "5340", name: "Manufacturing Overhead Expense", type: "Expense", subType: "operating_expense" },
   { code: "5350", name: "Loss on Disposal of Asset", type: "Expense", subType: "operating_expense" },
   { code: "5360", name: "Loan Interest Expense", type: "Expense", subType: "operating_expense" },
+  { code: "5370", name: "Depreciation Expense", type: "Expense", subType: "operating_expense" },
 ];
 
 // Maps the frontend's expenseType category ids to a default account code.

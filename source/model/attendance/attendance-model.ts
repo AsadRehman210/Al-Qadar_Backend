@@ -64,6 +64,9 @@ const attendanceSchema: Schema<IAttendanceModel> = new Schema(
 // One record per employee per day per tenant — marking again upserts instead
 // of duplicating (see attendance-service.ts).
 attendanceSchema.index({ adminId: 1, merchantId: 1, employeeId: 1, date: 1 }, { unique: true });
+attendanceSchema.index({ adminId: 1, merchantId: 1, date: -1 }); // list newest-first without an in-memory sort
+attendanceSchema.index({ adminId: 1, merchantId: 1, isDeleted: 1, date: -1 }); // list + count without fetching documents
+attendanceSchema.index({ adminId: 1, merchantId: 1, date: -1, isDeleted: 1, status: 1, employeeId: 1 }); // day roster + trend answered from the index alone
 
 attendanceSchema.plugin(auditPlugin);
 

@@ -42,7 +42,10 @@ export interface merchantListItemDto {
   adminId?: string | null;
   adminName?: string | null;
   createdBy?: string | null;
+  createdByName?: string | null;
+  updatedByName?: string | null;
   createdAt?: Date | null;
+  portalExpiryDate?: Date | null;
 }
 
 interface CreateMerchantInput {
@@ -206,7 +209,11 @@ const mapToListItem = (doc: any): merchantListItemDto => {
     adminId: isAdminPopulated ? String((adminDoc as Record<string, unknown>)._id) : doc.adminId ? String(doc.adminId) : null,
     adminName: isAdminPopulated ? ((adminDoc as Record<string, unknown>).name as string) || null : null,
     createdBy: doc.createdBy ? String(doc.createdBy) : null,
+    createdByName: doc.createdByName || null,
+    updatedByName: doc.updatedByName || null,
     createdAt: doc.createdAt || null,
+    // The list shows an "Expired" badge; without the date every row reads expired.
+    portalExpiryDate: doc.portalExpiryDate || null,
   };
 };
 
@@ -225,7 +232,7 @@ const getAll = async (
   };
 
   const data = await AccountModel.find(filter)
-    .select("code name email businessCategory status lock_until createdBy createdAt adminId")
+    .select("code name email businessCategory status lock_until createdBy createdByName updatedByName createdAt adminId portalExpiryDate")
     .populate("adminId", "name")
     .skip(startIndex)
     .limit(limit)

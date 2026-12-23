@@ -259,7 +259,7 @@ const markAsPaid = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await payrollRunService.markAsPaid(req.params.id, filter, resolveActorId(user));
+    const result = await payrollRunService.markAsPaid(req.params.id, filter, resolveActorId(user), req.body?.payEarly === true);
     if (result.errorCode !== "success") {
       const { message, code } = errorMessageFor(result.errorCode, (result as { negativeEmployees?: string[] }).negativeEmployees);
       return res.json(error(message, code));

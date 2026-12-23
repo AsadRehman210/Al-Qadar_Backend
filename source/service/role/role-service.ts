@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { roleModel } from "../../model/role/role-model";
 import { userModel } from "../../model/user/user-model";
+import { invalid } from "../../utility/helper/input-guard";
 import { roleDto } from "../../utility/dtos/role/role-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/role/role-mapper";
 import * as Enums from "../../utility/helper/constants/enum";
@@ -57,7 +58,19 @@ const withUserCounts = async (
   return roles.map((r) => ({ ...r, userCount: byId.get(String(r._id)) || 0 }));
 };
 
+const checkRoleInput = (data: RoleInput): void => {
+  if (data.role_name !== undefined) {
+    data.role_name = String(data.role_name ?? "").trim();
+    if (!data.role_name) invalid("Role name is required.");
+    if (data.role_name.length > 100) invalid("Role name cannot be longer than 100 characters.");
+  }
+  if (data.status !== undefined && !["active", "inactive"].includes(data.status)) {
+    invalid("Status must be active or inactive.");
+  }
+};
+
 const create = async (data: RoleInput, scope: RoleScope, createdBy: string): Promise<RoleResult> => {
+  checkRoleInput(data);
   if (!data.role_name || !data.role_name.trim()) {
     return { errorCode: "invalid", result: null };
   }
@@ -155,6 +168,7 @@ const update = async (
 ): Promise<RoleResult> => {
   if (!mongoose.isValidObjectId(id)) return { errorCode: "not_found", result: null };
 
+  checkRoleInput(data);
   if (data.role_name && data.role_name.trim()) {
     const clash = await roleModel
       .findOne({

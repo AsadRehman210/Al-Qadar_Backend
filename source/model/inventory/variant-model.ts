@@ -52,6 +52,8 @@ variantSchema.index({ adminId: 1, merchantId: 1, sku: 1 }, { unique: true });
 
 // Serves variant-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 variantSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+variantSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // stock summary catch-up
+variantSchema.index({ adminId: 1, merchantId: 1, variantName: 1 }); // search
 
 variantSchema.plugin(auditPlugin);
 

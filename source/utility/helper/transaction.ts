@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import mongoose from "mongoose";
 
 // Every query, save, insertMany, bulkWrite and aggregate started inside
@@ -35,6 +36,30 @@ export const transactionsSupported = async (): Promise<boolean> => {
 export const inTransaction = (): boolean =>
   Boolean((mongoose as any).transactionAsyncLocalStorage?.getStore()?.session);
 
+// One company's transactions all touch the same numbering and ledger documents,
+// so running them side by side only makes them collide and retry (20 invoices at
+// once took 4x longer than one after another). They wait their turn instead;
+// different companies still run in parallel. A second backend instance would
+// still be safe: MongoDB's conflict retry covers that.
+const tenantContext = new AsyncLocalStorage<string>();
+const queues = new Map<string, Promise<unknown>>();
+
+/** Set by verifyToken: the company account this request works for. */
+export const runForTenant = (tenantKey: string, next: () => void): void => tenantContext.run(tenantKey, next);
+
+const inTurn = async <T>(fn: () => Promise<T>): Promise<T> => {
+  const key = tenantContext.getStore();
+  if (!key) return fn(); // background jobs
+  const run = (queues.get(key) || Promise.resolve()).then(fn);
+  const tail = run.catch(() => undefined);
+  queues.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(key) === tail) queues.delete(key);
+  }
+};
+
 class AbortWithResult<T> extends Error {
   constructor(public readonly result: T) {
     super("transaction aborted by result");
@@ -71,10 +96,12 @@ export const runInTransaction = async <T>(fn: () => Promise<T>, options: RunOpti
 
   let result!: T;
   try {
-    await mongoose.connection.transaction(async () => {
-      result = await fn();
-      if (options.abortIf?.(result)) throw new AbortWithResult(result);
-    });
+    await inTurn(() =>
+      mongoose.connection.transaction(async () => {
+        result = await fn();
+        if (options.abortIf?.(result)) throw new AbortWithResult(result);
+      }),
+    );
     return result;
   } catch (err) {
     if (err instanceof AbortWithResult) return err.result as T;

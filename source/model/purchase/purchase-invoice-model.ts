@@ -141,8 +141,15 @@ const purchaseInvoiceSchema: Schema<IPurchaseInvoiceModel> = new Schema(
 
 // Serves purchase-invoice-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 }); // open-invoice summary catch-up
+purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, invoiceNumber: 1 }); // search
+purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, receiverName: 1 }); // search
+purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, status: 1, receivedDate: 1 }); // reports by received date
+purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, status: 1, date: 1 });
 // Serves purchase-invoice-service.ts's supplier-statement query (tenant + supplierId, sorted date:1).
 purchaseInvoiceSchema.index({ adminId: 1, merchantId: 1, supplierId: 1, date: 1 });
+purchaseInvoiceSchema.index({ supplierId: 1 });
+purchaseInvoiceSchema.index({ updatedAt: 1 }); // search-index catch-up
 
 purchaseInvoiceSchema.plugin(auditPlugin);
 

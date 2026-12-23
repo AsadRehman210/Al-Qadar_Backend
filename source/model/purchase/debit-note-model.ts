@@ -93,6 +93,9 @@ const debitNoteSchema: Schema<IDebitNoteModel> = new Schema(
 
 // Serves debit-note-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 debitNoteSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+debitNoteSchema.index({ adminId: 1, merchantId: 1, updatedAt: 1 });
+debitNoteSchema.index({ adminId: 1, merchantId: 1, status: 1, originalInvoiceId: 1 });
+debitNoteSchema.index({ adminId: 1, merchantId: 1, dnNumber: 1 }); // search
 
 debitNoteSchema.plugin(auditPlugin);
 

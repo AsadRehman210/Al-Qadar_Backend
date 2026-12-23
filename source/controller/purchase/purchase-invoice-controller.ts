@@ -178,7 +178,7 @@ const updateStatus = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_PURCHASE_INVOICE_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     if (result.errorCode === "invalid_status") {
-      return res.json(error("A received purchase invoice is locked: its status can no longer be changed.", Enums.ErrorCode.failed));
+      return res.json(error("This status change is not allowed: a received or cancelled purchase invoice is final.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "missing_coa") {
       return res.json(error(Messages.MSG_REQUIRED_COA_MISSING, Enums.ErrorCode.failed));

@@ -10,7 +10,7 @@ import { isWorkingDay } from "../attendance/work-calendar";
 import { companyToday, employedOn, exitInfoFor, holidayKeysFor, loadEmployees } from "./hr-report-service";
 import { employeeDto } from "../../utility/dtos/employee/employee-dto";
 import { mapDbListToDtoList } from "../../utility/mapper/employee/employee-mapper";
-import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
+import { getOrSet, sharedCache, buildCacheKey } from "../../utility/helper/cache";
 
 // Dashboard/Reports hit these with the same tenant+params repeatedly —
 // short TTL so it's a staleness/perf tradeoff, never a source-of-truth
@@ -77,12 +77,16 @@ const dayRoster = async (filter: Record<string, unknown>, d: Date, departmentId?
   const records = await AttendanceModel.find({
     ...toAggregateFilter(filter),
     isDeleted: { $ne: true },
-    employeeId: { $in: employed.map((e) => e._id) },
     date: { $gte: d, $lte: new Date(d.getTime() + 24 * 60 * 60 * 1000 - 1) },
   })
-    .select("employeeId status")
+    .select("employeeId status -_id")
     .lean();
-  const statusByEmployee = new Map(records.map((r) => [String(r.employeeId), String(r.status)]));
+  // One day's rows are read straight off the date index and matched to people
+  // here — far cheaper than shipping a 20k-id $in list to the database.
+  const employedIds = new Set(employed.map((e) => String(e._id)));
+  const statusByEmployee = new Map(
+    records.filter((r) => employedIds.has(String(r.employeeId))).map((r) => [String(r.employeeId), String(r.status)])
+  );
   const roster = employed.map((e) => ({
     employee: e,
     working: isWorkingDay(e, d, holidays),
@@ -151,30 +155,44 @@ const getAttendanceTrend = async (filter: Record<string, unknown>, days = 14): P
   const start = new Date(today);
   start.setUTCDate(start.getUTCDate() - (days - 1));
 
-  const grouped = await AttendanceModel.aggregate([
-    { $match: { ...toAggregateFilter(filter), isDeleted: { $ne: true }, date: { $gte: start, $lte: end } } },
-    {
-      $group: {
-        _id: { date: { $dateToString: { format: "%Y-%m-%d", date: "$date" } }, status: "$status" },
-        count: { $sum: 1 },
-      },
-    },
-  ]);
-
   const byDate = new Map<string, Omit<AttendanceTrendPoint, "date">>();
+  const todayKey = today.toISOString().slice(0, 10);
+  const keyOf = (dk: string) => buildCacheKey("hr-analytics:trend-day", filter, dk);
+  const missing: string[] = [];
   for (let i = 0; i < days; i++) {
     const d = new Date(start);
     d.setUTCDate(d.getUTCDate() + i);
-    byDate.set(d.toISOString().slice(0, 10), { present: 0, halfDay: 0, absent: 0, leave: 0, holiday: 0 });
+    const dk = d.toISOString().slice(0, 10);
+    // Past days are kept (and dropped when anything in the tenant changes);
+    // today is always read fresh.
+    const hit = dk === todayKey ? undefined : sharedCache.get<Omit<AttendanceTrendPoint, "date">>(keyOf(dk));
+    if (hit) byDate.set(dk, hit);
+    else {
+      byDate.set(dk, { present: 0, halfDay: 0, absent: 0, leave: 0, holiday: 0 });
+      missing.push(dk);
+    }
   }
-  for (const g of grouped) {
-    const bucket = byDate.get(g._id.date);
-    if (!bucket) continue;
-    if (g._id.status === "Present") bucket.present += g.count;
-    else if (g._id.status === "Half-day") bucket.halfDay += g.count;
-    else if (g._id.status === "Absent") bucket.absent += g.count;
-    else if (g._id.status === "Leave") bucket.leave += g.count;
-    else if (g._id.status === "Holiday") bucket.holiday += g.count;
+  if (missing.length) {
+    const from = new Date(`${missing[0]}T00:00:00.000Z`);
+    const grouped = await AttendanceModel.aggregate([
+      { $match: { ...toAggregateFilter(filter), isDeleted: { $ne: true }, date: { $gte: from, $lte: end } } },
+      {
+        $group: {
+          _id: { date: { $dateToString: { format: "%Y-%m-%d", date: "$date" } }, status: "$status" },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    for (const g of grouped) {
+      const bucket = byDate.get(g._id.date);
+      if (!bucket || !missing.includes(g._id.date)) continue;
+      if (g._id.status === "Present") bucket.present += g.count;
+      else if (g._id.status === "Half-day") bucket.halfDay += g.count;
+      else if (g._id.status === "Absent") bucket.absent += g.count;
+      else if (g._id.status === "Leave") bucket.leave += g.count;
+      else if (g._id.status === "Holiday") bucket.holiday += g.count;
+    }
+    for (const dk of missing) if (dk !== todayKey) sharedCache.set(keyOf(dk), byDate.get(dk), 600);
   }
 
   return Array.from(byDate.entries()).map(([date, v]) => ({ date, ...v }));
@@ -189,7 +207,7 @@ const getUnmarkedToday = async (
   page: number,
   limit: number,
   departmentId?: string
-): Promise<{ totalCount: number; result: employeeDto[] }> => {
+): Promise<{ totalCount: number; result: Partial<employeeDto>[] }> => {
   const d = await resolveDay(filter, date);
   const { roster } = await dayRoster(filter, d, departmentId);
   const ids = roster.filter((r) => r.working && !r.status).map((r) => r.employee._id);
@@ -197,7 +215,18 @@ const getUnmarkedToday = async (
   let cursor = EmployeeModel.find(query).sort({ first_name: 1 });
   if (limit > 0) cursor = cursor.skip((page - 1) * limit).limit(limit);
   const data = await cursor.lean();
-  return { totalCount: ids.length, result: mapDbListToDtoList(data) };
+  // A headcount list, not the employee file: the HR analytics permission must
+  // not hand out national ID, documents, address etc. (that is employee.view).
+  const result = mapDbListToDtoList(data).map((e) => ({
+    id: e.id,
+    employeeCode: e.employeeCode,
+    first_name: e.first_name,
+    last_name: e.last_name,
+    departmentId: e.departmentId,
+    departmentName: e.departmentName,
+    status: e.status,
+  }));
+  return { totalCount: ids.length, result };
 };
 
 // Lightweight tenant-wide KPIs for the Employees list cards — independent of

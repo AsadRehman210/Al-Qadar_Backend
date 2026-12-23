@@ -1,3 +1,4 @@
+import { positive, notBeforeYear2000, cleanText } from "../../utility/helper/input-guard";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { nextCode } from "../../utility/helper/sequence";
@@ -88,9 +89,13 @@ const apply = async (data: CreateExpenseInput, scope: TenantScope, createdBy: st
   if (!(data.amount > 0)) {
     return { errorCode: "invalid_amount", result: null };
   }
+  positive(data.amount, "Amount"); // also caps at 999,999,999
   if (!EXPENSE_TYPE_IDS.includes(String(data.expenseType))) {
     return { errorCode: "invalid_type", result: null };
   }
+  if (data.expenseDate) notBeforeYear2000(data.expenseDate instanceof Date ? data.expenseDate.toISOString() : data.expenseDate, "Expense date");
+  data.description = cleanText(data.description, "Description", { max: 500 });
+  data.notes = cleanText(data.notes, "Notes", { max: 1000 });
   if (data.expenseDate && toCalendarDate(data.expenseDate) > todayCalendarDate()) {
     return { errorCode: "future_date", result: null };
   }

@@ -6,6 +6,7 @@ import { EmployeeRequestModel } from "../../model/employee-request/employee-requ
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
 import { SpecialPaymentModel } from "../../model/payroll/special-payment-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
+import { PERMISSIONS } from "../../utility/helper/constants/permissions";
 
 export type ApprovalBucket = "manager" | "hr";
 
@@ -42,17 +43,24 @@ const getPending = async (
   bucket: ApprovalBucket,
   page: number,
   limit: number,
-  selfEmployeeId: string | null
+  selfEmployeeId: string | null,
+  // A sub-user's role keys; null = account owner (sees every module).
+  permissions: string[] | null = null
 ): Promise<{ result: ApprovalItem[]; totalCount: number; counts: Record<ApprovalBucket, number> }> => {
   const base = { ...filter, isDeleted: { $ne: true } };
 
+  // A module's items are only listed for someone who may view or approve it.
+  const held = permissions && new Set(permissions);
+  const may = (group: { view: string; approve: string }) => !held || held.has(group.view) || held.has(group.approve);
+  const none = Promise.resolve([] as any[]);
+
   const [leaves, loans, expenses, requests, runs, payments] = await Promise.all([
-    LeaveModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean(),
-    LoanModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR, "Pending"] } }).lean(),
-    ExpenseModel.find({ ...base, approvalStatus: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean(),
-    EmployeeRequestModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean(),
-    PayrollRunModel.find({ ...base, status: "Pending Approval" }).select("runNumber totalNet month employees.employeeId createdAt status").lean(),
-    SpecialPaymentModel.find({ ...base, status: "Pending Approval" }).select("title totalAmount employees.employeeId createdAt status").lean(),
+    may(PERMISSIONS.leave) ? LeaveModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean() : none,
+    may(PERMISSIONS.loan) ? LoanModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR, "Pending"] } }).lean() : none,
+    may(PERMISSIONS.expense) ? ExpenseModel.find({ ...base, approvalStatus: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean() : none,
+    may(PERMISSIONS.employeeRequest) ? EmployeeRequestModel.find({ ...base, status: { $in: [PENDING_MANAGER, PENDING_HR] } }).lean() : none,
+    may(PERMISSIONS.payrollRun) ? PayrollRunModel.find({ ...base, status: "Pending Approval" }).select("runNumber totalNet month employees.employeeId createdAt status").lean() : none,
+    may(PERMISSIONS.specialPayment) ? SpecialPaymentModel.find({ ...base, status: "Pending Approval" }).select("title totalAmount employees.employeeId createdAt status").lean() : none,
   ]);
 
   const employeeIds = new Set<string>();

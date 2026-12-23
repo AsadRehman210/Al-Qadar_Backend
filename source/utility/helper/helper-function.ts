@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import jwt, { SignOptions } from 'jsonwebtoken';
 import nodemailer from 'nodemailer';
 import { agenda } from '../../config/agenda';
@@ -48,7 +49,13 @@ const sendOtpEmail = async (email: string, code: string): Promise<void> => {
 const registerEmailJobs = (): void => {
   agenda.define('send-otp-email', async (job: Job) => {
     const data = job.attrs.data as { email: string; code: string };
-    await sendOtpEmail(data.email, data.code);
+    try {
+      await sendOtpEmail(data.email, data.code);
+    } finally {
+      // The code must not stay readable in the job collection once it is sent.
+      job.attrs.data = { email: data.email };
+      await job.remove().catch(() => undefined);
+    }
   });
 };
 
@@ -59,7 +66,8 @@ const registerEmailJobs = (): void => {
 // bypass if that env var were ever misconfigured in a live deployment.
 // Local testability is handled below instead, by logging the code.
 function generateCode ():string {
-  return Math.floor(Math.random() * 999999).toString().padStart(6, '0');
+  // CSPRNG, not Math.random(): a password-reset OTP must not be predictable.
+  return crypto.randomInt(0, 1000000).toString().padStart(6, '0');
 }
 
 // Function to verify if the generated code matches the entered code

@@ -66,15 +66,55 @@ export const assertAllInTenant = async (
   if (count !== unique.length) notFound(`${label} not found.`);
 };
 
+/** Largest single amount / quantity any one document may carry. */
+export const MAX_AMOUNT = 999_999_999;
+
 export const positive = (value: unknown, label: string): void => {
-  if (value === undefined || value === null || value === "" || isNaN(Number(value)) || !(Number(value) > 0)) {
+  if (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) || !(Number(value) > 0)) {
     invalid(`${label} must be greater than zero.`);
   }
+  if (Number(value) > MAX_AMOUNT) invalid(`${label} cannot be more than ${MAX_AMOUNT.toLocaleString("en-US")}.`);
+};
+
+/** Money has at most 2 decimals — extra digits are refused, never silently rounded. */
+const assertTwoDecimals = (value: unknown, label: string): void => {
+  if (value === undefined || value === null || value === "") return;
+  const n = Number(value);
+  if (Number.isFinite(n) && Math.abs(Math.round(n * 100) - n * 100) > 1e-6) invalid(`${label} can have at most 2 decimal places.`);
+};
+
+/** `positive` for a money amount (2 decimals max). */
+export const positiveMoney = (value: unknown, label: string): void => {
+  positive(value, label);
+  assertTwoDecimals(value, label);
+};
+
+/** `nonNegative` for a money amount (2 decimals max). */
+export const nonNegativeMoney = (value: unknown, label: string): void => {
+  nonNegative(value, label);
+  assertTwoDecimals(value, label);
+};
+
+/**
+ * Free-text field: must be a string, not blank when required, and at most
+ * `max` characters after trimming. Returns the trimmed text ("" when absent).
+ */
+export const cleanText = (value: unknown, label: string, opts: { max: number; required?: boolean }): string => {
+  if (value === undefined || value === null || value === "") {
+    if (opts.required) invalid(`${label} is required.`);
+    return "";
+  }
+  if (typeof value !== "string") invalid(`Invalid value for ${label}.`);
+  const text = (value as string).trim();
+  if (opts.required && !text) invalid(`${label} is required.`);
+  if (text.length > opts.max) invalid(`${label} must be at most ${opts.max} characters.`);
+  return text;
 };
 
 export const nonNegative = (value: unknown, label: string): void => {
   if (value === undefined || value === null || value === "") return;
   if (isNaN(Number(value)) || Number(value) < 0) invalid(`${label} cannot be negative.`);
+  if (!Number.isFinite(Number(value)) || Number(value) > MAX_AMOUNT) invalid(`${label} cannot exceed ${MAX_AMOUNT.toLocaleString("en-US")}.`);
 };
 
 export const percent = (value: unknown, label: string): void => {
@@ -85,7 +125,7 @@ export const percent = (value: unknown, label: string): void => {
 /** Invoice / quotation / note lines: qty > 0 and price > 0. */
 export const validateLines = (
   lines: { qty?: unknown; quantity?: unknown; price?: unknown; taxPercent?: unknown }[] | undefined,
-  opts: { allowZeroPrice?: boolean } = {}
+  opts: { allowZeroPrice?: boolean; moneyPrice?: boolean } = {}
 ): void => {
   if (!Array.isArray(lines) || !lines.length) invalid("Add at least one line.");
   (lines || []).forEach((l, i) => {
@@ -95,7 +135,11 @@ export const validateLines = (
     if (l.price !== undefined) {
       const p = Number(l.price);
       if (isNaN(p) || p < 0 || (!opts.allowZeroPrice && p === 0)) invalid(`Line ${n}: price must be greater than zero.`);
+      if (opts.moneyPrice) assertTwoDecimals(l.price, `Line ${n}: price`);
+      if (p > MAX_AMOUNT) invalid(`Line ${n}: price cannot exceed ${MAX_AMOUNT.toLocaleString("en-US")}.`);
+      if (Number(qty) * p > MAX_AMOUNT) invalid(`Line ${n}: line total cannot exceed ${MAX_AMOUNT.toLocaleString("en-US")}.`);
     }
+    if (Number(qty) > MAX_AMOUNT) invalid(`Line ${n}: quantity cannot exceed ${MAX_AMOUNT.toLocaleString("en-US")}.`);
     percent(l.taxPercent, `Line ${n}: tax %`);
   });
 };
@@ -105,6 +149,8 @@ export const notInFuture = (value: unknown, label: string): void => {
   const d = toCalendarDate(value as string);
   if (isNaN(d.getTime())) invalid(`${label} is not a valid date.`);
   if (d > todayCalendarDate()) invalid(`${label} cannot be in the future.`);
+  // Every caller is a business/transaction date — 1900 / 0001 are typos.
+  if (d.getUTCFullYear() < 2000) invalid(`${label} cannot be before 2000-01-01.`);
 };
 
 export const notInPast = (value: unknown, label: string): void => {
@@ -154,6 +200,21 @@ export const accountBalance = async (accountId: unknown, scope: TenantLike): Pro
   return rows.length ? Number(rows[0].dr || 0) - Number(rows[0].cr || 0) : 0;
 };
 
+const isRealDay = (s: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00.000Z`);
+  // "2026-02-31" parses as 3 March, so it has to read back the same.
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+/** One optional report date (e.g. "as of"): blank is allowed, junk is not. */
+export const validateReportDate = (value: unknown, label: string): string | undefined => {
+  if (value === undefined || value === null || value === "") return undefined;
+  const s = String(value).trim();
+  if (!isRealDay(s)) invalid(`${label} must be a valid date (YYYY-MM-DD).`);
+  return s;
+};
+
 /**
  * Report date filters: each must be a real YYYY-MM-DD date and the range
  * can't run backwards (a bad value used to give an empty or odd report with
@@ -163,7 +224,7 @@ export const validateDateRange = (fromDate?: unknown, toDate?: unknown): { fromD
   const check = (v: unknown, label: string): string | undefined => {
     if (v === undefined || v === null || v === "") return undefined;
     const s = String(v).trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(new Date(s).getTime())) invalid(`${label} must be a valid date (YYYY-MM-DD).`);
+    if (!isRealDay(s)) invalid(`${label} must be a valid date (YYYY-MM-DD).`);
     return s;
   };
   const from = check(fromDate, "From date");
@@ -189,4 +250,9 @@ export const validCurrency = (value: unknown, label = "Currency"): string => {
   const code = String(value ?? "").trim().toUpperCase();
   if (!KNOWN_CURRENCIES.has(code)) invalid(`${label} must be a valid 3-letter currency code (e.g. SAR, PKR, USD).`);
   return code;
+};
+
+/** A business date must be a sane calendar year (guards 0001-01-01 / 1900 typos). */
+export const notBeforeYear2000 = (value: unknown, label: string): void => {
+  if (String(value).slice(0, 10) < "2000-01-01") invalid(`${label} cannot be before 2000-01-01.`);
 };

@@ -42,11 +42,19 @@ const upsert = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<vatConfigDto> => {
+  // An empty body used to mean "not registered" and wipe the saved VAT setup.
+  if (data.vatRegistered === undefined && (data.rate === undefined || data.rate === null || data.rate === "")) {
+    invalid("Say whether the business is VAT registered.");
+  }
+  if (data.vatRegistered !== undefined && typeof data.vatRegistered !== "boolean") invalid("VAT registered must be yes or no.");
+  if (data.vatRegistered === undefined && !Number.isFinite(Number(data.rate))) invalid("VAT rate must be a number.");
+  if (data.registrationNumber && typeof data.registrationNumber !== "string") invalid("VAT number must be text.");
   const registered = data.vatRegistered === undefined ? Number(data.rate) > 0 : Boolean(data.vatRegistered);
   const rate = registered ? Number(data.rate) : 0;
   const registrationNumber = registered ? String(data.registrationNumber || "").trim() : "";
   if (registered) {
     if (!Number.isFinite(rate) || rate <= 0 || rate > 100) invalid("VAT rate must be more than 0 and at most 100.");
+    if (Math.abs(Math.round(rate * 100) - rate * 100) > 1e-6) invalid("VAT rate can have at most 2 decimal places.");
     if (!registrationNumber) invalid("VAT number is required when the business is VAT registered.");
     if (registrationNumber.length > 50) invalid("VAT number is too long.");
   }

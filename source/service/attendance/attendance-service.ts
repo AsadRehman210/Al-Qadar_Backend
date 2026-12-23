@@ -1,3 +1,4 @@
+import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
 import moment from "moment";
 import { toCalendarDate, calendarDayBounds, todayCalendarDate } from "../../utility/helper/date-only";
 import { ExitModel } from "../../model/offboarding/exit-model";
@@ -395,13 +396,19 @@ const getAll = async (
   }
 
   const startIndex = (page - 1) * limit;
-  const data = await AttendanceModel.find(query)
-    .populate("employeeId", "first_name last_name employeeCode")
-    .skip(startIndex)
-    .limit(limit)
-    .sort({ date: -1 })
-    .lean();
-  const count = await AttendanceModel.countDocuments(query);
+  // Counting a million attendance rows is the slow part of a list page; the
+  // count only moves when something is saved (which also drops it), so it is
+  // kept briefly. Name searches (a long id list) are always counted fresh.
+  const countOf = () => AttendanceModel.countDocuments(query);
+  const [data, count] = await Promise.all([
+    AttendanceModel.find(query)
+      .populate("employeeId", "first_name last_name employeeCode")
+      .skip(startIndex)
+      .limit(limit)
+      .sort({ date: -1 })
+      .lean(),
+    listFilters.search ? countOf() : getOrSet(buildCacheKey("attendance:count", query), 60, countOf),
+  ]);
 
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };

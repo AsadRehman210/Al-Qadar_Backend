@@ -199,7 +199,17 @@ const ensureOtherOperatingExpense = ensureExpenseAccount("5290", "Other Operatin
 // Production's otherCostLines (labor/overhead) — previously folded silently
 // into the output variant's weighted-average cost with no Finance posting.
 const ensureManufacturingOverheadExpense = ensureExpenseAccount("5340", "Manufacturing Overhead Expense");
-const ensureDepreciationExpense = ensureExpenseAccount("5360", "Depreciation Expense");
+// Found by name, not by code: 5360 (used here before) is Loan Interest Expense
+// in the default chart, so depreciation was being reported as loan interest.
+const ensureDepreciationExpense = async (scope: TenantScope, createdBy: string): Promise<IChartOfAccountModel> => {
+  const tenant = { adminId: scope.adminId, merchantId: scope.merchantId };
+  const existing = await ChartOfAccountModel.findOne({ ...tenant, name: "Depreciation Expense", type: "Expense" });
+  if (existing) return existing;
+  // 5370 unless the company already uses it for something else.
+  let code = 5370;
+  while (await ChartOfAccountModel.exists({ ...tenant, code: String(code) })) code += 1;
+  return ensureExpenseAccount(String(code), "Depreciation Expense")(scope, createdBy);
+};
 
 // Asset Management — acquisition capitalizes to Fixed Assets; disposal
 // reverses it against Accumulated Depreciation plus a Gain/Loss line

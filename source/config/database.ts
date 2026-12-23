@@ -15,7 +15,9 @@ const connectWithRetry = async (attempt = 1): Promise<void> => {
       return;
     }
     await mongoose.connect(dbAddress, {
-      serverSelectionTimeoutMS: 30000,
+      // Also the longest a request waits for a database that is down (the retry loop
+      // below covers start-up), so it fails in seconds, not half a minute.
+      serverSelectionTimeoutMS: 8000,
     });
     console.log(`Connected to database ${dbAddress}`);
     resolveReady();

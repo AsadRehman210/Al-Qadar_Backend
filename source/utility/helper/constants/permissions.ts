@@ -271,12 +271,19 @@ const METHOD_ACTION: Record<string, "view" | "create" | "edit" | "delete"> = {
 
 // Returns the permission key required for `method path` (path already stripped
 // of the `/api` prefix + query), or null when the route needs no permission.
-export const permissionForRoute = (method: string, path: string): string | null => {
+export const permissionForRoute = (method: string, rawPath: string): string | null => {
+  // Express matches routes case-insensitively and ignores a trailing slash, so
+  // the gate must compare the same way — otherwise `/Employee` or `…/void/`
+  // reaches the handler without its permission being checked.
+  const path = rawPath.toLowerCase().replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1");
   // The role picker on the Add/Edit User form is reachable by anyone who can
   // create or edit users, not only role-viewers — its own route handler makes
   // that call (requirePermission(role.view, user.create, user.edit)), so the
   // blanket gate must not pre-empt it with a stricter role.view check.
   if (path === "/role/active") return null;
+  // Same for the Org Chart page and the Employees list cards: employee viewers
+  // need them too, so their routes check analytics-hr.view OR employee.view.
+  if (path === "/analytics/hr/org-chart" || path === "/analytics/hr/employee-summary") return null;
 
   const match = Object.keys(MODULE_PERMISSION_MAP)
     .filter((prefix) => path === prefix || path.startsWith(`${prefix}/`))

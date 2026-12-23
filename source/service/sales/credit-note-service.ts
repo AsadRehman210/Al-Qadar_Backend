@@ -2,7 +2,7 @@ import { blockedByMakerChecker } from "../account/account-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, assertInTenant, validateLines } from "../../utility/helper/input-guard";
+import { invalid, assertInTenant, validateLines, notInFuture } from "../../utility/helper/input-guard";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
@@ -224,6 +224,7 @@ const create = async (
   createdBy: string
 ): Promise<CreditNoteResult> => {
   validateLines(data.products as any);
+  notInFuture(data.date, "Date");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   const originalInvoice = await SaleInvoiceModel.findOne({
     _id: data.originalInvoiceId,
@@ -240,6 +241,11 @@ const create = async (
     return { errorCode: "customer_mismatch", result: null };
   }
   assertReturnable(originalInvoice);
+  {
+    const ref: any = (originalInvoice as any).invoiceDate || (originalInvoice as any).createdAt;
+    const invDate = String(ref?.toISOString?.() || ref || "").slice(0, 10);
+    if (invDate && String(data.date).slice(0, 10) < invDate) invalid(`The credit note date can't be before the invoice date (${invDate}).`);
+  }
   data = { ...data, taxPercent: Number(originalInvoice.taxPercent) || 0, products: priceFromInvoice(data.products, originalInvoice) };
 
   // A return can never credit more of a line than was actually sold on it,

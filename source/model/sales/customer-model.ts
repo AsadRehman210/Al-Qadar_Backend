@@ -99,7 +99,11 @@ customerSchema.index({ adminId: 1, merchantId: 1, phone: 1 }, { unique: true, sp
 
 // Serves customer-service.ts's getAll list (tenant-scoped, sorted createdAt:-1).
 customerSchema.index({ adminId: 1, merchantId: 1, createdAt: -1 });
+customerSchema.index({ adminId: 1, merchantId: 1, openingBalance: 1 }); // Receivables: customers with an opening balance
+customerSchema.index({ adminId: 1, merchantId: 1, name: 1 }); // search
+customerSchema.index({ adminId: 1, merchantId: 1, email: 1 }); // search
 
 customerSchema.plugin(auditPlugin);
 
+customerSchema.index({ updatedAt: 1 }); // search-index catch-up
 export const CustomerModel: Model<ICustomerModel> = model<ICustomerModel>("Customer", customerSchema);

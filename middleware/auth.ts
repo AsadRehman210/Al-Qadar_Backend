@@ -8,6 +8,7 @@ import { syncExpiredStatus, parentAdminInactive } from '../source/utility/helper
 import { sessionTooOld, revokedBy } from '../source/utility/helper/session';
 import { resolveActorId } from '../source/utility/helper/tenant-scope';
 import { runWithActor } from '../source/utility/helper/audit';
+import { runForTenant } from '../source/utility/helper/transaction';
 
 const config = process.env as any;
 
@@ -116,7 +117,7 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
 
     req.user = decoded;
     req.headers.authorization = `Bearer ${token}`;
-    runWithActor(resolveActorId(decoded), () => next());
+    runForTenant(String(decoded.id), () => runWithActor(resolveActorId(decoded), () => next()));
 };
 
 export {verifyToken};

@@ -45,4 +45,16 @@ const buildCacheKey = (namespace: string, ...parts: unknown[]): string => {
   return `${namespace}::${serialized}`;
 };
 
-export { cache, getOrSet, buildCacheKey };
+// For big read-only lists (e.g. every employee of a company) where copying the
+// value on every get would cost more than the query. Callers must not mutate
+// what they get back. Dropped on any tenant write like the main cache.
+const sharedCache = new NodeCache({ checkperiod: 60, useClones: false });
+const getOrSetShared = async <T>(key: string, ttlSeconds: number, fn: () => Promise<T>): Promise<T> => {
+  const cached = sharedCache.get<T>(key);
+  if (cached !== undefined) return cached;
+  const value = await fn();
+  sharedCache.set(key, value, ttlSeconds);
+  return value;
+};
+
+export { cache, sharedCache, getOrSet, getOrSetShared, buildCacheKey };

@@ -5,6 +5,8 @@ export interface IOtpModel extends Document {
   code: string;
   expiresAt: Date;
   used: boolean;
+  // Wrong guesses against this OTP; at MAX_OTP_ATTEMPTS it is burned.
+  attempts?: number;
   createdAt?: Date;
 }
 
@@ -32,6 +34,10 @@ const otpSchema: Schema<IOtpModel> = new Schema(
     used: {
       type: Boolean,
       default: false,
+    },
+    attempts: {
+      type: Number,
+      default: 0,
     },
   },
   {

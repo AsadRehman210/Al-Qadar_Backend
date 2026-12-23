@@ -4,6 +4,15 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { assetCategoryDto } from "../../utility/dtos/asset/asset-category-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-category-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { invalid } from "../../utility/helper/input-guard";
+import { assertUniqueName } from "../../utility/helper/unique-name";
+
+const checkInputs = (data: Partial<CreateAssetCategoryInput>): void => {
+  if (data.code !== undefined && !String(data.code).trim()) invalid("Code is required.");
+  if (data.name !== undefined && !String(data.name).trim()) invalid("Name is required.");
+  const life = data.defaultUsefulLifeYears;
+  if (life !== undefined && life !== null && !(Number(life) > 0)) invalid("Useful life must be greater than zero.");
+};
 
 export interface AssetCategoryListOptions {
   search?: string;
@@ -29,10 +38,11 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AssetCategoryResult> => {
-  const existing = await AssetCategoryModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code: data.code }).select("_id").lean();
-  if (existing) {
-    return { errorCode: "code_exists", result: null };
-  }
+  checkInputs(data);
+  data.code = String(data.code).trim();
+  data.name = String(data.name).trim();
+  await assertUniqueName(AssetCategoryModel, "code", data.code, scope, "category code");
+  await assertUniqueName(AssetCategoryModel, "name", data.name, scope, "category");
 
   const usefulLife = Number(data.defaultUsefulLifeYears);
   const category = await AssetCategoryModel.create({
@@ -83,16 +93,14 @@ const update = async (
   if (!existing) {
     return { errorCode: "not_found", result: null };
   }
-  if (data.code !== undefined && data.code !== existing.code) {
-    const codeTaken = await AssetCategoryModel.findOne({
-      _id: { $ne: id },
-      adminId: existing.adminId,
-      merchantId: existing.merchantId,
-      code: data.code,
-    }).select("_id").lean();
-    if (codeTaken) {
-      return { errorCode: "code_exists", result: null };
-    }
+  checkInputs(data);
+  if (data.code !== undefined) {
+    data.code = String(data.code).trim();
+    await assertUniqueName(AssetCategoryModel, "code", data.code, existing, "category code", id);
+  }
+  if (data.name !== undefined) {
+    data.name = String(data.name).trim();
+    await assertUniqueName(AssetCategoryModel, "name", data.name, existing, "category", id);
   }
 
   const updatePayload: Record<string, unknown> = {};

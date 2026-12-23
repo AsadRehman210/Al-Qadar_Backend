@@ -8,6 +8,8 @@ import { ProductModel } from "../../model/inventory/product-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { buildSearchCondition } from "../../utility/helper/list-query";
+import { getOrSet, buildCacheKey } from "../../utility/helper/cache";
+import { StockSummaryModel, StockSummaryMetaModel } from "../../model/warehouse/stock-summary-model";
 import { getReservedByVariantWarehouse } from "../sales/stock-reservation";
 
 export interface StockRow {
@@ -235,14 +237,17 @@ const pairKey = (variantId: unknown, warehouseId: unknown): string => `${String(
 const valueStockLevels = async (
   matchScope: Record<string, unknown>,
   levels: { variantId?: unknown; warehouseId?: unknown; qty?: number | null }[],
-  costByVariant: Map<string, number>
+  costByVariant: Map<string, number>,
+  wholeTenant = false
 ): Promise<Map<string, number>> => {
   const result = new Map<string, number>();
   const withQty = levels.filter((l) => (Number(l.qty) || 0) > 0);
   if (!withQty.length) return result;
   const variantIds = [...new Set(withQty.map((l) => String(l.variantId)))].map((id) => new mongoose.Types.ObjectId(id));
   const batches = await StockBatchModel.aggregate([
-    { $match: { ...matchScope, variantId: { $in: variantIds }, remainingQty: { $gt: 0 } } },
+    // Whole-tenant view: the scope alone selects every variant — a 150,000-id
+    // $in list is slower than the scan it was meant to avoid.
+    { $match: { ...matchScope, ...(wholeTenant ? {} : { variantId: { $in: variantIds } }), remainingQty: { $gt: 0 } } },
     {
       $group: {
         _id: { v: "$variantId", w: "$warehouseId" },
@@ -273,97 +278,150 @@ const inactiveProductIds = async (matchScope: Record<string, unknown>): Promise<
   return rows.map((r) => r._id as mongoose.Types.ObjectId);
 };
 
-// Variant x total qty x per-warehouse breakdown — the Inventory "Stock" read
-// view (§10.2), aggregated from StockLevel (Warehouse's data), joined with
-// Variant/Product for display fields. Takes the same scope `filter` object
-// buildScopeFilter() already produces for every other list endpoint (can be
-// `{}` for a Super Admin viewing everything) — not a strict TenantScope,
-// since "both fields null" must mean "no scope restriction", not "match
-// nothing".
-//
-// Status (in_stock/low_stock/out_of_stock) is derived from totalQty summed
-// across warehouses, which only exists after joining StockLevel — so unlike
-// every other list endpoint, pagination has to happen *after* that join and
-// the status filter are applied, not as a Mongo skip/limit on Variant alone.
-const getStockView = async (
-  filter: Record<string, unknown>,
-  options: StockViewOptions = {}
-): Promise<{
-  totalCount: number;
-  result: StockRow[];
-  summary: StockSummary;
-}> => {
-  const page = Math.max(1, options.page || 1);
-  const limit = options.limit === 0 ? 0 : Math.max(1, options.limit || 10);
-  const startIndex = (page - 1) * limit;
-  const matchScope = toAggregateFilter(filter);
+// ---------------------------------------------------------------------------
+// stock_summary maintenance (see model/warehouse/stock-summary-model.ts)
+// ---------------------------------------------------------------------------
+const SUMMARY_SAFETY_MS = 60_000;
+const summaryInflight = new Map<string, Promise<void>>();
 
-  const variantMatch: Record<string, unknown> = { ...matchScope };
-  if (options.search && options.search.trim()) {
-    Object.assign(variantMatch, buildSearchCondition(options.search, ["variantName", "sku"]));
-  }
-  if (options.variantId) {
-    if (!mongoose.Types.ObjectId.isValid(options.variantId)) return { totalCount: 0, result: [], summary: emptySummary() };
-    variantMatch._id = new mongoose.Types.ObjectId(options.variantId);
-  }
-  if (options.warehouseId && !mongoose.Types.ObjectId.isValid(options.warehouseId)) {
-    return { totalCount: 0, result: [], summary: emptySummary() };
-  }
-
-  // Light pass over every matching variant: only what status, totals and
-  // value need. Names, batches and reservations are loaded for the page only.
-  const variants = await VariantModel.find(variantMatch)
+const summaryRowsFor = async (scope: { adminId: mongoose.Types.ObjectId | null; merchantId: mongoose.Types.ObjectId | null }, ids: mongoose.Types.ObjectId[]) => {
+  const variants = await VariantModel.find({ ...scope, _id: { $in: ids } })
     .select("_id productId variantName sku costPrice unit lowStockQty createdAt")
-    .sort({ createdAt: -1 })
     .lean();
-  if (!variants.length) {
-    return { totalCount: 0, result: [], summary: emptySummary() };
-  }
-  const variantIds = variants.map((v) => v._id);
-
-  const levelMatch: Record<string, unknown> = { ...matchScope, variantId: { $in: variantIds } };
-  if (options.warehouseId) levelMatch.warehouseId = new mongoose.Types.ObjectId(options.warehouseId);
-  const levels = await StockLevelModel.find(levelMatch).select("variantId warehouseId qty").lean();
+  if (!variants.length) return [];
+  const vids = variants.map((v) => v._id);
+  const levels = await StockLevelModel.find({ ...scope, variantId: { $in: vids } }).select("variantId warehouseId qty").lean();
+  const costByVariant = new Map(variants.map((v) => [String(v._id), Number(v.costPrice) || 0]));
+  const valueByPair = await valueStockLevels(scope, levels, costByVariant);
+  const productIds = [...new Set(variants.map((v) => String(v.productId || "")).filter(Boolean))];
+  const inactiveProducts = new Set(
+    (await ProductModel.find({ _id: { $in: productIds }, status: { $nin: ["Active", null] } }).select("_id").lean()).map((p) => String(p._id))
+  );
   const levelsByVariant = new Map<string, typeof levels>();
   for (const l of levels) {
     const k = String(l.variantId);
     if (!levelsByVariant.has(k)) levelsByVariant.set(k, []);
     levelsByVariant.get(k)!.push(l);
   }
-  const costByVariant = new Map(variants.map((v) => [String(v._id), Number(v.costPrice) || 0]));
-  const valueByPair = await valueStockLevels(matchScope, levels, costByVariant);
-  const inactive = new Set((await inactiveProductIds(matchScope)).map(String));
-
-  type Light = { v: (typeof variants)[number]; totalQty: number; minQty: number; status: StockStatus; value: number; inactive: boolean };
-  let light: Light[] = variants.map((v) => {
+  const rows: Record<string, unknown>[] = [];
+  for (const v of variants) {
     const vl = levelsByVariant.get(String(v._id)) || [];
-    const totalQty = vl.reduce((sum, l) => sum + (l.qty || 0), 0);
     const minQty = Math.max(0, Number(v.lowStockQty) || 0);
-    const value = round2(vl.reduce((sum, l) => sum + (valueByPair.get(pairKey(l.variantId, l.warehouseId)) || 0), 0));
-    return { v, totalQty, minQty, status: computeStockStatus(totalQty, minQty), value, inactive: inactive.has(String(v.productId)) };
-  });
-
-  if (!options.includeInactive) light = light.filter((r) => !r.inactive || r.totalQty > 0);
-  if (options.status) {
-    const statuses = String(options.status).split(",").map((s) => s.trim());
-    light = light.filter((r) => statuses.includes(r.status));
+    const common = {
+      ...scope,
+      variantId: v._id,
+      productId: v.productId || null,
+      sku: v.sku || null,
+      variantName: v.variantName || null,
+      unit: v.unit || null,
+      costPrice: Number(v.costPrice) || 0,
+      created: v.createdAt || null,
+      minQty,
+      inactive: inactiveProducts.has(String(v.productId)),
+    };
+    const total = vl.reduce((sum, l) => sum + (l.qty || 0), 0);
+    rows.push({
+      ...common,
+      warehouseId: null,
+      qty: total,
+      status: computeStockStatus(total, minQty),
+      value: round2(vl.reduce((sum, l) => sum + (valueByPair.get(pairKey(l.variantId, l.warehouseId)) || 0), 0)),
+    });
+    for (const l of vl) {
+      rows.push({
+        ...common,
+        warehouseId: l.warehouseId,
+        qty: l.qty || 0,
+        status: computeStockStatus(l.qty || 0, minQty),
+        value: valueByPair.get(pairKey(l.variantId, l.warehouseId)) || 0,
+      });
+    }
   }
+  return rows;
+};
 
-  // Filter-aware KPI cards — same search/warehouse/status set as the page.
-  const summary = summarize(light.map((r) => ({ qty: r.totalQty, status: r.status, value: r.value, unit: r.v.unit || null })));
+const refreshStockSummary = (scope: { adminId: mongoose.Types.ObjectId | null; merchantId: mongoose.Types.ObjectId | null }): Promise<void> => {
+  const key = `${scope.adminId}|${scope.merchantId}`;
+  const running = summaryInflight.get(key);
+  if (running) return running;
+  const job = (async () => {
+    const meta = (await StockSummaryMetaModel.findOne(scope).lean()) as any;
+    const started = new Date();
+    const replace = async (ids: mongoose.Types.ObjectId[], fresh: boolean) => {
+      for (let i = 0; i < ids.length; i += 2000) {
+        const chunk = ids.slice(i, i + 2000);
+        const rows = await summaryRowsFor(scope, chunk);
+        if (!fresh) await StockSummaryModel.deleteMany({ ...scope, variantId: { $in: chunk } });
+        for (let j = 0; j < rows.length; j += 5000) await StockSummaryModel.collection.insertMany(rows.slice(j, j + 5000), { ordered: false });
+      }
+    };
+    if (!meta) {
+      await StockSummaryModel.deleteMany(scope); // a half-built attempt must not linger
+      const ids = (await VariantModel.find(scope).select("_id").lean()).map((v) => v._id as mongoose.Types.ObjectId);
+      await replace(ids, true);
+    } else {
+      const since = meta.watermark as Date;
+      const [vs, ls, bs, ps] = await Promise.all([
+        VariantModel.find({ ...scope, updatedAt: { $gt: since } }).select("_id").lean(),
+        StockLevelModel.find({ ...scope, updatedAt: { $gt: since } }).select("variantId").lean(),
+        StockBatchModel.find({ ...scope, updatedAt: { $gt: since } }).select("variantId").lean(),
+        ProductModel.find({ ...scope, updatedAt: { $gt: since } }).select("_id").lean(),
+      ]);
+      const ids = new Set<string>([...vs.map((x: any) => String(x._id)), ...ls.map((x: any) => String(x.variantId)), ...bs.map((x: any) => String(x.variantId))]);
+      if (ps.length) {
+        const ofProducts = await VariantModel.find({ ...scope, productId: { $in: ps.map((p: any) => p._id) } }).select("_id").lean();
+        ofProducts.forEach((x: any) => ids.add(String(x._id)));
+      }
+      ids.delete("undefined");
+      ids.delete("null");
+      if (ids.size) await replace([...ids].map((x) => new mongoose.Types.ObjectId(x)), false);
+      // A variant removed outright leaves a stale row: the count check catches it.
+      const [have, want] = await Promise.all([StockSummaryModel.countDocuments({ ...scope, warehouseId: null }), VariantModel.countDocuments(scope)]);
+      if (have !== want) {
+        await StockSummaryMetaModel.deleteOne(scope);
+        await StockSummaryModel.deleteMany(scope);
+        const all = (await VariantModel.find(scope).select("_id").lean()).map((v) => v._id as mongoose.Types.ObjectId);
+        await replace(all, true);
+      }
+    }
+    await StockSummaryMetaModel.updateOne(scope, { $set: { watermark: new Date(started.getTime() - SUMMARY_SAFETY_MS) } }, { upsert: true });
+  })()
+    .catch((e) => console.warn("[stock-summary] refresh failed:", e?.message))
+    .finally(() => summaryInflight.delete(key));
+  summaryInflight.set(key, job);
+  return job;
+};
 
-  const totalCount = light.length;
-  const pageRows = limit === 0 ? light : light.slice(startIndex, startIndex + limit);
+const warmStockSummaries = async (): Promise<void> => {
+  if (process.env.DISABLE_ROLLUPS === "1") return; // kill switch: leave the summaries alone
+  const tenants = await VariantModel.aggregate([{ $group: { _id: { a: "$adminId", m: "$merchantId" } } }]);
+  for (const t of tenants) await refreshStockSummary({ adminId: t._id.a ?? null, merchantId: t._id.m ?? null });
+};
+
+// Adds names, batches, per-warehouse figures and reservations to one page of
+// already-selected stock rows.
+type PageRow = { v: any; totalQty: number; minQty: number; status: StockStatus; value: number };
+const enrichStockPage = async (
+  matchScope: Record<string, unknown>,
+  options: StockViewOptions,
+  pageRows: PageRow[],
+  totalCount: number,
+  summary: StockSummary
+): Promise<{ totalCount: number; result: StockRow[]; summary: StockSummary }> => {
   if (!pageRows.length) return { totalCount, result: [], summary };
-
   const pageIds = pageRows.map((r) => r.v._id);
   const products = await ProductModel.find({ _id: { $in: pageRows.map((r) => r.v.productId).filter(Boolean) } })
     .select("productName productType status")
     .lean();
   const productById = new Map(products.map((p) => [String(p._id), p]));
-  const pageLevels = await StockLevelModel.find({ ...levelMatch, variantId: { $in: pageIds } })
+  const pageLevels = await StockLevelModel.find({ ...matchScope, ...(options.warehouseId ? { warehouseId: new mongoose.Types.ObjectId(options.warehouseId) } : {}), variantId: { $in: pageIds } })
     .populate("warehouseId", "name")
     .lean();
+  const valueByPair = await valueStockLevels(
+    matchScope,
+    pageLevels as any,
+    new Map(pageRows.map((r) => [String(r.v._id), Number(r.v.costPrice) || 0]))
+  );
   const batchCounts = await StockBatchModel.aggregate([
     {
       $match: {
@@ -422,6 +480,171 @@ const getStockView = async (
 
   return { totalCount, result, summary };
 };
+
+// Variant x total qty x per-warehouse breakdown — the Inventory "Stock" read
+// view (§10.2), aggregated from StockLevel (Warehouse's data), joined with
+// Variant/Product for display fields. Takes the same scope `filter` object
+// buildScopeFilter() already produces for every other list endpoint (can be
+// `{}` for a Super Admin viewing everything) — not a strict TenantScope,
+// since "both fields null" must mean "no scope restriction", not "match
+// nothing".
+//
+// Status (in_stock/low_stock/out_of_stock) is derived from totalQty summed
+// across warehouses, which only exists after joining StockLevel — so unlike
+// every other list endpoint, pagination has to happen *after* that join and
+// the status filter are applied, not as a Mongo skip/limit on Variant alone.
+const getStockViewImpl = async (
+  filter: Record<string, unknown>,
+  options: StockViewOptions = {}
+): Promise<{
+  totalCount: number;
+  result: StockRow[];
+  summary: StockSummary;
+}> => {
+  const page = Math.max(1, options.page || 1);
+  const limit = options.limit === 0 ? 0 : Math.max(1, options.limit || 10);
+  const startIndex = (page - 1) * limit;
+  const matchScope = toAggregateFilter(filter);
+
+  const variantMatch: Record<string, unknown> = { ...matchScope };
+  if (options.search && options.search.trim()) {
+    Object.assign(variantMatch, buildSearchCondition(options.search, ["variantName", "sku"]));
+  }
+  if (options.variantId) {
+    if (!mongoose.Types.ObjectId.isValid(options.variantId)) return { totalCount: 0, result: [], summary: emptySummary() };
+    variantMatch._id = new mongoose.Types.ObjectId(options.variantId);
+  }
+  if (options.warehouseId && !mongoose.Types.ObjectId.isValid(options.warehouseId)) {
+    return { totalCount: 0, result: [], summary: emptySummary() };
+  }
+
+  // Fast path: page straight out of stock_summary (kept current by
+  // refreshStockSummary) instead of walking every variant, level and batch.
+  // Per-warehouse views are only served when out-of-stock rows are excluded,
+  // because a warehouse has summary rows just for variants it holds.
+  const wantedStatuses = options.status ? String(options.status).split(",").map((x) => x.trim()) : null;
+  const scopeKeys = "adminId" in matchScope && "merchantId" in matchScope;
+  const fastOk =
+    process.env.DISABLE_ROLLUPS !== "1" &&
+    scopeKeys &&
+    (!options.warehouseId || (wantedStatuses !== null && !wantedStatuses.includes("out_of_stock")));
+  if (fastOk) {
+    const scope = { adminId: (matchScope.adminId ?? null) as any, merchantId: (matchScope.merchantId ?? null) as any };
+    if (!(await StockSummaryMetaModel.exists(scope))) {
+      void refreshStockSummary(scope); // build in the background; this call takes the full pass
+    } else {
+      await refreshStockSummary(scope); // fold in anything changed since (small)
+      if (await StockSummaryMetaModel.exists(scope)) {
+        const q: Record<string, unknown> = { ...scope, warehouseId: options.warehouseId ? new mongoose.Types.ObjectId(options.warehouseId) : null };
+        if (options.variantId) q.variantId = new mongoose.Types.ObjectId(options.variantId);
+        if (options.search && options.search.trim()) Object.assign(q, buildSearchCondition(options.search, ["variantName", "sku"]));
+        const and: Record<string, unknown>[] = [];
+        if (!options.includeInactive) and.push({ $or: [{ inactive: false }, { qty: { $gt: 0 } }] });
+        if (wantedStatuses) and.push({ status: { $in: wantedStatuses } });
+        if (and.length) q.$and = and;
+        const [sumRows, pageDocs] = await Promise.all([
+          StockSummaryModel.aggregate([
+            { $match: q },
+            { $group: { _id: { unit: { $ifNull: ["$unit", null] }, status: "$status" }, n: { $sum: 1 }, qty: { $sum: "$qty" }, value: { $sum: "$value" } } },
+          ]),
+          StockSummaryModel.find(q)
+            .sort({ created: -1, variantId: -1 })
+            .skip(startIndex)
+            .limit(limit === 0 ? 0 : limit)
+            .lean(),
+        ]);
+        const byUom = new Map<string, number>();
+        let totalSkus = 0, totalUnits = 0, lowStockCount = 0, outOfStockCount = 0, totalValue = 0;
+        for (const g of sumRows) {
+          const u = (g._id.unit || "pcs").trim() || "pcs";
+          byUom.set(u, (byUom.get(u) || 0) + (g.qty || 0));
+          totalSkus += g.n;
+          totalUnits += g.qty || 0;
+          totalValue += g.value || 0;
+          if (g._id.status === "low_stock") lowStockCount += g.n;
+          if (g._id.status === "out_of_stock") outOfStockCount += g.n;
+        }
+        const summary: StockSummary = {
+          totalSkus,
+          totalUnits,
+          unitsByUom: [...byUom.entries()].map(([unit, qty]) => ({ unit, qty })).sort((a, b) => b.qty - a.qty),
+          lowStockCount,
+          outOfStockCount,
+          totalValue: round2(totalValue),
+        };
+        const pageRows = pageDocs.map((r: any) => ({
+          v: { _id: r.variantId, productId: r.productId, variantName: r.variantName, sku: r.sku, unit: r.unit, costPrice: r.costPrice },
+          totalQty: r.qty,
+          minQty: r.minQty,
+          status: r.status as StockStatus,
+          value: round2(r.value),
+        }));
+        return enrichStockPage(matchScope, options, pageRows, totalSkus, summary);
+      }
+    }
+  }
+
+  // Light pass over every matching variant: only what status, totals and
+  // value need. Names, batches and reservations are loaded for the page only.
+  const variants = await VariantModel.find(variantMatch)
+    .select("_id productId variantName sku costPrice unit lowStockQty createdAt")
+    .sort({ createdAt: -1 })
+    .lean();
+  if (!variants.length) {
+    return { totalCount: 0, result: [], summary: emptySummary() };
+  }
+  const variantIds = variants.map((v) => v._id);
+
+  const wholeTenant = !(options.search && options.search.trim()) && !options.variantId;
+  const levelMatch: Record<string, unknown> = { ...matchScope, ...(wholeTenant ? {} : { variantId: { $in: variantIds } }) };
+  if (options.warehouseId) levelMatch.warehouseId = new mongoose.Types.ObjectId(options.warehouseId);
+  const levels = await StockLevelModel.find(levelMatch).select("variantId warehouseId qty").lean();
+  const levelsByVariant = new Map<string, typeof levels>();
+  for (const l of levels) {
+    const k = String(l.variantId);
+    if (!levelsByVariant.has(k)) levelsByVariant.set(k, []);
+    levelsByVariant.get(k)!.push(l);
+  }
+  const costByVariant = new Map(variants.map((v) => [String(v._id), Number(v.costPrice) || 0]));
+  const valueByPair = await valueStockLevels(matchScope, levels, costByVariant, wholeTenant);
+  const inactive = new Set((await inactiveProductIds(matchScope)).map(String));
+
+  type Light = { v: (typeof variants)[number]; totalQty: number; minQty: number; status: StockStatus; value: number; inactive: boolean };
+  let light: Light[] = variants.map((v) => {
+    const vl = levelsByVariant.get(String(v._id)) || [];
+    const totalQty = vl.reduce((sum, l) => sum + (l.qty || 0), 0);
+    const minQty = Math.max(0, Number(v.lowStockQty) || 0);
+    const value = round2(vl.reduce((sum, l) => sum + (valueByPair.get(pairKey(l.variantId, l.warehouseId)) || 0), 0));
+    return { v, totalQty, minQty, status: computeStockStatus(totalQty, minQty), value, inactive: inactive.has(String(v.productId)) };
+  });
+
+  if (!options.includeInactive) light = light.filter((r) => !r.inactive || r.totalQty > 0);
+  if (options.status) {
+    const statuses = String(options.status).split(",").map((s) => s.trim());
+    light = light.filter((r) => statuses.includes(r.status));
+  }
+
+  // Filter-aware KPI cards — same search/warehouse/status set as the page.
+  const summary = summarize(light.map((r) => ({ qty: r.totalQty, status: r.status, value: r.value, unit: r.v.unit || null })));
+
+  const totalCount = light.length;
+  const pageRows = limit === 0 ? light : light.slice(startIndex, startIndex + limit);
+  if (!pageRows.length) return { totalCount, result: [], summary };
+
+  return enrichStockPage(matchScope, options, pageRows, totalCount, summary);
+};
+
+// The whole-tenant stock view walks every variant, level and batch (seconds at
+// 100k+ SKUs). Short-lived cache per tenant + filter + page: page flips and the
+// KPI cards reuse one computation; any successful write drops the tenant's
+// cached answers (see app.ts), so a figure never lags behind what was saved.
+const getStockView = async (
+  filter: Record<string, unknown>,
+  options: StockViewOptions = {}
+): ReturnType<typeof getStockViewImpl> =>
+  (options.limit ?? 10) > 200
+    ? getStockViewImpl(filter, options)
+    : getOrSet(buildCacheKey("stock:getStockView", filter, options), 15, () => getStockViewImpl(filter, options));
 
 export interface StockSummary {
   totalSkus: number;
@@ -537,6 +760,7 @@ export {
   hasWarehouseStock,
   getPrimaryWarehouseForVariant,
   getStockView,
+  warmStockSummaries,
   getStockSummary,
   getAdjustmentHistory,
   valueStockLevels,
