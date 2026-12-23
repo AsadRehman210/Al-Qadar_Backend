@@ -342,7 +342,7 @@ const findResetPrincipal = async (email: string): Promise<any | null> => {
 // be used to enumerate registered emails — the OTP is simply never sent for
 // one that doesn't exist. A locked account is rejected here too, not just
 // at the final reset step, so a locked user gets no OTP at all.
-const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => {
+const requestPasswordResetOtp = async (email: string, lang: "en" | "ur" | "ar" = "en"): Promise<SimpleResult> => {
   const account = await findResetPrincipal(email);
   if (!account) {
     return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };
@@ -376,7 +376,7 @@ const requestPasswordResetOtp = async (email: string): Promise<SimpleResult> => 
   // flow succeeded, matching sendOtpEmail's own existing swallow-errors
   // behavior (a delivery failure was never surfaced to the caller before).
   try {
-    await agenda.now('send-otp-email', { email: account.email, code });
+    await agenda.now('send-otp-email', { email: account.email, code, lang });
   } catch (err) {
     console.error('[agenda] failed to schedule send-otp-email:', err);
   }

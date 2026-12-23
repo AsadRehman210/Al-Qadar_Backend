@@ -3,7 +3,7 @@ import { DICTIONARY } from "./dictionary";
 
 // Services keep writing plain English. The portals send `X-Lang: ar|ur` and the
 // finished response is translated here, in one place, on its way out.
-type Lang = "ar" | "ur";
+export type Lang = "ar" | "ur";
 
 const COLUMN: Record<Lang, 1 | 2> = { ur: 1, ar: 2 };
 
@@ -101,9 +101,15 @@ const translateBody = (body: any, lang: Lang) => {
   return out;
 };
 
-export const translateResponses = (req: Request, res: Response, next: NextFunction) => {
+/** The portal's language, or null for English (and for callers that don't say). */
+export const requestLang = (req: Request): Lang | null => {
   const lang = String(req.headers["x-lang"] || "").slice(0, 2).toLowerCase();
-  if (lang === "ar" || lang === "ur") {
+  return lang === "ar" || lang === "ur" ? lang : null;
+};
+
+export const translateResponses = (req: Request, res: Response, next: NextFunction) => {
+  const lang = requestLang(req);
+  if (lang) {
     const json = res.json.bind(res);
     res.json = (body?: any) => json(translateBody(body, lang));
   }

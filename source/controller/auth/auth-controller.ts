@@ -10,6 +10,7 @@ import {
 import { RequestUser } from "../../utility/helper/tenant-scope";
 import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
+import { requestLang } from "../../utility/i18n/translate";
 import * as Enums from "../../utility/helper/constants/enum";
 import { credentialsError } from "../../utility/helper/credentials";
 
@@ -68,7 +69,7 @@ const forgotPassword = async (req: Request, res: Response): Promise<Response> =>
     if (typeof email !== "string") {
       return res.json(error("Invalid input: values must be text.", Enums.ErrorCode.failed));
     }
-    const result = await requestPasswordResetOtp(email);
+    const result = await requestPasswordResetOtp(email, requestLang(req) || "en");
     if (result.errorCode === Enums.ErrorCode.success) {
       return res.json(success(result.message, result.errorCode));
     }

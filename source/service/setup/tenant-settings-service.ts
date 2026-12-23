@@ -12,6 +12,7 @@ const tenantOwnerId = (scope: TenantScope): string | null => scope.merchantId ||
 export const NOTIFICATION_DEFAULTS: Required<INotificationSettings> = {
   emailAlerts: false,
   alertEmail: null,
+  emailLanguage: "en",
   lowStockAlert: true,
   paymentDueAlert: true,
   leaveApproval: true,
@@ -19,6 +20,7 @@ export const NOTIFICATION_DEFAULTS: Required<INotificationSettings> = {
   assetWarranty: true,
   budgetOverrun: true,
 };
+const EMAIL_LANGUAGES = ["en", "ur", "ar"] as const;
 const TOGGLES = ["emailAlerts", "lowStockAlert", "paymentDueAlert", "leaveApproval", "payrollReminder", "assetWarranty", "budgetOverrun"] as const;
 
 export const resolveNotificationSettings = (raw: INotificationSettings | null | undefined): Required<INotificationSettings> => {
@@ -26,6 +28,7 @@ export const resolveNotificationSettings = (raw: INotificationSettings | null | 
   if (!raw) return out;
   for (const k of TOGGLES) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
   out.alertEmail = raw.alertEmail || null;
+  if (raw.emailLanguage && EMAIL_LANGUAGES.includes(raw.emailLanguage)) out.emailLanguage = raw.emailLanguage;
   return out;
 };
 
@@ -128,6 +131,7 @@ const updateSettings = async (
     const given = data.notifications as Record<string, unknown> | null;
     if (!given || typeof given !== "object" || Array.isArray(given)) invalid("Invalid notification settings.");
     if (TOGGLES.some((k) => given![k] !== undefined && typeof given![k] !== "boolean")) invalid("Each alert setting must be on or off.");
+    if (given!.emailLanguage !== undefined && !EMAIL_LANGUAGES.includes(given!.emailLanguage as any)) invalid("Choose a valid email language.");
     const next = resolveNotificationSettings({ ...resolveNotificationSettings(account!.notificationSettings), ...data.notifications });
     const email = String(next.alertEmail || "").trim().toLowerCase();
     if (email && (email.length > 100 || !EMAIL_RE.test(email))) invalid("Enter a valid alert email.");

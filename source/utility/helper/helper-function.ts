@@ -3,6 +3,7 @@ import jwt, { SignOptions } from 'jsonwebtoken';
 import nodemailer from 'nodemailer';
 import { agenda } from '../../config/agenda';
 import { Job } from 'agenda';
+import { EMAIL_TEXT, EmailLang, mailBody } from '../i18n/alerts';
 
 interface MailOptions {
   from: string;
@@ -15,7 +16,8 @@ import * as fs from 'fs';
 // Function to send a password-reset OTP email — same transporter setup as
 // sendEmail's reset-link, but the message is the raw code itself since the
 // reset flow is OTP-based, not link-based.
-const sendOtpEmail = async (email: string, code: string): Promise<void> => {
+const sendOtpEmail = async (email: string, code: string, lang: EmailLang = 'en'): Promise<void> => {
+  const text = EMAIL_TEXT[lang] || EMAIL_TEXT.en;
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -27,8 +29,8 @@ const sendOtpEmail = async (email: string, code: string): Promise<void> => {
   const mailOptions: MailOptions = {
     from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
     to: email,
-    subject: 'Your Password Reset Code',
-    html: `<p>Your password reset code is:</p><h2 style="letter-spacing:4px;">${code}</h2><p>This code expires in 1 minute. If you did not request this, you can safely ignore this email.</p>`,
+    subject: text.otpSubject,
+    html: mailBody(`<p>${text.otpIntro}</p><h2 dir="ltr" style="letter-spacing:4px;">${code}</h2><p>${text.otpNote}</p>`, lang),
   };
 
   try {
@@ -48,9 +50,9 @@ const sendOtpEmail = async (email: string, code: string): Promise<void> => {
 // the "best-effort, fire-and-forget" behavior the direct-await call had.
 const registerEmailJobs = (): void => {
   agenda.define('send-otp-email', async (job: Job) => {
-    const data = job.attrs.data as { email: string; code: string };
+    const data = job.attrs.data as { email: string; code: string; lang?: EmailLang };
     try {
-      await sendOtpEmail(data.email, data.code);
+      await sendOtpEmail(data.email, data.code, data.lang);
     } finally {
       // The code must not stay readable in the job collection once it is sent.
       job.attrs.data = { email: data.email };

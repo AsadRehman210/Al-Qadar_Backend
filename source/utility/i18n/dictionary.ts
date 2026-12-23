@@ -16,6 +16,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["Invalid date. Use the YYYY-MM-DD format.", "تاریخ غلط ہے۔ YYYY-MM-DD استعمال کریں۔", "تاريخ غير صالح. استخدم الصيغة YYYY-MM-DD."],
   ["Add at least one raw material and one output product, each with a warehouse and a quantity greater than zero.", "کم از کم ایک خام مال اور ایک تیار چیز شامل کریں، ہر ایک گودام اور صفر سے زیادہ تعداد کے ساتھ۔", "أضف مادة خام واحدة ومنتجاً ناتجاً واحداً على الأقل، لكل منهما مستودع وكمية أكبر من صفر."],
   ["Installment number must be a number.", "قسط نمبر عدد ہونا چاہیے۔", "يجب أن يكون رقم القسط رقماً."],
+  ["Choose a valid email language.", "درست ای میل زبان منتخب کریں۔", "اختر لغة بريد إلكتروني صالحة."],
   ["Notification not found.", "اطلاع نہیں ملی۔", "الإشعار غير موجود."],
   ["PF deduction must be a number of zero or more.", "PF کٹوتی صفر یا زیادہ عدد ہونی چاہیے۔", "يجب أن يكون خصم الادخار رقماً صفراً أو أكثر."],
   ["Choose a valid payroll month (YYYY-MM) that has already started.", "درست پے رول مہینہ (YYYY-MM) منتخب کریں جو شروع ہو چکا ہو۔", "اختر شهر رواتب صالحاً (YYYY-MM) قد بدأ بالفعل."],

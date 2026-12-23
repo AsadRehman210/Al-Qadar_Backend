@@ -5,6 +5,7 @@ import { auditPlugin } from "../../utility/helper/audit";
 export interface INotificationSettings {
   emailAlerts?: boolean;
   alertEmail?: string | null;
+  emailLanguage?: "en" | "ur" | "ar";
   lowStockAlert?: boolean;
   paymentDueAlert?: boolean;
   leaveApproval?: boolean;
@@ -232,6 +233,7 @@ const accountSchema: Schema<IAccountModel> = new Schema(
         {
           emailAlerts: { type: Boolean, default: false },
           alertEmail: { type: String, default: null },
+          emailLanguage: { type: String, enum: ["en", "ur", "ar"], default: "en" },
           lowStockAlert: { type: Boolean, default: true },
           paymentDueAlert: { type: Boolean, default: true },
           leaveApproval: { type: Boolean, default: true },

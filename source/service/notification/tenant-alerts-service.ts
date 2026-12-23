@@ -15,6 +15,7 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { fiscalYearFor, resolveNotificationSettings } from "../setup/tenant-settings-service";
 import { getBudgetVsActual } from "../finance/budget-service";
+import { EMAIL_TEXT, EmailLang, mailBody, translateNotification } from "../../utility/i18n/alerts";
 
 // Daily tenant alerts (Settings → Notifications). For every tenant whose
 // setup is complete, each enabled alert type that currently has something to
@@ -200,22 +201,30 @@ const budgetOverrun = async (scope: TenantScope, now: Date, startMonth: number):
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 
-const sendDigest = async (to: string, company: string, drafts: AlertDraft[], date: string): Promise<boolean> => {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return false;
+/** The digest's subject and HTML in the language chosen under Settings → Notifications. */
+const buildDigest = (company: string, drafts: AlertDraft[], date: string, lang: EmailLang): { subject: string; html: string } => {
+  const text = EMAIL_TEXT[lang];
+  const shown = lang === "en" ? drafts : drafts.map((d) => translateNotification(d, lang));
   const html =
-    `<h2 style="margin:0 0 4px">${escapeHtml(company)} — daily alerts</h2><p style="color:#64748b;margin:0 0 16px">${date}</p>` +
-    drafts
+    `<h2 style="margin:0 0 4px">${escapeHtml(company)} — ${text.dailyAlerts}</h2><p style="color:#64748b;margin:0 0 16px">${date}</p>` +
+    shown
       .map(
         (d) =>
           `<h3 style="margin:16px 0 4px">${escapeHtml(d.title)}</h3><p style="margin:0 0 6px">${escapeHtml(d.message)}</p>` +
           `<ul>${d.lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>` +
-          (d.count > d.lines.length ? `<p style="color:#64748b">…and ${d.count - d.lines.length} more in the portal.</p>` : "")
+          (d.count > d.lines.length ? `<p style="color:#64748b">${text.more(d.count - d.lines.length)}</p>` : "")
       )
       .join("") +
-    `<p style="color:#94a3b8;font-size:12px;margin-top:24px">Change these alerts in Settings → Notifications.</p>`;
+    `<p style="color:#94a3b8;font-size:12px;margin-top:24px">${text.footer}</p>`;
+  return { subject: text.subject(company, drafts.length, date), html: mailBody(html, lang) };
+};
+
+const sendDigest = async (to: string, company: string, drafts: AlertDraft[], date: string, lang: EmailLang): Promise<boolean> => {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return false;
+  const { subject, html } = buildDigest(company, drafts, date, lang);
   try {
     const transporter = nodemailer.createTransport({ service: "gmail", auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
-    await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER || "", to, subject: `${company}: ${drafts.length} alert(s) for ${date}`, html });
+    await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER || "", to, subject, html });
     return true;
   } catch (err) {
     console.error("[alerts] digest email failed:", (err as Error)?.message);
@@ -268,7 +277,7 @@ const runAlertsForTenant = async (scope: TenantScope, now: Date = new Date()): P
 
   let email: TenantAlertsResult["email"] = "skipped";
   if (created.length && s.emailAlerts && s.alertEmail) {
-    email = (await sendDigest(s.alertEmail, owner.companyName || owner.name || "Your company", created.map((c) => c.draft), date)) ? "sent" : "failed";
+    email = (await sendDigest(s.alertEmail, owner.companyName || owner.name || "Your company", created.map((c) => c.draft), date, s.emailLanguage)) ? "sent" : "failed";
   }
   if (created.length) {
     await NotificationModel.updateMany({ _id: { $in: created.map((c) => c.id) } }, { $set: { emailStatus: email } });
@@ -291,4 +300,4 @@ const runAlertsForAllTenants = async (now: Date = new Date()): Promise<void> => 
   }
 };
 
-export { runAlertsForTenant, runAlertsForAllTenants };
+export { runAlertsForTenant, runAlertsForAllTenants, buildDigest };
