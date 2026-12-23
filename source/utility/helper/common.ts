@@ -174,6 +174,12 @@ const classifyException = (raw: unknown): { code: ErrorCode; message: string; de
   if (text.startsWith("NOTFOUND:")) {
     return { code: ErrorCode.not_exist, message: text.slice("NOTFOUND:".length), detail: text.slice("NOTFOUND:".length) };
   }
+  // The database went away while this request was running. The change may or may
+  // not have been committed, and the driver's text names the server address.
+  if (/ECONNREFUSED|ECONNRESET|buffering timed out|Server selection timed out|connection .*(closed|interrupted)|pool .*(closed|cleared)/i.test(text)) {
+    const lost = "The database connection was lost. Check whether your change was saved before trying again.";
+    return { code: ErrorCode.exception, message: lost, detail: lost };
+  }
   if (/Cast to ObjectId failed/i.test(text)) {
     const p = text.match(/at path "([^"]+)"/)?.[1];
     const label = p && p !== "_id" ? ` for ${humanizeField(p)}` : "";

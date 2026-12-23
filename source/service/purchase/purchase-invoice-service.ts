@@ -1,7 +1,7 @@
 import { splitOpenInvoices, registerOpenKind } from "../../utility/helper/open-balances";
 
 import { BusinessExpenseModel } from "../../model/finance/business-expense-model";
-import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
+import { assertActiveWarehouses, assertActiveVariants, assertActiveParty } from "../warehouse/active-guard";
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
@@ -244,6 +244,7 @@ const create = async (
   createdBy: string
 ): Promise<PurchaseInvoiceResult> => {
   await validatePurchaseInput(data, scope, true);
+  await assertActiveParty(SupplierModel, data.supplierId, scope, "Supplier");
   // A new invoice may start at any pre-receipt stage. "Received" is the event
   // that brings in stock and posts the payable, so it is applied through
   // updateStatus below instead of being stored as a bare label.
@@ -701,6 +702,9 @@ const update = async (
     merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
   };
   await validatePurchaseInput(data, scope, false);
+  if (data.supplierId !== undefined && String(data.supplierId) !== String(invoice.supplierId)) {
+    await assertActiveParty(SupplierModel, data.supplierId, scope, "Supplier");
+  }
   if (invoice.status === "Cancelled" && data.products !== undefined) {
     invalid("This purchase invoice is cancelled — its items can't change.");
   }
@@ -797,6 +801,9 @@ const updateStatus = async (
   // Cancelled is final; money paid on it comes back through addRefund.
   if (invoice.status === "Cancelled" && status !== "Cancelled") {
     return { errorCode: "invalid_status", result: null };
+  }
+  if (status === "Draft" && (invoice.paymentHistory || []).length) {
+    invalid("This purchase invoice already has a payment, so it can't go back to draft.");
   }
 
   const scope: TenantScope = {
@@ -915,6 +922,9 @@ const addPayment = async (
 
   if (invoice.status === "Cancelled") {
     invalid("This purchase invoice is cancelled — no payment can be recorded against it.");
+  }
+  if ((invoice.status || "Draft") === "Draft") {
+    invalid("This purchase invoice is still a draft. Move it to Ordered or later before recording a payment.");
   }
   assertNotBeforeInvoice(data.date, invoice, "Payment date");
   const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);

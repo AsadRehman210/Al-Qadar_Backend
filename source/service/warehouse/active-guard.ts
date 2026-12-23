@@ -48,3 +48,17 @@ export const assertActiveVariants = async (scope: TenantScope, variantIds: unkno
     invalid(`Product "${names}" is inactive. Activate it first to use it in a stock movement.`);
   }
 };
+
+/** No new sales or purchases with an Inactive customer or supplier. */
+export const assertActiveParty = async (
+  Model: { findOne: (q: any) => any },
+  id: unknown,
+  scope: TenantScope,
+  label: "Customer" | "Supplier"
+): Promise<void> => {
+  if (!id) return;
+  const party = await Model.findOne({ _id: id, adminId: scope.adminId, merchantId: scope.merchantId, status: { $nin: ["Active", null] } })
+    .select("name")
+    .lean();
+  if (party) invalid(`${label} "${party.name}" is inactive. Activate it first or pick another ${label.toLowerCase()}.`);
+};

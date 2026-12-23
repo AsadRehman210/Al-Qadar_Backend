@@ -1,7 +1,7 @@
 import { splitOpenInvoices, registerOpenKind } from "../../utility/helper/open-balances";
 
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
-import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
+import { assertActiveWarehouses, assertActiveVariants, assertActiveParty } from "../warehouse/active-guard";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
@@ -439,6 +439,7 @@ const create = async (
   createdBy: string
 ): Promise<SaleInvoiceResult> => {
   await validateSaleInput(data, scope, true);
+  await assertActiveParty(CustomerModel, data.customerId, scope, "Customer");
   // A quotation converts once: claim it atomically before the invoice is
   // created, so a second conversion of the same quotation is refused (QA M10).
   let claimedQuotation: string | null = null;
@@ -1052,6 +1053,9 @@ const update = async (
     merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
   };
   await validateSaleInput(data, scope, false);
+  if (data.customerId !== undefined && String(data.customerId) !== String(invoice.customerId)) {
+    await assertActiveParty(CustomerModel, data.customerId, scope, "Customer");
+  }
 
   // Moving the invoice to another customer moves the debt with it — only
   // allowed while nothing has been delivered, paid or credited against it.

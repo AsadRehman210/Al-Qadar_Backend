@@ -1,5 +1,5 @@
 import { getTenantCurrency } from "../account/account-service";
-import { assertActiveWarehouses, assertActiveVariants } from "../warehouse/active-guard";
+import { assertActiveWarehouses, assertActiveVariants, assertActiveParty } from "../warehouse/active-guard";
 import { transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import { assertInTenant, assertAllInTenant, validateLines, notInPast, percent } from "../../utility/helper/input-guard";
@@ -141,6 +141,7 @@ const create = async (
   createdBy: string
 ): Promise<QuotationResult> => {
   await validateQuoteInput(data, scope, true);
+  await assertActiveParty(CustomerModel, data.customerId, scope, "Customer");
   const quoteNumber = await generateQuoteNo(scope);
   const lines = await buildLines(data.lines, data.taxPercent || 0);
   const { subtotal, taxAmount, total } = computeTotals(lines);
@@ -208,7 +209,11 @@ const update = async (
   if (quotation.status !== "Draft") {
     return { errorCode: "invalid_status", result: null };
   }
-  await validateQuoteInput(data, { adminId: quotation.adminId ? String(quotation.adminId) : null, merchantId: quotation.merchantId ? String(quotation.merchantId) : null } as TenantScope, false);
+  const scope = { adminId: quotation.adminId ? String(quotation.adminId) : null, merchantId: quotation.merchantId ? String(quotation.merchantId) : null } as TenantScope;
+  await validateQuoteInput(data, scope, false);
+  if (data.customerId !== undefined && String(data.customerId) !== String(quotation.customerId)) {
+    await assertActiveParty(CustomerModel, data.customerId, scope, "Customer");
+  }
 
   if (data.customerId !== undefined) quotation.customerId = data.customerId as any;
   if (data.validUntil !== undefined) quotation.validUntil = formatDateOnly(data.validUntil);
