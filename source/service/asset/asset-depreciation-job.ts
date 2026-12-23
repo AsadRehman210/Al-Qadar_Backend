@@ -104,7 +104,7 @@ const depreciateOne = async (asset: any, yearMonth: string): Promise<"posted" | 
       $or: [{ lastDepreciationMonth: { $ne: yearMonth } }, { lastDepreciationMonth: null }],
     },
     { $set: { lastDepreciationMonth: yearMonth } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!claimed) return "skipped";
 

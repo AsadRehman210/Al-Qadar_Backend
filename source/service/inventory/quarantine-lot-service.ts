@@ -163,7 +163,7 @@ const consume = async (
   const lot = await QuarantineLotModel.findOneAndUpdate(
     { _id: lotId, ...filter, status: { $ne: "Disposed" }, remainingQty: { $gte: take } },
     { $inc: { remainingQty: -take }, $set: { productionOrderId } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!lot) {
     const exists = await QuarantineLotModel.exists({ _id: lotId, ...filter });
@@ -223,7 +223,7 @@ const dispose = async (
       $set: { remainingQty: 0, status: "Disposed", disposalReason: reason, disposedAt: new Date(), disposedBy: actor },
       $inc: { disposedQty: left },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!lot) return { errorCode: "insufficient", result: null };
   await populateAll(lot);

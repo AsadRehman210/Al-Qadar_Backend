@@ -111,15 +111,15 @@ const creditAccount = async (
   employerContribution: number
 ): Promise<IPFAccountModel | null> =>
   PFAccountModel.findOneAndUpdate(
-    { _id: accountId },
+    { _id: accountId } as any,
     {
       $inc: {
         currentBalance: round2(employeeContribution + employerContribution),
         totalEmployeeContrib: employeeContribution,
         totalEmployerContrib: employerContribution,
       },
-    },
-    { new: true }
+    } as any,
+    { returnDocument: "after" }
   );
 
 const postContribution = async (
@@ -359,7 +359,7 @@ const applyExitPayout = async (
       $inc: { currentBalance: -preview.balance, totalWithdrawn: preview.vestedPayout, totalInterest: interest },
       $set: { status: "Inactive" },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!account) return { ok: false, revert: noop };
 
@@ -655,7 +655,7 @@ const markWithdrawalPaid = async (
   const account = await PFAccountModel.findOneAndUpdate(
     { ...accountQuery, currentBalance: { $gte: amount } },
     { $inc: { currentBalance: -amount, totalWithdrawn: amount } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!account) {
     await releaseTransition(PFWithdrawalModel, withdrawal._id, { status: "Approved", paidOn: null });

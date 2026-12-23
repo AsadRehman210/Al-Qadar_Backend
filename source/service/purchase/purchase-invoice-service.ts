@@ -228,7 +228,7 @@ const validatePurchaseInput = async (data: Partial<CreatePurchaseInvoiceInput>, 
 const fillUnitsFromVariant = async (lines: { variantId?: unknown; unit?: string }[]) => {
   const missing = lines.filter((l) => !l.unit);
   if (!missing.length) return;
-  const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } }).select("unit").lean();
+  const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } } as any).select("unit").lean();
   const unitOf = new Map(vs.map((v: any) => [String(v._id), v.unit]));
   for (const l of missing) l.unit = unitOf.get(String(l.variantId)) || undefined;
 };
@@ -281,7 +281,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
   if (requestedStatus === "Received") {
     return updateStatus(String(invoice._id), "Received", { adminId: scope.adminId, merchantId: scope.merchantId }, createdBy);
   }
@@ -442,7 +442,7 @@ const getRecoverableTaxReport = async (
       .lean();
     if (assets.length) {
       // Dated by their posting journal — that is when VAT Receivable moved.
-      const journals = await JournalEntryModel.find({ _id: { $in: assets.map((a) => a.journalEntryId) } })
+      const journals = await JournalEntryModel.find({ _id: { $in: assets.map((a) => a.journalEntryId) } } as any)
         .select("date")
         .lean();
       const journalDate = new Map(journals.map((j) => [String(j._id), j.date]));
@@ -541,10 +541,10 @@ const getPayables = async (
           { ...query, _id: { $in: split.creditedIds } },
           { _id: { $in: split.aTopIds } },
         ],
-      })
+      } as any)
         .select("-products")
         .lean()
-    : await PurchaseInvoiceModel.find(query).select("-products").sort({ date: -1 }).lean();
+    : await PurchaseInvoiceModel.find(query as any).select("-products").sort({ date: -1 }).lean();
   const aIds = new Set(split ? split.aTopIds : []);
 
   const mapped = mapDbListToDtoList(data);

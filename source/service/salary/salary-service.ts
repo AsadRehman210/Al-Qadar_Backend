@@ -177,7 +177,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   // A hired-from-recruitment employee is fully set up once they have a salary.
   await EmployeeModel.updateOne({ _id: data.employeeId, setupPending: true }, { $set: { setupPending: false } });
@@ -240,7 +240,7 @@ const update = async (
   const updated = await SalaryModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: { ...data, ...paymentDate, gross_salary, net_salary } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {
@@ -315,7 +315,7 @@ export const getSalaryForMonth = async (
     adminId: tenant.adminId,
     merchantId: tenant.merchantId,
     effective_from: { $lt: new Date(monthEnd) },
-  })
+  } as any)
     .sort({ effective_from: 1, _id: 1 })
     .lean();
 

@@ -93,7 +93,7 @@ const resolveProductTypeFilter = async (
   productType: string | undefined
 ): Promise<Record<string, unknown>> => {
   if (!productType) return {};
-  const products = await ProductModel.find({ ...filter, productType }).select("_id").lean();
+  const products = await ProductModel.find({ ...filter, productType } as any).select("_id").lean();
   return { productId: { $in: products.map((p) => p._id) } };
 };
 
@@ -223,7 +223,7 @@ const update = async (
   const updated = await VariantModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).populate(POPULATE_FIELD, POPULATE_SELECT).lean();
 
   if (!updated) {

@@ -105,7 +105,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(designation) };
 };
@@ -190,7 +190,7 @@ const update = async (
   const updated = await DesignationModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {

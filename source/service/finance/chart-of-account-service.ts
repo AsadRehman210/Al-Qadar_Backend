@@ -166,12 +166,12 @@ const getAll = async (
       : {}),
   };
 
-  const data = await ChartOfAccountModel.find(query)
+  const data = await ChartOfAccountModel.find(query as any)
     .skip(startIndex)
     .limit(limit)
     .sort({ code: 1 })
     .lean();
-  const count = await ChartOfAccountModel.countDocuments(query);
+  const count = await ChartOfAccountModel.countDocuments(query as any);
 
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
@@ -214,7 +214,7 @@ const update = async (
   const updated = await ChartOfAccountModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {

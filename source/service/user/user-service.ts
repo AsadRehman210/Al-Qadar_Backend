@@ -237,7 +237,7 @@ const update = async (
   }
 
   const updated = await userModel
-    .findOneAndUpdate({ _id: id, ...filter, ...NOT_DELETED }, { $set: payload }, { new: true })
+    .findOneAndUpdate({ _id: id, ...filter, ...NOT_DELETED }, { $set: payload }, { returnDocument: "after" })
     .populate(ROLE_POPULATE)
     .lean();
   if (!updated) return { errorCode: "not_found", result: null };
@@ -255,7 +255,7 @@ const setStatus = async (
     .findOneAndUpdate(
       { _id: id, ...filter, ...NOT_DELETED },
       { $set: { status, action_type: ActivityFlag.edit, ...(status === "active" ? { lock_until: null, failed_attempts: 0 } : {}) } },
-      { new: true }
+      { returnDocument: "after" }
     )
     .populate(ROLE_POPULATE)
     .lean();
@@ -271,7 +271,7 @@ const deleteByID = async (
   const deleted = await userModel.findOneAndUpdate(
     { _id: id, ...filter, ...NOT_DELETED },
     { $set: { action_type: ActivityFlag.delete } },
-    { new: true, select: "_id" }
+    { returnDocument: "after", select: "_id" }
   ).lean();
   return { errorCode: deleted ? "success" : "not_found" };
 };

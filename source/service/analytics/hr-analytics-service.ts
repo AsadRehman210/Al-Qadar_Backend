@@ -110,7 +110,7 @@ const getOverviewImpl = async (filter: Record<string, unknown>, options: HrOverv
   const due = roster.filter((r) => r.working);
 
   const departmentIds = employed.map((e) => e.departmentId).filter(Boolean);
-  const departments = await DepartmentModel.find({ _id: { $in: departmentIds } }, { name: 1 }).lean();
+  const departments = await DepartmentModel.find({ _id: { $in: departmentIds } } as any, { name: 1 }).lean();
   const departmentNameById = new Map(departments.map((x) => [String(x._id), x.name || "—"]));
 
   return {
@@ -294,7 +294,7 @@ const getOrgChartImpl = async (
   // Current staff only — people who left no longer sit in the chart (their
   // team was moved up to their manager when they went).
   const base = { ...filter, isDeleted: { $ne: true }, status: { $in: ["active", "probation"] } };
-  const employees = await EmployeeModel.find(base, {
+  const employees = await EmployeeModel.find(base as any, {
     first_name: 1,
     last_name: 1,
     status: 1,

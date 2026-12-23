@@ -117,16 +117,16 @@ const create = async (
   const eligibleStatus = { $in: ["active", "probation"] };
   let employeeIds: mongoose.Types.ObjectId[] = [];
   if (data.target === "all") {
-    const emps = await EmployeeModel.find({ ...inTenant(scope), status: eligibleStatus }, { _id: 1 }).lean();
+    const emps = await EmployeeModel.find({ ...inTenant(scope), status: eligibleStatus } as any, { _id: 1 }).lean();
     employeeIds = emps.map((e) => e._id as mongoose.Types.ObjectId);
   } else if (data.target === "department" && data.departmentId) {
     const emps = await EmployeeModel.find(
-      { ...inTenant(scope), status: eligibleStatus, departmentId: data.departmentId },
+      { ...inTenant(scope), status: eligibleStatus, departmentId: data.departmentId } as any,
       { _id: 1 }
     ).lean();
     employeeIds = emps.map((e) => e._id as mongoose.Types.ObjectId);
   } else if (data.target === "individual" && data.employeeId) {
-    const emps = await EmployeeModel.find({ ...inTenant(scope), status: eligibleStatus, _id: data.employeeId }, { _id: 1 }).lean();
+    const emps = await EmployeeModel.find({ ...inTenant(scope), status: eligibleStatus, _id: data.employeeId } as any, { _id: 1 }).lean();
     employeeIds = emps.map((e) => e._id as mongoose.Types.ObjectId);
   } else if (data.target === "custom" && data.customEmployeeIds?.length) {
     // Re-queried against the tenant (not trusted verbatim from the request
@@ -136,7 +136,7 @@ const create = async (
     // employeeId got persisted into payment.employees[] as if it were real,
     // silently inflating totalAmount with a phantom line.
     const emps = await EmployeeModel.find(
-      { ...inTenant(scope), status: eligibleStatus, _id: { $in: data.customEmployeeIds } },
+      { ...inTenant(scope), status: eligibleStatus, _id: { $in: data.customEmployeeIds } } as any,
       { _id: 1 }
     ).lean();
     employeeIds = emps.map((e) => e._id as mongoose.Types.ObjectId);

@@ -176,7 +176,7 @@ const priceFromInvoice = async (
     warehouseId: invoice.warehouseId,
     sourceType: "Purchase Invoice",
     sourceRef: invoice.invoiceNumber,
-  })
+  } as any)
     .select("_id variantId")
     .lean();
   return input.map((line) => {

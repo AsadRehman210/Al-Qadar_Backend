@@ -33,7 +33,7 @@ const nameTaken = async (name: string, scope: { adminId: unknown; merchantId: un
       isDeleted: { $ne: true },
       name: new RegExp(`^${escapeRx(name.trim())}$`, "i"),
       ...(excludeId ? { _id: { $ne: excludeId } } : {}),
-    })
+    } as any)
   );
 
 /** Days, carry-forward, notice and max-at-once are non-negative; carry-forward can't exceed the yearly days. */
@@ -66,7 +66,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
   return { errorCode: "success", result: mapDbToDto(leaveType) };
 };
 
@@ -123,7 +123,7 @@ const update = async (
         "maxDaysAtOnce", "applicableGender", "status",
       ] as const),
     },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };
   return { errorCode: "success", result: mapDbToDto(updated) };
@@ -133,7 +133,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const result = await LeaveTypeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   return Boolean(result);
 };

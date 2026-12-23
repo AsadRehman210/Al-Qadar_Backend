@@ -115,7 +115,7 @@ const match = async (
   const updated = await BankStatementLineModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: { matched: true, matchedLedgerLineId: ledgerLineId } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) {
     return { errorCode: "not_found", result: null };
@@ -127,7 +127,7 @@ const unmatch = async (id: string, filter: Record<string, unknown>): Promise<Ban
   const updated = await BankStatementLineModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: { matched: false, matchedLedgerLineId: null } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) {
     return { errorCode: "not_found", result: null };

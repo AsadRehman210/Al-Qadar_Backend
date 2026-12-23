@@ -94,7 +94,7 @@ const updateProfile = async (scope: TenantScope, data: CompanyProfileInput): Pro
     invalid("Currency is locked for this account and cannot be changed.");
   }
   const set = cleanProfile(data);
-  const updated = await AccountModel.findByIdAndUpdate(tenantOwnerId(scope), { $set: set }, { new: true }).lean();
+  const updated = await AccountModel.findByIdAndUpdate(tenantOwnerId(scope), { $set: set }, { returnDocument: "after" }).lean();
   if (!updated) notFound("Account not found.");
   return toProfileDto(updated);
 };

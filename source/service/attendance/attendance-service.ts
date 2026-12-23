@@ -75,7 +75,7 @@ const payrollLocked = async (employeeId: unknown, date: Date, scope: { adminId?:
       month: toCalendarDate(date).toISOString().slice(0, 7),
       status: { $in: LOCKING_RUN_STATUSES },
       "employees.employeeId": employeeId,
-    })
+    } as any)
   );
 
 const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
@@ -283,7 +283,7 @@ const markAttendance = async (
         createdBy,
       },
     },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   ).lean();
 
   if (!updated) {
@@ -537,7 +537,7 @@ const update = async (
         earlyLeaveMinutes: computed.earlyLeaveMinutes,
       },
     },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {
@@ -564,7 +564,7 @@ const deleteByID = async (
   const result = await AttendanceModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   return result ? "success" : "not_found";
 };

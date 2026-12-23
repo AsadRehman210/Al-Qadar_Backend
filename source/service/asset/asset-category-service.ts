@@ -117,7 +117,7 @@ const update = async (
     updatePayload.defaultUsefulLifeYears = usefulLife > 0 ? usefulLife : 5;
   }
 
-  const updated = await AssetCategoryModel.findOneAndUpdate({ _id: id, ...filter }, { $set: updatePayload }, { new: true }).lean();
+  const updated = await AssetCategoryModel.findOneAndUpdate({ _id: id, ...filter }, { $set: updatePayload }, { returnDocument: "after" }).lean();
   return { errorCode: "success", result: updated ? mapDbToDto(updated) : null };
 };
 

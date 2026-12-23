@@ -168,7 +168,7 @@ const initiateExit = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: await toDto(exit) };
 };

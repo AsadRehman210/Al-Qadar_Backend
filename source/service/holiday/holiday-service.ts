@@ -48,7 +48,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(holiday) };
 };
@@ -115,7 +115,7 @@ const update = async (
   const updated = await HolidayModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) return { errorCode: "not_found", result: null };
@@ -126,7 +126,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const result = await HolidayModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   return Boolean(result);
 };

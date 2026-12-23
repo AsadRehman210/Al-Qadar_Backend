@@ -430,7 +430,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(employee) };
 };
@@ -567,7 +567,7 @@ const update = async (
   const updated = await EmployeeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: updateData },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {
@@ -612,7 +612,7 @@ const deleteByID = async (
   const result = await EmployeeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   if (!result) return { errorCode: "not_found" };
   await reassignReports(String(employee._id), employee.managerEmployeeId ? String(employee.managerEmployeeId) : null, tenant);
@@ -626,12 +626,12 @@ const reassignReports = async (
   tenant: { adminId?: unknown; merchantId?: unknown }
 ): Promise<void> => {
   await EmployeeModel.updateMany(
-    { managerEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId },
-    { $set: { managerEmployeeId: newManagerId } }
+    { managerEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId } as any,
+    { $set: { managerEmployeeId: newManagerId } } as any
   );
   await DepartmentModel.updateMany(
-    { hodEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId },
-    { $set: { hodEmployeeId: null } }
+    { hodEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId } as any,
+    { $set: { hodEmployeeId: null } } as any
   );
 };
 
@@ -643,7 +643,7 @@ const confirmProbation = async (id: string, filter: Record<string, unknown>, act
   const updated = await EmployeeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true }, status: "probation" },
     { $set: { status: "active", confirmedOn: new Date(), confirmedBy: new mongoose.Types.ObjectId(actorId) } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) {
     const exists = await EmployeeModel.exists({ _id: id, ...filter, isDeleted: { $ne: true } });

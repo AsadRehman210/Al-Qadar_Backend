@@ -173,6 +173,7 @@ const normalizeRows = (rows: OpeningStockRowInput[]): { normalized: NormalizedRo
     if (!sku) rowErrors.push("sku is required.");
     if (!warehouseCode) rowErrors.push("warehouseCode is required.");
     if (!Number.isFinite(qty) || qty <= 0) rowErrors.push("qty must be a number greater than zero.");
+    else if (Math.abs(Math.round(qty * 1000) - qty * 1000) > 1e-6) rowErrors.push("qty can have at most 3 decimal places.");
     if (!Number.isFinite(unitCost) || unitCost < 0) rowErrors.push("unitCost must be a number zero or greater.");
     if (expiryRaw !== "" && expiryRaw !== null && expiryRaw !== undefined && expiryDate === "") {
       rowErrors.push("expiryDate is not a valid date.");

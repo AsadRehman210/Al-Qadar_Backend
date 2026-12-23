@@ -23,7 +23,7 @@ export const getTenantBooks = async (
   // Platform books (no admin/merchant) belong to the Super Admin account.
   const owner = ownerId
     ? await AccountModel.findById(ownerId).select("timezone booksLockedUntil fiscalYearStartMonth").lean()
-    : await AccountModel.findOne({ role: "super_admin" }).select("timezone booksLockedUntil fiscalYearStartMonth").lean();
+    : await AccountModel.findOne({ role: "super_admin" } as any).select("timezone booksLockedUntil fiscalYearStartMonth").lean();
   const tz = owner?.timezone && isValidTimezone(owner.timezone) ? owner.timezone : DEFAULT_TIMEZONE;
   return {
     timezone: tz,

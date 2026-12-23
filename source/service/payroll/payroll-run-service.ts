@@ -89,7 +89,7 @@ interface RunResult {
 const negativeNetNames = async (lines: IPayrollLine[]): Promise<string[]> => {
   const bad = lines.filter((l) => (l.netPay || 0) < 0);
   if (!bad.length) return [];
-  const emps = await EmployeeModel.find({ _id: { $in: bad.map((l) => l.employeeId) } })
+  const emps = await EmployeeModel.find({ _id: { $in: bad.map((l) => l.employeeId) } } as any)
     .select("first_name last_name employeeCode")
     .lean();
   return emps.map((e) => `${e.first_name || ""} ${e.last_name || ""} (${e.employeeCode || ""})`.trim());
@@ -169,7 +169,7 @@ const employeesRelyingOnRun = async (run: IPayrollRunModel): Promise<boolean> =>
     merchantId: run.merchantId,
     isDeleted: { $ne: true },
     status: "Completed",
-  })
+  } as any)
     .select("lastWorkingDay settlement.pendingSalaryDays")
     .lean();
   return exits.some(
@@ -226,7 +226,7 @@ const countAbsence = async (
 ): Promise<AbsenceCount> => {
   const out: AbsenceCount = { absentDays: 0, unpaidLeaveDays: 0, halfDays: 0, deductionFactor: 0 };
   if (from > until) return out;
-  const records = await AttendanceModel.find({ employeeId, ...inTenant(scope), date: { $gte: from, $lte: until } }).lean();
+  const records = await AttendanceModel.find({ employeeId, ...inTenant(scope), date: { $gte: from, $lte: until } } as any).lean();
   const byDay = new Map(records.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
   const holidays = await loadHolidayKeys(scope, from, until);
   for (const day of eachDay(from, until)) {
@@ -817,7 +817,7 @@ const reverse = async (
     adminId: before.adminId,
     merchantId: before.merchantId,
     employeeId: { $in: (before.employees || []).map((l) => l.employeeId) },
-  }).lean();
+  } as any).lean();
   const runInterest = await interestCreditsOfRun(String(before._id));
   const takeBack = new Map<string, number>();
   for (const row of pfRows) takeBack.set(String(row.employeeId), (row.totalContribution || 0));
@@ -951,7 +951,7 @@ const enrichLines = async (lines: payrollLineDto[], scope: TenantScope): Promise
   const deptName = new Map(departments.map((d) => [String(d._id), d.name || null]));
   const missingBank = lines.filter((l) => !l.bankAccountNo).map((l) => l.employeeId);
   const salaries = missingBank.length
-    ? await SalaryModel.find({ employeeId: { $in: missingBank }, ...inTenant(scope) })
+    ? await SalaryModel.find({ employeeId: { $in: missingBank }, ...inTenant(scope) } as any)
         .sort({ effective_from: -1, _id: -1 })
         .select("employeeId bank_name branch_name account_no")
         .lean()
@@ -990,7 +990,7 @@ const getByEmployee = async (
     // Reversed runs are undone (the month is usually run again) — listing
     // them showed the same month twice.
     status: { $in: REAL_RUN_STATUSES },
-  }).sort({ month: -1 }).lean();
+  } as any).sort({ month: -1 }).lean();
 
   const history: payrollEmployeeHistoryDto[] = [];
   for (const run of runs) {

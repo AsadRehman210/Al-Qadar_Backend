@@ -14,7 +14,7 @@ const getTenantCurrency = async (scope: TenantScope): Promise<string> => {
   // in the Super Admin account's currency.
   const owner = ownerId
     ? await AccountModel.findById(ownerId).select("currency").lean()
-    : await AccountModel.findOne({ role: "super_admin" }).select("currency").lean();
+    : await AccountModel.findOne({ role: "super_admin" } as any).select("currency").lean();
   return owner?.currency || DEFAULT_CURRENCY;
 };
 

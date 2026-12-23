@@ -186,7 +186,7 @@ const update = async (
   const updated = await BankAccountModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).populate("chartAccountId", "code").lean();
 
   if (!updated) {

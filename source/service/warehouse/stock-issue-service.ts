@@ -234,7 +234,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   let issuedValue = 0;
   for (const item of data.items) {

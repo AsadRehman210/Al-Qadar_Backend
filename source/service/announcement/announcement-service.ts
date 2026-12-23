@@ -29,7 +29,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return mapDbToDto(announcement);
 };
@@ -62,7 +62,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const result = await AnnouncementModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   return Boolean(result);
 };

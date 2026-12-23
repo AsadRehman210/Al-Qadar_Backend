@@ -84,7 +84,7 @@ const adjustStock = async (
   // each other (read-modify-write lost one of the movements).
   const upsertOnce = async (update: Record<string, unknown>, returnNew: boolean) => {
     const run = () =>
-      StockLevelModel.findOneAndUpdate(key, update, { upsert: true, new: returnNew, setDefaultsOnInsert: false });
+      StockLevelModel.findOneAndUpdate(key, update, { upsert: true, returnDocument: returnNew ? "after" : "before", setDefaultsOnInsert: false });
     try {
       return await run();
     } catch (err: any) {
@@ -108,7 +108,7 @@ const adjustStock = async (
     const doc = await StockLevelModel.findOneAndUpdate(
       { ...key, qty: { $gte: amount - 1e-6 } },
       { $inc: { qty: -amount } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!doc) {
       const current = await StockLevelModel.findOne(key).select("qty").lean();

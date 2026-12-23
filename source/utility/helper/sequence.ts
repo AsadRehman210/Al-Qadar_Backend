@@ -52,7 +52,7 @@ export const nextCode = async ({ model, field, prefix, pad, scope }: NextCodeOpt
   }
 
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    const counter = await CounterModel.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { new: true }).session(null).lean();
+    const counter = await CounterModel.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { returnDocument: "after" }).session(null).lean();
     const code = `${prefix}${String(counter!.seq).padStart(pad, "0")}`;
     const taken = await model.exists({ ...tenantFilter, [field]: code });
     if (!taken) return code;

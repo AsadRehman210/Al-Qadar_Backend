@@ -173,7 +173,7 @@ const isDuplicate = async (
       adminId: tenant.adminId,
       merchantId: tenant.merchantId,
       isDeleted: { $ne: true },
-    })
+    } as any)
   );
 
 // Appraisals store the department as a name; when the form leaves it blank,

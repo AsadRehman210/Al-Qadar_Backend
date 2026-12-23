@@ -22,7 +22,7 @@ export const claimTransition = async <D>(
   const doc = await model.findOneAndUpdate(
     { ...query, [statusField]: { $in: fromStatuses } },
     { $set: set },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (doc) return { ok: true, doc: doc as D };
   const exists = await model.exists(query);

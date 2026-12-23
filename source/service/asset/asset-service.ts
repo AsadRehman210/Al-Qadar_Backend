@@ -162,7 +162,9 @@ const create = async (
   if (data.usefulLifeYears !== undefined && data.usefulLifeYears !== null && !(Number(data.usefulLifeYears) > 0)) {
     invalid("Useful life must be greater than zero.");
   }
-  if (data.salvageValue && data.purchaseCost !== undefined && Number(data.salvageValue) > Number(data.purchaseCost)) {
+  // An opening asset may be worth more today than it cost (land, for one), so its
+  // residual value is limited by the current value above, not by the old cost.
+  if (data.acquisitionType !== "opening" && data.salvageValue && data.purchaseCost !== undefined && Number(data.salvageValue) > Number(data.purchaseCost)) {
     invalid("Salvage value cannot be more than the purchase cost.");
   }
   if (data.purchaseDate) notInFuture(data.purchaseDate, "Purchase date");
@@ -481,10 +483,10 @@ const getAll = async (
   // Voided (recorded-by-mistake) assets only show when asked for.
   if (!options.status && !options.unassignedOnly) (query as any).status = { $ne: "Voided" };
 
-  let cursor = AssetModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
+  let cursor = AssetModel.find(query as any).skip(startIndex).limit(limit).sort({ createdAt: -1 });
   for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
   const data = await cursor.lean();
-  const count = await AssetModel.countDocuments(query);
+  const count = await AssetModel.countDocuments(query as any);
 
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
@@ -545,7 +547,8 @@ const update = async (
   if (data.salvageValue !== undefined) {
     nonNegativeMoney(data.salvageValue, "Salvage value");
     const cost = Number(data.purchaseCost ?? asset.purchaseCost ?? 0);
-    if (cost > 0 && Number(data.salvageValue) > cost) invalid("Salvage value cannot be more than the purchase cost.");
+    const limit = asset.acquisitionType === "opening" ? Math.max(cost, Number(asset.currentValue) || 0) : cost;
+    if (limit > 0 && Number(data.salvageValue) > limit) invalid("Salvage value cannot be more than the purchase cost.");
   }
   if (data.usefulLifeYears !== undefined && data.usefulLifeYears !== null && !(Number(data.usefulLifeYears) > 0)) {
     invalid("Useful life must be greater than zero.");

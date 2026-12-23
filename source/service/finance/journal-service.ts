@@ -85,7 +85,7 @@ const guardReconciledPeriods = async (
     adminId: tenant.adminId,
     merchantId: tenant.merchantId,
     chartAccountId: { $in: accountIds },
-  })
+  } as any)
     .select("_id name")
     .lean();
   if (!banks.length) return;
@@ -96,7 +96,7 @@ const guardReconciledPeriods = async (
     bankAccountId: { $in: banks.map((b) => b._id) },
     status: "Reconciled",
     periodEnd: { $gte: day },
-  })
+  } as any)
     .select("bankAccountId periodEnd")
     .lean();
   if (locked) {
@@ -399,7 +399,7 @@ const postReversal = async (
       _id: journalId,
       adminId: tenant.adminId,
       merchantId: tenant.merchantId,
-    });
+    } as any);
     if (!original) invalid("The journal entry behind this record was not found.");
     if (original!.reversedById) invalid("This journal entry has already been reversed.");
     if (original!.reversalOfId) invalid("A reversal entry can't itself be reversed.");

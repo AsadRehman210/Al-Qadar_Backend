@@ -3,7 +3,7 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { positive, positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { positiveQty, positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { AssetModel } from "../../model/asset/asset-model";
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
@@ -192,7 +192,7 @@ const checkInputs = async (data: Partial<CreateInput>, scope: TenantScope) => {
     if (Number(data.taxPercent) > 100) invalid("VAT % can't be more than 100.");
   }
   for (const line of data.lines || []) {
-    positive(line.qty, "Quantity");
+    positiveQty(line.qty, "Quantity");
     nonNegativeMoney(line.price, "Price");
     if (line.taxPercent !== undefined && line.taxPercent !== null) {
       nonNegative(line.taxPercent, "Line VAT %");
@@ -706,7 +706,7 @@ const listOpenPayables = async (
     ...buildSearchCondition(options.search, ["purchaseNumber"]),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
-  let cursor = AssetPurchaseModel.find(query).sort({ date: -1 });
+  let cursor = AssetPurchaseModel.find(query as any).sort({ date: -1 });
   cursor = cursor.populate("supplierId", "name") as any;
   const data = await cursor.lean();
   const rows = [];

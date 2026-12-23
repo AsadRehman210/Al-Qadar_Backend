@@ -64,7 +64,7 @@ const upsert = async (
       $set: { vatRegistered: registered, rate, registrationNumber: registrationNumber || null },
       $setOnInsert: { adminId: scope.adminId, merchantId: scope.merchantId, createdBy },
     },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   ).lean();
   return mapDbToDto(updated);
 };
@@ -75,7 +75,7 @@ const upsert = async (
  * never opened the VAT screen keep working.
  */
 const isExplicitlyNotVatRegistered = async (scope: { adminId?: unknown; merchantId?: unknown }): Promise<boolean> => {
-  const data = await VatConfigModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId }).lean();
+  const data = await VatConfigModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId } as any).lean();
   return Boolean(data) && !mapDbToDto(data).vatRegistered;
 };
 

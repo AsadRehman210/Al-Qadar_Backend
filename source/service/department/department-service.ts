@@ -130,7 +130,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
   await department.populate("hodEmployeeId", "first_name last_name email phone status");
 
   return { errorCode: "success", result: mapDbToDto(department) };
@@ -200,7 +200,7 @@ const update = async (
   const updated = await DepartmentModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   )
     .populate("hodEmployeeId", "first_name last_name email phone status")
     .lean();

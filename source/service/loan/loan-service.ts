@@ -154,7 +154,7 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(loan) };
 };
@@ -350,24 +350,24 @@ const payInstallment = async (
   paidDate: Date
 ): Promise<ILoanModel | null> =>
   LoanModel.findOneAndUpdate(
-    { _id: loanId, status: "Ongoing", emiSchedule: { $elemMatch: { installmentNo, paid: false } } },
-    { $set: { "emiSchedule.$.paid": true, "emiSchedule.$.paidDate": paidDate } },
-    { new: true }
+    { _id: loanId, status: "Ongoing", emiSchedule: { $elemMatch: { installmentNo, paid: false } } } as any,
+    { $set: { "emiSchedule.$.paid": true, "emiSchedule.$.paidDate": paidDate } } as any,
+    { returnDocument: "after" }
   );
 
 const unpayInstallment = async (loanId: unknown, installmentNo: number): Promise<void> => {
   await LoanModel.updateOne(
-    { _id: loanId, "emiSchedule.installmentNo": installmentNo },
-    { $set: { "emiSchedule.$.paid": false, "emiSchedule.$.paidDate": null, status: "Ongoing" } }
+    { _id: loanId, "emiSchedule.installmentNo": installmentNo } as any,
+    { $set: { "emiSchedule.$.paid": false, "emiSchedule.$.paidDate": null, status: "Ongoing" } } as any
   );
 };
 
 // Flips Ongoing -> Completed only once no installment is left unpaid.
 const completeIfAllPaid = async (loanId: unknown): Promise<ILoanModel | null> => {
   const done = await LoanModel.findOneAndUpdate(
-    { _id: loanId, status: "Ongoing", "emiSchedule.paid": { $ne: false } },
-    { $set: { status: "Completed" } },
-    { new: true }
+    { _id: loanId, status: "Ongoing", "emiSchedule.paid": { $ne: false } } as any,
+    { $set: { status: "Completed" } } as any,
+    { returnDocument: "after" }
   );
   return done || LoanModel.findById(loanId);
 };
@@ -396,7 +396,7 @@ const openPayrollHolding = async (loan: ILoanModel, installmentNo?: number): Pro
       // Lines computed before installments were tracked per line.
       { employees: { $elemMatch: { employeeId: loan.employeeId, loanDeduction: { $gt: 0 }, "loanInstallments.0": { $exists: false } } } },
     ],
-  })
+  } as any)
     .select("runNumber month")
     .lean();
   return run ? `${run.runNumber || ""} (${run.month || ""})` : null;

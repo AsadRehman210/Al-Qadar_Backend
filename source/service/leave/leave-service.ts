@@ -126,7 +126,7 @@ const usedInYear = async (employeeId: string, leaveTypeId: unknown, year: number
     ...inTenant(scope),
     fromDate: { $gte: start, $lt: end },
     status: { $in: ["Approved", ...PENDING_STATUSES] },
-  })
+  } as any)
     .select("status days")
     .lean();
   let taken = 0;
@@ -266,7 +266,7 @@ const assertPayrollOpen = async (employeeId: unknown, fromDate: Date, toDate: Da
     month: { $in: monthsBetween(fromDate, toDate) },
     status: { $in: ["Approved", "Processing", "Paid"] },
     "employees.employeeId": employeeId,
-  })
+  } as any)
     .select("runNumber month status")
     .lean();
   if (run) {
@@ -288,7 +288,7 @@ const assertNoWorkedDays = async (employeeId: unknown, fromDate: Date, toDate: D
     isDeleted: { $ne: true },
     leaveId: null,
     status: { $in: ["Present", "Half-day"] },
-  })
+  } as any)
     .select("date")
     .sort({ date: 1 })
     .lean();
@@ -299,7 +299,7 @@ const assertNoWorkedDays = async (employeeId: unknown, fromDate: Date, toDate: D
 };
 
 const clearLeaveAttendance = async (leaveId: unknown): Promise<void> => {
-  await AttendanceModel.deleteMany({ leaveId });
+  await AttendanceModel.deleteMany({ leaveId } as any);
 };
 
 const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: string): Promise<LeaveResult> => {
@@ -393,7 +393,7 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   if (leave.status === "Approved") await syncLeaveAttendance(leave, scope);
   return { errorCode: "success", result: mapDbToDto(leave) };

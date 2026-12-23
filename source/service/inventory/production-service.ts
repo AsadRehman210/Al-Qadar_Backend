@@ -2,7 +2,7 @@ import { transactional, inTransaction } from "../../utility/helper/transaction";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, positive, nonNegativeMoney, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
+import { invalid, positiveQty, nonNegativeMoney, notInFuture, assertAllInTenant } from "../../utility/helper/input-guard";
 import { ProductionOrderModel } from "../../model/inventory/production-model";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
@@ -330,8 +330,8 @@ const validateOrderInput = async (
   if (rawLines.some((r) => String(r.variantId) === String(outputVariantId))) {
     invalid("The output product can't also be a raw material of the same order.");
   }
-  rawLines.forEach((r, i) => positive(r.quantity, `Raw line ${i + 1} quantity`));
-  outputLines.forEach((o, i) => positive(o.quantity, `Output line ${i + 1} quantity`));
+  rawLines.forEach((r, i) => positiveQty(r.quantity, `Raw line ${i + 1} quantity`));
+  outputLines.forEach((o, i) => positiveQty(o.quantity, `Output line ${i + 1} quantity`));
   (otherCostLines || []).forEach((c, i) => nonNegativeMoney(c.amount, `Other cost ${i + 1}`));
   const variantIds = [outputVariantId, ...rawLines.map((r) => r.variantId)];
   await assertAllInTenant(VariantModel, variantIds, scope, "Product variant");

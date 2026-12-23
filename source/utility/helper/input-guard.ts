@@ -83,6 +83,18 @@ const assertTwoDecimals = (value: unknown, label: string): void => {
   if (Number.isFinite(n) && Math.abs(Math.round(n * 100) - n * 100) > 1e-6) invalid(`${label} can have at most 2 decimal places.`);
 };
 
+/**
+ * Stock is kept to 3 decimals (grams of a kg), so a finer quantity would be
+ * rounded away: 0.0001 used to be accepted and then moved nothing.
+ */
+const tooFine = (value: unknown): boolean => Math.abs(Math.round(Number(value) * 1000) - Number(value) * 1000) > 1e-6;
+
+/** `positive` for a stock quantity (3 decimals max). */
+export const positiveQty = (value: unknown, label: string): void => {
+  positive(value, label);
+  if (tooFine(value)) invalid(`${label} can have at most 3 decimal places.`);
+};
+
 /** `positive` for a money amount (2 decimals max). */
 export const positiveMoney = (value: unknown, label: string): void => {
   positive(value, label);
@@ -132,6 +144,7 @@ export const validateLines = (
     const n = i + 1;
     const qty = l.qty ?? l.quantity;
     if (qty === undefined || qty === null || isNaN(Number(qty)) || !(Number(qty) > 0)) invalid(`Line ${n}: quantity must be greater than zero.`);
+    if (tooFine(qty)) invalid(`Line ${n}: quantity can have at most 3 decimal places.`);
     if (l.price !== undefined) {
       const p = Number(l.price);
       if (isNaN(p) || p < 0 || (!opts.allowZeroPrice && p === 0)) invalid(`Line ${n}: price must be greater than zero.`);

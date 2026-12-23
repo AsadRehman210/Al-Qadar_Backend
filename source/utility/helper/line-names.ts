@@ -11,7 +11,7 @@ import "../../model/inventory/product-model";
 export const fillProductNames = async (lines: { variantId?: unknown; productName?: string }[]): Promise<void> => {
   const missing = lines.filter((l) => !String(l.productName || "").trim());
   if (!missing.length) return;
-  const variants = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } })
+  const variants = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } } as any)
     .select("productId variantName sku")
     .populate("productId", "productName")
     .lean();

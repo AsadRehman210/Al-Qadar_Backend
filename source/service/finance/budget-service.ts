@@ -53,7 +53,7 @@ const upsert = async (
   const budget = await BudgetModel.findOneAndUpdate(
     { accountId: data.accountId, period: data.period, adminId: scope.adminId, merchantId: scope.merchantId },
     { $set: { budgetAmount: data.budgetAmount }, $setOnInsert: { createdBy } },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   ).populate(...POPULATE).lean();
 
   return { errorCode: "success", result: mapDbToDto(budget) };

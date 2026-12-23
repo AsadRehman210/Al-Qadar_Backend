@@ -145,7 +145,7 @@ const update = async (
   const updated = await AttendancePolicyModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: changes },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {

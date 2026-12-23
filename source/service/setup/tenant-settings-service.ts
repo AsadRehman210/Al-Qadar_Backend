@@ -71,7 +71,7 @@ const getSettings = async (scope: TenantScope): Promise<tenantSettingsDto> => {
   const ownerId = tenantOwnerId(scope);
   const account = ownerId
     ? await AccountModel.findById(ownerId).lean()
-    : await AccountModel.findOne({ role: "super_admin" }).lean();
+    : await AccountModel.findOne({ role: "super_admin" } as any).lean();
   if (!account) notFound("Account not found.");
   return toDto(account);
 };
@@ -90,7 +90,7 @@ const updateSettings = async (
   const ownerId = tenantOwnerId(scope);
   const account = ownerId
     ? await AccountModel.findById(ownerId).lean()
-    : await AccountModel.findOne({ role: "super_admin" }).lean();
+    : await AccountModel.findOne({ role: "super_admin" } as any).lean();
   if (!account) notFound("Account not found.");
   // Daily alerts are about stock, leave, payroll etc. — tenant-only.
   if (!ownerId && data.notifications) invalid("Notification settings are not available for the platform account.");

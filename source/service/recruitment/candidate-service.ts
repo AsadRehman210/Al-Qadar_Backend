@@ -155,7 +155,7 @@ const updateStage = async (
   const updated = await CandidateModel.findOneAndUpdate(
     { _id: candidate._id, stage: from },
     { $set: { stage } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!updated) return { errorCode: "invalid_stage", result: null };
   return { errorCode: "success", result: mapDbToDto(updated) };
@@ -231,7 +231,7 @@ const hire = async (
   const claimed = await CandidateModel.findOneAndUpdate(
     { _id: candidate._id, stage: "Offer", employeeId: null },
     { $set: { stage: "Hired" } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!claimed) return { errorCode: "not_at_offer", result: null };
 

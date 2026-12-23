@@ -142,7 +142,7 @@ const apply = async (data: CreateExpenseInput, scope: TenantScope, createdBy: st
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(expense) };
 };
@@ -258,7 +258,7 @@ const markReimbursed = async (
       paymentStatus: { $ne: "Reimbursed" },
     },
     { $set: { paymentStatus: "Reimbursed" }, $push: { paymentHistory: historyEntry } },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!claimed) return { errorCode: "already_reimbursed", result: null };
 

@@ -81,7 +81,7 @@ const upsertPolicy = async (
   const policy = await PFPolicyModel.findOneAndUpdate(
     { adminId: scope.adminId, merchantId: scope.merchantId },
     { $set: updateData },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
   ).lean();
 
   return mapDbToDto(policy);

@@ -526,7 +526,7 @@ const update = async (
       : {}),
     updatedAt: new Date(),
   };
-  const updated = await SupplierModel.findOneAndUpdate({ _id: id, ...filter }, { $set: updateData }, { new: true }).lean();
+  const updated = await SupplierModel.findOneAndUpdate({ _id: id, ...filter }, { $set: updateData }, { returnDocument: "after" }).lean();
   if (!updated) {
     return { errorCode: "not_found", result: null };
   }

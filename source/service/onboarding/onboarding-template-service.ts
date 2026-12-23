@@ -62,7 +62,7 @@ const create = async (
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return mapDbToDto(template);
 };
@@ -87,7 +87,7 @@ const update = async (
   const updated = await OnboardingTemplateModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: pickAllowed(data, ["label", "category", "required", "active"] as const) },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };
   return { errorCode: "success", result: mapDbToDto(updated) };
@@ -97,7 +97,7 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const result = await OnboardingTemplateModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: { isDeleted: true } },
-    { new: true }
+    { returnDocument: "after" }
   ).select("_id").lean();
   return Boolean(result);
 };

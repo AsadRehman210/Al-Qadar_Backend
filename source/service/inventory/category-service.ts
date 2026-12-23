@@ -135,7 +135,7 @@ const update = async (
   const updated = await CategoryModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!updated) {

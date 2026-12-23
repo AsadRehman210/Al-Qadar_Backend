@@ -72,7 +72,7 @@ export const exitInfoFor = async (filter: Record<string, unknown>, employees: { 
     isDeleted: { $ne: true },
     status: "Completed",
     employeeId: { $in: leavers.map((e) => e._id) },
-  })
+  } as any)
     .select("employeeId lastWorkingDay exitType updatedAt")
     .sort({ updatedAt: 1 })
     .lean();

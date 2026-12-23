@@ -1,5 +1,6 @@
 import "./load-env";
 import { Agenda } from "agenda";
+import { MongoBackend } from "@agendajs/mongo-backend";
 import { dbReady } from "./database";
 
 // Lazy singleton — constructing Agenda with `db.address` at module load
@@ -50,7 +51,7 @@ const startAgenda = async (): Promise<void> => {
     process.env.DB_ADDRESS || "mongodb://127.0.0.1:27017/al_qadar_erp";
 
   agenda = new Agenda({
-    db: { address, collection: "agendaJobs" },
+    backend: new MongoBackend({ address, collection: "agendaJobs" }),
     processEvery: "30 seconds",
   });
 

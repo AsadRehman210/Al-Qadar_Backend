@@ -31,7 +31,7 @@ const fmt = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
  * passing the check against the same old balance.
  */
 export const assertBankFunds = async (account: FundsAccount, amount: number, scope: TenantLike): Promise<void> => {
-  await BankAccountModel.updateOne({ _id: account._id }, { $inc: { fundsVersion: 1 } }, { timestamps: false });
+  await BankAccountModel.updateOne({ _id: account._id } as any, { $inc: { fundsVersion: 1 } } as any, { timestamps: false });
   const balance = await accountBalance(account.chartAccountId, scope);
   if (balance + 0.005 < Number(amount)) {
     invalid(

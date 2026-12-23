@@ -94,24 +94,17 @@ const auditPlugin = (schema: Schema): void => {
     this.set("updatedByName", name);
   });
 
-  schema.pre("insertMany", function (next: (err?: Error) => void, docs: Record<string, unknown>[]) {
+  schema.pre("insertMany", async function (docs: unknown) {
     const actor = currentActor();
-    if (!actor || !Array.isArray(docs)) {
-      next();
-      return;
+    if (!actor || !Array.isArray(docs)) return;
+    const name = await lookupActorName(actor);
+    for (const doc of docs as Record<string, unknown>[]) {
+      if (!doc || typeof doc !== "object") continue;
+      doc.createdBy = actor;
+      doc.createdByName = name;
+      doc.updatedBy = actor;
+      doc.updatedByName = name;
     }
-    lookupActorName(actor)
-      .then((name) => {
-        for (const doc of docs) {
-          if (!doc || typeof doc !== "object") continue;
-          doc.createdBy = actor;
-          doc.createdByName = name;
-          doc.updatedBy = actor;
-          doc.updatedByName = name;
-        }
-        next();
-      })
-      .catch((err) => next(err));
   });
 
   schema.pre(["findOneAndUpdate", "updateOne", "updateMany"], stampQuery);

@@ -141,7 +141,7 @@ const update = async (
   const updated = await ProductModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).populate(POPULATE_FIELD, POPULATE_SELECT).lean();
 
   if (!updated) {

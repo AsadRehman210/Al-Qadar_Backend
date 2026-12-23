@@ -101,7 +101,7 @@ const create = async (data: CreateJobInput, scope: TenantScope, createdBy: strin
     adminId: scope.adminId,
     merchantId: scope.merchantId,
     createdBy,
-  });
+  } as any);
 
   return { errorCode: "success", result: mapDbToDto(job) };
 };
@@ -216,7 +216,7 @@ const update = async (
   const updated = await JobModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     { $set: updatePayload },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) return { errorCode: "not_found", result: null };
   return { errorCode: "success", result: mapDbToDto(updated) };

@@ -413,7 +413,7 @@ const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: T
     const pickedBatchIds = data.products.map((l) => l.batchId).filter(Boolean);
     if (pickedBatchIds.length) {
       const today = toDateOnly(new Date());
-      const expired = await StockBatchModel.find({ _id: { $in: pickedBatchIds }, expiryDate: { $ne: null, $lt: today } })
+      const expired = await StockBatchModel.find({ _id: { $in: pickedBatchIds }, expiryDate: { $ne: null, $lt: today } } as any)
         .select("batchNo expiryDate")
         .lean();
       if (expired.length) {
@@ -455,7 +455,7 @@ const create = async (
         $or: [{ validUntil: null }, { validUntil: "" }, { validUntil: { $gte: today } }],
       },
       { $set: { status: "Converted" } },
-      { new: false }
+      { returnDocument: "before" }
     ).lean();
     if (!claimed) invalid("This quotation was already converted, is rejected/expired, or is past its valid-until date.");
     claimedQuotation = String(data.convertedFromQuotationId);
@@ -766,11 +766,11 @@ const getReceivables = async (
           { ...query, _id: { $in: split.creditedIds } },
           { _id: { $in: split.aTopIds } },
         ],
-      })
+      } as any)
         .select("-products")
         .sort({ createdAt: -1 })
         .lean()
-    : await SaleInvoiceModel.find(query).select("-products").sort({ createdAt: -1 }).lean();
+    : await SaleInvoiceModel.find(query as any).select("-products").sort({ createdAt: -1 }).lean();
   const aIds = new Set(split ? split.aTopIds : []);
 
   const mapped = mapDbListToDtoList(data);

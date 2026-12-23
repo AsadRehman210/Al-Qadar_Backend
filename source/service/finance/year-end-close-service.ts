@@ -128,8 +128,8 @@ const create = async (
         {
           ...(ownerId ? { _id: ownerId } : { role: "super_admin" }),
           $or: [{ booksLockedUntil: null }, { booksLockedUntil: { $lt: to } }],
-        },
-        { $set: { booksLockedUntil: to } }
+        } as any,
+        { $set: { booksLockedUntil: to } } as any
       );
     }
     return {

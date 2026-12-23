@@ -280,14 +280,14 @@ const runAlertsForTenant = async (scope: TenantScope, now: Date = new Date()): P
     email = (await sendDigest(s.alertEmail, owner.companyName || owner.name || "Your company", created.map((c) => c.draft), date, s.emailLanguage)) ? "sent" : "failed";
   }
   if (created.length) {
-    await NotificationModel.updateMany({ _id: { $in: created.map((c) => c.id) } }, { $set: { emailStatus: email } });
+    await NotificationModel.updateMany({ _id: { $in: created.map((c) => c.id) } } as any, { $set: { emailStatus: email } } as any);
   }
   return { created: created.length, types: created.map((c) => c.draft.type), email };
 };
 
 /** Every active tenant with setup done. */
 const runAlertsForAllTenants = async (now: Date = new Date()): Promise<void> => {
-  const tenants = await AccountModel.find({ role: { $in: ["admin", "merchant"] }, status: "active", setupCompletedAt: { $ne: null } })
+  const tenants = await AccountModel.find({ role: { $in: ["admin", "merchant"] }, status: "active", setupCompletedAt: { $ne: null } } as any)
     .select("_id role adminId")
     .lean();
   for (const a of tenants) {

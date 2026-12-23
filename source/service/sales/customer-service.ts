@@ -121,7 +121,7 @@ const create = async (
 const notCancelled = { deliveryStatus: { $ne: "Cancelled" } };
 
 const hasNonCancelledSaleInvoice = async (customerId: string): Promise<boolean> => {
-  const found = await SaleInvoiceModel.exists({ customerId, ...notCancelled });
+  const found = await SaleInvoiceModel.exists({ customerId, ...notCancelled } as any);
   return Boolean(found);
 };
 
@@ -162,7 +162,7 @@ const getAll = async (
   const { data, count } = await pageWithCount(CustomerModel, query, { createdAt: -1 }, startIndex, limit);
 
   const customerIds = data.map((c) => c._id);
-  const invoices = await SaleInvoiceModel.find({ customerId: { $in: customerIds }, ...notCancelled })
+  const invoices = await SaleInvoiceModel.find({ customerId: { $in: customerIds }, ...notCancelled } as any)
     .select("customerId total paymentHistory refundHistory")
     .lean();
   const invoicesByCustomer = new Map<string, typeof invoices>();
@@ -193,7 +193,7 @@ const getAll = async (
 const get = async (id: string, filter: Record<string, unknown>): Promise<customerDto | null> => {
   const data = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!data) return null;
-  const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled }).select("total paymentHistory refundHistory").lean();
+  const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled } as any).select("total paymentHistory refundHistory").lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);
   const assetOwed = (await assetSaleOwedByCustomer([id])).get(id) || 0;
   return mapDbToDto(
@@ -390,7 +390,7 @@ const getLedger = async (
     return { totalCount: 0, openingBalance: 0, result: [] };
   }
 
-  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("invoiceNumber invoiceDate createdAt total paymentHistory refundHistory").lean();
+  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled } as any).select("invoiceNumber invoiceDate createdAt total paymentHistory refundHistory").lean();
   const creditNotes = await CreditNoteModel.find({
     customerId,
     status: "Applied",
@@ -472,7 +472,7 @@ const getLedger = async (
 const getBalance = async (customerId: string, filter: Record<string, unknown>): Promise<number | null> => {
   const customer = await CustomerModel.findOne({ _id: customerId, ...filter }).lean();
   if (!customer) return null;
-  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("total paymentHistory refundHistory").lean();
+  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled } as any).select("total paymentHistory refundHistory").lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);
   const assetOwed = (await assetSaleOwedByCustomer([customerId])).get(customerId) || 0;
   return balanceFor(customer.openingBalance || 0, invoices, creditedByInvoice, customer.openingPaymentHistory) + assetOwed;
@@ -498,7 +498,7 @@ const getDebitCreditSummary = async (
 ): Promise<DebitCreditSummary | null> => {
   const customer = await CustomerModel.findOne({ _id: customerId, ...filter }).lean();
   if (!customer) return null;
-  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled }).select("total paymentHistory refundHistory").lean();
+  const invoices = await SaleInvoiceModel.find({ customerId, ...notCancelled } as any).select("total paymentHistory refundHistory").lean();
   const openingBalance = customer.openingBalance || 0;
   const openingBalancePaid = sumOpeningPayments(customer.openingPaymentHistory);
   const invoicePaid = invoices.reduce(
@@ -572,7 +572,7 @@ const update = async (
   const updated = await CustomerModel.findOneAndUpdate(
     { _id: id, ...filter },
     { $set: { ...data, updatedAt: new Date() } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) {
     return { errorCode: "not_found", result: null };
@@ -646,7 +646,7 @@ const addOpeningPayment = async (
   customer.updatedAt = new Date();
   await customer.save();
 
-  const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled })
+  const invoices = await SaleInvoiceModel.find({ customerId: id, ...notCancelled } as any)
     .select("total paymentHistory refundHistory")
     .lean();
   const creditedByInvoice = await loadAppliedCredits(invoices);

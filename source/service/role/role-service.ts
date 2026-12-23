@@ -144,12 +144,12 @@ const getActivePaged = async (
 ): Promise<{ totalCount: number; result: roleDto[] }> => {
   const query = { ...filter, ...NOT_DELETED, status: "active", ...buildSearchCondition(options.search, ["role_name"]) };
   const data = await roleModel
-    .find(query)
+    .find(query as any)
     .sort({ role_name: 1 })
     .skip((page - 1) * limit)
     .limit(limit)
     .lean();
-  const count = await roleModel.countDocuments(query);
+  const count = await roleModel.countDocuments(query as any);
   return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
@@ -195,7 +195,7 @@ const update = async (
   if (data.status !== undefined) payload.status = data.status;
 
   const updated = await roleModel
-    .findOneAndUpdate({ _id: id, ...filter, ...NOT_DELETED }, { $set: payload }, { new: true })
+    .findOneAndUpdate({ _id: id, ...filter, ...NOT_DELETED }, { $set: payload }, { returnDocument: "after" })
     .lean();
   if (!updated) return { errorCode: "not_found", result: null };
 

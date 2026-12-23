@@ -202,7 +202,7 @@ const run = async (): Promise<void> => {
         status: "Active",
         ...scope,
         createdBy: adminId,
-      }),
+      } as any),
     );
   }
   counts.leaveTypes = leaveTypes.length;
@@ -240,7 +240,7 @@ const run = async (): Promise<void> => {
         createdBy: adminId,
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
   counts.pfPolicies = 1;
 
