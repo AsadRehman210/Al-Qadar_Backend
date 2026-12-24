@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "app.ts",
   "scripts": {
-    "test": "yarn start",
+    "test": "node -r ts-node/register --test-reporter=spec test/index.test.ts",
     "test:supplier-ob": "ts-node scripts/test-supplier-opening-balance.ts",
     "test:opening-payments": "ts-node scripts/test-opening-balance-payments.ts",
     "start": "nodemon app.ts",

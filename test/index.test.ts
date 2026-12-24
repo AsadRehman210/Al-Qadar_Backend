@@ -1,0 +1,11 @@
+// Money and stock tests. Run with `npm test`; needs MongoDB on this machine.
+import { after, before } from "node:test";
+import { startServer, stopServer } from "./helpers/server";
+
+before(startServer, { timeout: 120_000 });
+after(stopServer);
+
+import "./sales";
+import "./purchases";
+import "./finance";
+import "./payroll";
