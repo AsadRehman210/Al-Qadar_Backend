@@ -292,6 +292,11 @@ const port = process.env.PORT || 4001;
 const server = app.listen(port, () => {
   console.log("server up and running on PORT :", port);
 });
+// Node closes an idle connection after 5s by default, which can happen just as
+// the client (or a proxy in front) reuses it and shows up as a reset request.
+// Keep idle connections longer than the usual 60s proxy timeout.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 server.on("error", (err: any) => {
   console.error(err?.code === "EADDRINUSE" ? `[server] Port ${port} is already in use — is another copy running?` : `[server] ${err?.message || err}`);
   process.exit(1);
