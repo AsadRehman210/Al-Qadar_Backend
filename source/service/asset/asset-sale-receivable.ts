@@ -69,7 +69,7 @@ export const listOpenAssetSaleReceivables = async (
       date: formatDateOnly((a.disposal as any).date),
       balanceDue: balance,
       refundDue: 0,
-      currency: (a as any).currency || "SAR",
+      currency: (a).currency || "SAR",
       source: "asset_sale" as const,
       total: round2(Number((a.disposal as any).receivable) || 0),
       paymentStatus: "Pending",

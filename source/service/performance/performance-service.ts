@@ -296,14 +296,14 @@ const update = async (
     const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
     if (!employee) return { errorCode: "invalid_employee", result: null };
     if (!ACTIVE_STATUSES.includes(String(employee.status || ""))) return { errorCode: "inactive_employee", result: null };
-    appraisal.employeeId = employee._id as any;
+    appraisal.employeeId = employee._id;
     appraisal.employeeName = `${employee.first_name || ""} ${employee.last_name || ""}`.trim() || appraisal.employeeName;
   }
 
   if (data.reviewerId) {
     const reviewer = await EmployeeModel.findOne({ _id: data.reviewerId, ...inTenant(scope) }).lean();
     if (!reviewer || !ACTIVE_STATUSES.includes(String(reviewer.status || ""))) return { errorCode: "invalid_reviewer", result: null };
-    appraisal.reviewerId = reviewer._id as any;
+    appraisal.reviewerId = reviewer._id;
     appraisal.reviewerName = `${reviewer.first_name || ""} ${reviewer.last_name || ""}`.trim() || appraisal.reviewerName;
   }
 

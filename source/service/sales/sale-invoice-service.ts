@@ -1,17 +1,15 @@
-import { splitOpenInvoices, registerOpenKind } from "../../utility/helper/open-balances";
+import { registerOpenKind } from "../../utility/helper/open-balances";
 
 import { isExplicitlyNotVatRegistered } from "../finance/vat-config-service";
-import { assertActiveWarehouses, assertActiveVariants, assertActiveParty } from "../warehouse/active-guard";
+import { assertActiveWarehouses,assertActiveVariants,assertActiveParty } from "../warehouse/active-guard";
 import { getTenantCurrency } from "../account/account-service";
-import { transactional, inTransaction } from "../../utility/helper/transaction";
+import { transactional,inTransaction } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { invalid, assertInTenant, assertAllInTenant, validateLines, percent, notInFuture, positiveMoney, validateReportDate } from "../../utility/helper/input-guard";
+import { invalid,assertInTenant,assertAllInTenant,validateLines,percent,notInFuture } from "../../utility/helper/input-guard";
 import { fillProductNames } from "../../utility/helper/line-names";
 import { WarehouseModel } from "../../model/warehouse/warehouse-model";
 import { QuotationModel } from "../../model/sales/quotation-model";
-import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
-import { listOpenAssetSaleReceivables } from "../asset/asset-sale-receivable";
-import { asOfEnd, upTo } from "../../utility/helper/as-of";
+import { SaleInvoiceModel,saleDateMatch } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -19,30 +17,18 @@ import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { saleInvoiceDto } from "../../utility/dtos/sales/sale-invoice-dto";
-import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/sale-invoice-mapper";
-import { pageWithCount, buildSearchCondition, buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
-import { sumOpeningPayments } from "../../utility/helper/customer-balance";
+import { mapDbToDto,mapDbListToDtoList } from "../../utility/mapper/sales/sale-invoice-mapper";
+import { pageWithCount,buildExactFilters,buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
-import { consumeBatch, releaseBatch, consumeFefoBatches } from "../inventory/stock-batch-service";
-import { BankAccountModel } from "../../model/finance/bank-account-model";
-import { getAvailableByBatch, getAvailableMapForWarehouse, lockStockRows } from "./stock-reservation";
-import { createJournalEntry, withReason, requireReason } from "../finance/journal-service";
-import { ensureAccountsReceivable, ensureVatPayable, ensureInventory, ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
-import { toDateOnly, formatDateOnly } from "../../utility/helper/date-only";
-
-// most open invoices ever loaded for one request
-const OPEN_ROWS_CAP = 50000;
-
-const POPULATE: [string, string][] = [
-  ["customerId", "name"],
-  ["warehouseId", "name"],
-  ["products.variantId", "variantName sku"],
-];
-
-const populateAll = async (doc: any) => {
-  for (const [field, select] of POPULATE) await doc.populate(field, select);
-  return doc;
-};
+import { consumeBatch,releaseBatch,consumeFefoBatches } from "../inventory/stock-batch-service";
+import { getAvailableByBatch,getAvailableMapForWarehouse,lockStockRows } from "./stock-reservation";
+import { createJournalEntry,withReason,requireReason } from "../finance/journal-service";
+import { ensureAccountsReceivable,ensureVatPayable,ensureInventory,ensureCostOfGoodsSold } from "../../utility/helper/finance-accounts";
+import { toDateOnly,formatDateOnly } from "../../utility/helper/date-only";
+import { addPayment,addRefund } from "./sale-invoice-payments";
+import { getCollectedTaxReport,getReceivables } from "./sale-invoice-reports";
+import { POPULATE,SaleInvoiceResult,StockShortage,applyReturnFigures,getCreditedAmounts,populateAll,round2 } from "./sale-invoice-shared";
+export { type StockShortage } from "./sale-invoice-shared";
 
 const getRevenueAccount = async (scope: TenantScope) => {
   const account = await ChartOfAccountModel.findOne({
@@ -54,79 +40,6 @@ const getRevenueAccount = async (scope: TenantScope) => {
     throw new Error("Chart of Accounts is missing code 4000 (Operating Revenue) for this tenant.");
   }
   return account;
-};
-
-const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
-  // A named bank account posts to its own ledger account — previously every
-  // non-cash receipt landed in 1010 whichever bank the money really went to.
-  if (bankAccountId) {
-    const bank = await BankAccountModel.findOne({
-      _id: bankAccountId,
-      adminId: scope.adminId,
-      merchantId: scope.merchantId,
-      status: "Active",
-    }).lean();
-    const chart = bank?.chartAccountId ? await ChartOfAccountModel.findById(bank.chartAccountId).lean() : null;
-    if (!chart) invalid("The selected bank account was not found, is inactive, or has no ledger account.");
-    return chart!;
-  }
-  const code = method === "Cash" ? "1000" : "1010";
-  const account = await ChartOfAccountModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, code }).lean();
-  if (!account) {
-    throw new Error(`Chart of Accounts is missing code ${code} for this tenant.`);
-  }
-  return account;
-};
-
-// Only an Applied credit note is a real, financially-recognized credit —
-// Draft/Approved haven't posted their journal entry yet, and Voided never
-// will. Bulk version powers getAll (one query for a whole page); the single-
-// invoice callers below just read the one entry back out of the same map.
-const getCreditedAmounts = async (invoiceIds: string[], asOf: Date | null = null): Promise<Map<string, number>> => {
-  const map = new Map<string, number>();
-  if (!invoiceIds.length) return map;
-  const notes = await CreditNoteModel.find({
-    originalInvoiceId: { $in: invoiceIds },
-    status: "Applied",
-    ...(asOf ? { date: { $lte: asOf } } : {}),
-  }).lean();
-  for (const note of notes) {
-    const key = String(note.originalInvoiceId);
-    map.set(key, (map.get(key) || 0) + (note.total || 0));
-  }
-  return map;
-};
-
-// Attaches creditedAmount/refundDue/refundedAmount onto an already-mapped
-// dto — paymentHistory only ever holds real cash now (see credit-note-
-// service.ts's updateStatus), so paidAmount here is pure cash received.
-// Floating-point subtraction across several payment/credit amounts can land
-// a hair off zero (e.g. 0.049999999999998934) — rounded to cents so a fully
-// settled invoice never shows a phantom balance/refund due to binary
-// float imprecision.
-const round2 = (n: number): number => Math.round(n * 100) / 100;
-
-const applyReturnFigures = (dto: saleInvoiceDto, creditedAmount: number): saleInvoiceDto => {
-  const paidAmount = (dto.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  const refundedAmount = (dto.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  // A cancelled invoice bills nothing: no balance is due, and whatever was paid is refundable.
-  const netTotal = dto.deliveryStatus === "Cancelled" ? 0 : (dto.total || 0) - creditedAmount;
-  dto.creditedAmount = round2(creditedAmount);
-  dto.balanceDue = round2(Math.max(0, netTotal - paidAmount));
-  dto.refundDue = round2(Math.max(0, paidAmount - netTotal - refundedAmount));
-  dto.refundedAmount = round2(refundedAmount);
-  dto.paidAmount = round2(paidAmount);
-  // paymentStatus is recomputed here rather than trusted from the stored
-  // field — the stored value only ever updates inside addPayment, so it goes
-  // stale the moment a credit note changes what's actually owed. "Paid" is
-  // reserved for genuinely settled (nothing owed either direction); an
-  // invoice sitting on an unpaid refund is still "Partial", never "Paid" —
-  // showing Paid there would read as "nothing left to resolve" when the
-  // business still owes the customer money back.
-  if (paidAmount === 0) dto.paymentStatus = "Pending";
-  else if (dto.balanceDue > 0 || dto.refundDue > 0) dto.paymentStatus = "Partial";
-  else dto.paymentStatus = "Paid";
-  return dto;
 };
 
 export interface SaleInvoiceListOptions {
@@ -179,23 +92,6 @@ interface CreateSaleInvoiceInput {
   // in notes.
   convertedFromQuotationId?: string;
   convertedFromQuoteNumber?: string;
-}
-
-export interface StockShortage {
-  variantId: string;
-  variantName: string | null;
-  sku: string | null;
-  available: number;
-  requested: number;
-  // Present only for a batch-level shortage (a line's chosen batch doesn't
-  // have enough remainingQty) — absent for the aggregate warehouse-level check.
-  batchId?: string;
-}
-
-interface SaleInvoiceResult {
-  errorCode: "success" | "not_found" | "invalid_status" | "exceeds_balance" | "exceeds_refund" | "insufficient_stock";
-  result: saleInvoiceDto | null;
-  shortages?: StockShortage[];
 }
 
 const generateInvoiceNo = async (tenant: TenantScope): Promise<string> => {
@@ -394,7 +290,7 @@ const findStockShortages = async (
 
 /** Lines, tax and every referenced id must be valid and belong to this tenant (QA C1/H3). */
 const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: TenantScope, isCreate: boolean) => {
-  if (isCreate || data.products !== undefined) validateLines(data.products as any, { moneyPrice: true });
+  if (isCreate || data.products !== undefined) validateLines(data.products, { moneyPrice: true });
   percent(data.taxPercent, "Tax %");
   // A business set up as NOT VAT-registered can't charge VAT on its sales.
   const chargesTax =
@@ -418,7 +314,7 @@ const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: T
         .lean();
       if (expired.length) {
         const names = expired
-          .map((b: any) => `${b.batchNo || "batch"} (expired ${String(b.expiryDate?.toISOString?.() || b.expiryDate).slice(0, 10)})`)
+          .map((b) => `${b.batchNo || "batch"} (expired ${String(b.expiryDate?.toISOString?.() || b.expiryDate).slice(0, 10)})`)
           .join(", ");
         invalid(`Expired stock can't be sold: ${names}. Pick another batch.`);
       }
@@ -426,7 +322,7 @@ const validateSaleInput = async (data: Partial<CreateSaleInvoiceInput>, scope: T
     const missing = data.products.filter((l) => !l.unit);
     if (missing.length) {
       const vs = await VariantModel.find({ _id: { $in: missing.map((l) => l.variantId) } }).select("unit").lean();
-      const unitOf = new Map(vs.map((v: any) => [String(v._id), v.unit]));
+      const unitOf = new Map(vs.map((v) => [String(v._id), v.unit]));
       for (const l of missing) l.unit = unitOf.get(String(l.variantId)) || undefined;
     }
     await fillProductNames(data.products);
@@ -592,280 +488,9 @@ const getAll = async (
   return { totalCount: count, result };
 };
 
-// The "Collected Tax" module's own view — every Sale Invoice's output VAT
-// (tax is recognized at creation, not a later status — see create() above),
-// with the total across every matching invoice, not just the current page.
-const getCollectedTaxReport = async (
-  filter: Record<string, unknown>,
-  page: number,
-  limit: number,
-  options: { search?: string; customerId?: string; fromDate?: string; toDate?: string } = {}
-): Promise<{ totalCount: number; totalTaxAmount: number; result: saleInvoiceDto[] }> => {
-  // Output VAT by period, the same way the ledger books it: an invoice counts
-  // on its invoice date; a cancellation and a credit note each count (as a
-  // minus) on their own date — a later return never rewrites an earlier,
-  // possibly already filed, period. The total therefore matches VAT Payable
-  // movements in the VAT Summary for the same range.
-  const start = options.fromDate ? toDateOnly(options.fromDate) : null;
-  let end: Date | null = null;
-  if (options.toDate) {
-    end = toDateOnly(options.toDate);
-    end.setUTCHours(23, 59, 59, 999);
-  }
-  const range: Record<string, unknown> = {};
-  if (start) range.$gte = start;
-  if (end) range.$lte = end;
-  const hasRange = Object.keys(range).length > 0;
-
-  const invoiceSearch = await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"], kind: "customer" }], "sale_invoice");
-  const customerFilter = buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" });
-
-  // Invoices billed in the period. Old invoices cancelled before cancelledAt
-  // existed never had a dated reversal row, so they stay out (as before).
-  const billed = await SaleInvoiceModel.find({
-    ...filter,
-    ...customerFilter,
-    taxAmount: { $gt: 0 },
-    $and: [
-      saleDateMatch(start, end),
-      { $or: [{ deliveryStatus: { $ne: "Cancelled" } }, { cancelledAt: { $ne: null } }] },
-      invoiceSearch,
-    ].filter((c) => Object.keys(c).length),
-  })
-    .populate("customerId", "name")
-    .lean();
-
-  const cancelled = await SaleInvoiceModel.find({
-    ...filter,
-    ...customerFilter,
-    ...invoiceSearch,
-    taxAmount: { $gt: 0 },
-    deliveryStatus: "Cancelled",
-    cancelledAt: hasRange ? range : { $ne: null },
-  })
-    .populate("customerId", "name")
-    .lean();
-
-  const noteSearch = await buildRefSearch(options.search, ["cnNumber"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }]);
-  const notes = await CreditNoteModel.find({
-    ...filter,
-    ...customerFilter,
-    ...noteSearch,
-    status: "Applied",
-    taxAmount: { $gt: 0 },
-    ...(hasRange ? { date: range } : {}),
-  })
-    .populate("customerId", "name")
-    .populate("originalInvoiceId", "invoiceNumber")
-    .lean();
-
-  const customerName = (c: any) => (c && typeof c === "object" ? c.name || null : null);
-  const customerIdOf = (c: any) => (c && typeof c === "object" ? String(c._id) : c ? String(c) : null);
-  const rows: saleInvoiceDto[] = [
-    ...billed.map((inv) => {
-      const dto = mapDbToDto(inv as any);
-      dto.source = "invoice";
-      return dto;
-    }),
-    ...cancelled.map(
-      (inv: any) =>
-        ({
-          id: `cancel-${inv._id}`,
-          invoiceNumber: inv.invoiceNumber || null,
-          customerId: customerIdOf(inv.customerId),
-          customerName: customerName(inv.customerId),
-          date: formatDateOnly(inv.cancelledAt),
-          subtotal: -round2(inv.subtotal || 0),
-          taxAmount: -round2(inv.taxAmount || 0),
-          total: -round2(inv.total || 0),
-          currency: inv.currency || null,
-          source: "cancellation",
-        }) as saleInvoiceDto
-    ),
-    ...notes.map(
-      (n: any) =>
-        ({
-          id: `cn-${n._id}`,
-          invoiceNumber: n.cnNumber || null,
-          originalInvoiceNumber: n.originalInvoiceId?.invoiceNumber || null,
-          customerId: customerIdOf(n.customerId),
-          customerName: customerName(n.customerId),
-          date: formatDateOnly(n.date),
-          subtotal: -round2(n.subtotal || 0),
-          taxAmount: -round2(n.taxAmount || 0),
-          total: -round2(n.total || 0),
-          currency: n.currency || null,
-          source: "credit_note",
-        }) as saleInvoiceDto
-    ),
-  ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-
-  const startIndex = (page - 1) * limit;
-  return {
-    totalCount: rows.length,
-    totalTaxAmount: round2(rows.reduce((sum, r) => sum + (Number(r.taxAmount) || 0), 0)),
-    result: rows.slice(startIndex, startIndex + limit),
-  };
-};
-
-// The real Accounts Receivable view — every Sale Invoice actually still
-// owed on (balanceDue > 0) or owing a refund back (refundDue > 0), plus any
-// uncollected customer opening balance — not a separate manually-entered
-// "Customer Invoice" record type. Filtering happens after the return-figures
-// pass since balanceDue/refundDue only exist once credits are factored in.
-const getReceivables = async (
-  filter: Record<string, unknown>,
-  page: number,
-  limit: number,
-  options: { search?: string; customerId?: string; asOf?: string } = {}
-): Promise<{ totalCount: number; totalBalanceDue: number; totalRefundDue: number; result: saleInvoiceDto[] }> => {
-  // "As of": what was owed at the end of that day — invoices dated later are
-  // left out, and payments, refunds and credit notes dated later are not yet
-  // counted. (A cancelled invoice stays out: its cancellation date is not kept.)
-  const cutoff = asOfEnd(validateReportDate(options.asOf, "As of date"));
-  const asOfView = (dto: saleInvoiceDto) => {
-    if (!cutoff) return dto;
-    dto.paymentHistory = upTo(dto.paymentHistory, cutoff);
-    dto.refundHistory = upTo(dto.refundHistory, cutoff);
-    return dto;
-  };
-  const query = {
-    ...filter,
-    deliveryStatus: { $ne: "Cancelled" },
-    ...(cutoff ? { $and: [saleDateMatch(null, cutoff)] } : {}),
-    ...(await buildRefSearch(options.search, ["invoiceNumber", "receiverName"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"], kind: "customer" }], "sale_invoice")),
-    ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId" }),
-  };
-
-  // No populate here: only the rows of the requested page are populated
-  // (below) — populating every invoice of the tenant made this slow.
-  // Line items aren't needed to work out what's owed — leaving them out
-  // keeps this all-invoices read light.
-  // Without an "as of" date the database does the heavy lifting (see
-  // open-balances.ts): only credited invoices + the newest open page rows are
-  // loaded, the rest is totalled in the database.
-  const startIndexForSplit = (page - 1) * limit;
-  const SALE_OPEN_SUMMARY = { kind: "sale" as const, baseMatch: { deliveryStatus: { $ne: "Cancelled" } } };
-  registerOpenKind(
-    { invoiceModel: SaleInvoiceModel as any, noteModel: CreditNoteModel as any, sortDate: { $ifNull: ["$invoiceDate", "$createdAt"] } },
-    SALE_OPEN_SUMMARY
-  );
-  const split = cutoff
-    ? null
-    : await splitOpenInvoices({
-        invoiceModel: SaleInvoiceModel as any,
-        noteModel: CreditNoteModel as any,
-        scope: filter,
-        query,
-        sortDate: { $ifNull: ["$invoiceDate", "$createdAt"] },
-        topN: Math.min(OPEN_ROWS_CAP, startIndexForSplit + limit),
-        summary: options.search || options.customerId ? undefined : SALE_OPEN_SUMMARY,
-      });
-  const data = split
-    ? await SaleInvoiceModel.find({
-        $or: [
-          { ...query, _id: { $in: split.creditedIds } },
-          { _id: { $in: split.aTopIds } },
-        ],
-      } as any)
-        .select("-products")
-        .sort({ createdAt: -1 })
-        .lean()
-    : await SaleInvoiceModel.find(query as any).select("-products").sort({ createdAt: -1 }).lean();
-  const aIds = new Set(split ? split.aTopIds : []);
-
-  const mapped = mapDbListToDtoList(data);
-  const creditedByInvoice = await getCreditedAmounts(mapped.map((r) => r.id), cutoff);
-  for (const dto of mapped) {
-    applyReturnFigures(asOfView(dto), creditedByInvoice.get(dto.id) || 0);
-    dto.source = "invoice";
-  }
-
-  const open = mapped.filter((d) => (d.balanceDue || 0) > 0 || (d.refundDue || 0) > 0);
-
-  const customerQuery: Record<string, unknown> = {
-    ...filter,
-    openingBalance: { $gt: 0 },
-    ...buildExactFilters(options as Record<string, unknown>, { customerId: "_id" }),
-  };
-  if (options.search) {
-    Object.assign(customerQuery, buildSearchCondition(options.search, ["name", "phone"]));
-  }
-  const customers = await CustomerModel.find(customerQuery)
-    .select("name openingBalance openingBalanceDate openingPaymentHistory createdAt adminId merchantId")
-    .lean();
-
-  // One lookup per tenant, not one per opening-balance row.
-  const currencyCache = new Map<string, string>();
-  const currencyFor = async (adminId: unknown, merchantId: unknown): Promise<string> => {
-    const key = `${adminId || ""}|${merchantId || ""}`;
-    if (!currencyCache.has(key)) {
-      currencyCache.set(key, await getTenantCurrency({ adminId: adminId ? String(adminId) : null, merchantId: merchantId ? String(merchantId) : null }));
-    }
-    return currencyCache.get(key) as string;
-  };
-
-  const openingRows: saleInvoiceDto[] = [];
-  for (const c of customers) {
-    const openedOn = (c as any).openingBalanceDate || c.createdAt;
-    if (cutoff && openedOn && new Date(openedOn).getTime() > cutoff.getTime()) continue;
-    const remaining = round2((Number(c.openingBalance) || 0) - sumOpeningPayments(upTo(c.openingPaymentHistory as any, cutoff)));
-    if (remaining <= 0) continue;
-    if (options.customerId && String(c._id) !== String(options.customerId)) continue;
-    openingRows.push({
-      id: `opening-${c._id}`,
-      invoiceNumber: "Opening balance",
-      customerId: String(c._id),
-      customerName: c.name || null,
-      date: formatDateOnly((c as any).openingBalanceDate || c.createdAt),
-      balanceDue: remaining,
-      refundDue: 0,
-      currency: await currencyFor(c.adminId, c.merchantId),
-      source: "opening",
-      total: remaining,
-      paymentStatus: "Pending",
-    });
-  }
-
-  // Assets sold on credit are receivables too (cleared from the asset's page).
-  const assetSaleRows = (await listOpenAssetSaleReceivables(filter, options, cutoff)) as saleInvoiceDto[];
-
-  // Newest first — latest receivable (invoice, asset sale or opening balance) on top.
-  const merged = [...openingRows, ...open, ...assetSaleRows].sort((a, b) => {
-    const ad = a.date || "";
-    const bd = b.date || "";
-    return String(bd).localeCompare(String(ad));
-  });
-
-  // Rows the database already totalled (aIds) are not summed twice.
-  const counted = merged.filter((d) => !aIds.has(d.id as string));
-  const totalBalanceDue = round2(counted.reduce((sum, d) => sum + (d.balanceDue || 0), 0) + (split?.aBalanceDue || 0));
-  const totalRefundDue = round2(counted.reduce((sum, d) => sum + (d.refundDue || 0), 0) + (split?.aRefundDue || 0));
-  const totalCountAll = counted.length + (split?.aCount || 0);
-
-  const startIndex = (page - 1) * limit;
-  const pageRows = merged.slice(startIndex, startIndex + limit);
-  // Populate (party / warehouse names…) just this page's invoices.
-  const pageInvoiceIds = pageRows.filter((r) => r.source === "invoice").map((r) => r.id);
-  const populatedById = new Map<string, ReturnType<typeof mapDbToDto>>();
-  if (pageInvoiceIds.length) {
-    let cursor = SaleInvoiceModel.find({ _id: { $in: pageInvoiceIds } });
-    for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
-    for (const doc of await cursor.lean()) {
-      const dto = mapDbToDto(doc);
-      applyReturnFigures(asOfView(dto), creditedByInvoice.get(dto.id) || 0);
-      dto.source = "invoice";
-      populatedById.set(dto.id, dto);
-    }
-  }
-  const result = pageRows.map((r) => (r.source === "invoice" && r.id ? populatedById.get(r.id) || r : r));
-
-  return { totalCount: split ? totalCountAll : merged.length, totalBalanceDue, totalRefundDue, result };
-};
-
 const get = async (id: string, filter: Record<string, unknown>): Promise<saleInvoiceDto | null> => {
   let cursor = SaleInvoiceModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   if (!data) return null;
 
@@ -873,7 +498,7 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<saleInv
   const creditNotes = await CreditNoteModel.find({ originalInvoiceId: id, status: { $ne: "Voided" } }).populate("products.variantId", "variantName").lean();
   applyReturnFigures(dto, creditNotes.filter((cn) => cn.status === "Applied").reduce((sum, cn) => sum + (cn.total || 0), 0));
   dto.returnedItems = creditNotes.flatMap((cn) =>
-    (cn.products || []).map((line: any) => {
+    (cn.products || []).map((line) => {
       const qty = Number(line.qty) || 0;
       const price = Number(line.price) || 0;
       const subtotal = round2(qty * price);
@@ -1222,126 +847,6 @@ const updateDeliveryStatus = async (
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };
 
-// Records a payment, recomputes paymentStatus, posts the AR-clearing entry.
-/** A payment or refund can't be dated before the invoice it belongs to. */
-const assertNotBeforeInvoice = (date: unknown, invoice: { invoiceDate?: unknown; createdAt?: unknown }, label: string): void => {
-  const d = String(toDateOnly(date as any) instanceof Date ? (toDateOnly(date as any) as Date).toISOString() : date).slice(0, 10);
-  const ref: any = invoice.invoiceDate || invoice.createdAt;
-  const inv = String(ref?.toISOString?.() || ref || "").slice(0, 10);
-  if (inv && d && d < inv) invalid(`${label} can't be before the invoice date (${inv}).`);
-};
-
-const addPayment = async (
-  id: string,
-  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
-  filter: Record<string, unknown>,
-  createdBy: string
-): Promise<SaleInvoiceResult> => {
-  positiveMoney((data as { amount?: unknown }).amount, "Amount");
-  notInFuture(data.date, "Date");
-  const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
-  if (!invoice) {
-    return { errorCode: "not_found", result: null };
-  }
-  if (invoice.deliveryStatus === "Cancelled") {
-    invalid("This invoice is cancelled — no payment can be recorded against it.");
-  }
-  assertNotBeforeInvoice(data.date, invoice, "Payment date");
-
-  const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  const creditedAmount = (await getCreditedAmounts([id])).get(id) || 0;
-  const balanceDue = (invoice.total || 0) - creditedAmount - paidToDate;
-  if (data.amount > balanceDue) {
-    return { errorCode: "exceeds_balance", result: null };
-  }
-
-  const scope: TenantScope = {
-    adminId: invoice.adminId ? String(invoice.adminId) : null,
-    merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
-  };
-
-  const accountsReceivable = await ensureAccountsReceivable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
-  await createJournalEntry({
-    tenant: scope,
-    createdBy,
-    date: new Date(data.date),
-    memo: `Payment received — Invoice ${invoice.invoiceNumber}`,
-    lines: [
-      { accountId: String(cashOrBank._id), debit: data.amount, credit: 0 },
-      { accountId: String(accountsReceivable._id), debit: 0, credit: data.amount },
-    ],
-  });
-
-  invoice.paymentHistory = [
-    ...(invoice.paymentHistory || []),
-    { date: toDateOnly(data.date), amount: data.amount, method: data.method || null, reference: data.reference || null },
-  ] as any;
-  const newPaid = paidToDate + data.amount;
-  invoice.paymentStatus = newPaid >= (invoice.total || 0) - creditedAmount ? "Paid" : "Partial";
-
-  await invoice.save();
-  await populateAll(invoice);
-  return { errorCode: "success", result: mapDbToDto(invoice) };
-};
-
-// Records cash actually handed back to the customer — the other half of the
-// return story addPayment doesn't cover. Only ever allowed up to whatever
-// they're really owed right now (paid so far, net of credits already
-// applied and any refund already paid out), recomputed fresh every call so
-// two refunds in a row can never together exceed what's actually due.
-const addRefund = async (
-  id: string,
-  data: { date: string; amount: number; method?: string; reference?: string; bankAccountId?: string | null },
-  filter: Record<string, unknown>,
-  createdBy: string
-): Promise<SaleInvoiceResult> => {
-  positiveMoney((data as { amount?: unknown }).amount, "Amount");
-  notInFuture(data.date, "Date");
-  const invoice = await SaleInvoiceModel.findOne({ _id: id, ...filter });
-  if (!invoice) {
-    return { errorCode: "not_found", result: null };
-  }
-
-  assertNotBeforeInvoice(data.date, invoice, "Refund date");
-  const paidToDate = (invoice.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  const refundedToDate = (invoice.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-  const creditedAmount = (await getCreditedAmounts([id])).get(id) || 0;
-  // A cancelled invoice bills nothing, so everything paid is refundable.
-  const netTotal = invoice.deliveryStatus === "Cancelled" ? 0 : (invoice.total || 0) - creditedAmount;
-  const refundDue = paidToDate - netTotal - refundedToDate;
-  if (data.amount > refundDue) {
-    return { errorCode: "exceeds_refund", result: null };
-  }
-
-  const scope: TenantScope = {
-    adminId: invoice.adminId ? String(invoice.adminId) : null,
-    merchantId: invoice.merchantId ? String(invoice.merchantId) : null,
-  };
-
-  const accountsReceivable = await ensureAccountsReceivable(scope, createdBy);
-  const cashOrBank = await getCashOrBankAccount(scope, data.method, data.bankAccountId);
-  await createJournalEntry({
-    tenant: scope,
-    createdBy,
-    date: new Date(data.date),
-    memo: `Refund paid — Invoice ${invoice.invoiceNumber}`,
-    lines: [
-      { accountId: String(accountsReceivable._id), debit: data.amount, credit: 0 },
-      { accountId: String(cashOrBank._id), debit: 0, credit: data.amount },
-    ],
-  });
-
-  invoice.refundHistory = [
-    ...(invoice.refundHistory || []),
-    { date: toDateOnly(data.date), amount: data.amount, method: data.method || null, reference: data.reference || null },
-  ] as any;
-
-  await invoice.save();
-  await populateAll(invoice);
-  return { errorCode: "success", result: mapDbToDto(invoice) };
-};
-
 // Delete is allowed before stock leaves (Pending/InTransit) or after a
 // Cancel. Delivered invoices stay — corrections go through a Credit Note.
 // Legacy rows that already decremented stock at create still hand it back.
@@ -1418,6 +923,6 @@ export {
 
 // Lets the start-up warm-up build the open-invoice summary of every tenant.
 registerOpenKind(
-  { invoiceModel: SaleInvoiceModel as any, noteModel: CreditNoteModel as any, sortDate: { $ifNull: ["$invoiceDate", "$createdAt"] } },
+  { invoiceModel: SaleInvoiceModel, noteModel: CreditNoteModel, sortDate: { $ifNull: ["$invoiceDate", "$createdAt"] } },
   { kind: "sale", baseMatch: { deliveryStatus: { $ne: "Cancelled" } } }
 );

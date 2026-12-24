@@ -24,7 +24,7 @@ export const assertActiveWarehouses = async (scope: TenantScope, ids: unknown[])
     .select("name")
     .lean();
   if (inactive.length) {
-    invalid(`Warehouse "${inactive.map((w: any) => w.name).join(", ")}" is inactive. Activate it first or pick another warehouse.`);
+    invalid(`Warehouse "${inactive.map((w) => w.name).join(", ")}" is inactive. Activate it first or pick another warehouse.`);
   }
 };
 
@@ -33,7 +33,7 @@ export const assertActiveVariants = async (scope: TenantScope, variantIds: unkno
   const list = uniq(variantIds);
   if (!list.length) return;
   const variants = await VariantModel.find({ _id: { $in: list } }).select("productId variantName").lean();
-  const productIds = uniq(variants.map((v: any) => v.productId));
+  const productIds = uniq(variants.map((v) => v.productId));
   if (!productIds.length) return;
   const inactive = await ProductModel.find({
     _id: { $in: productIds },

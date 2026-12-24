@@ -129,7 +129,7 @@ const create = async (
           ...(ownerId ? { _id: ownerId } : { role: "super_admin" }),
           $or: [{ booksLockedUntil: null }, { booksLockedUntil: { $lt: to } }],
         } as any,
-        { $set: { booksLockedUntil: to } } as any
+        { $set: { booksLockedUntil: to } }
       );
     }
     return {
@@ -150,7 +150,7 @@ const getAll = async (filter: Record<string, unknown>, page: number, limit: numb
   ]);
   return {
     totalCount: total,
-    result: rows.map((j: any) => {
+    result: rows.map((j) => {
       const credit = (j.lines || []).reduce((s: number, l: any) => s + (Number(l.credit) || 0), 0);
       return {
         id: String(j._id),

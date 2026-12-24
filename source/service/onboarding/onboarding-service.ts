@@ -97,7 +97,7 @@ const toggleTask = async (
   id: string,
   templateId: string,
   filter: Record<string, unknown>,
-  scope: TenantScope
+  _scope: TenantScope
 ): Promise<OnboardingResult> => {
   const onboarding = await findOnboarding(id, filter);
   if (!onboarding) return { errorCode: "not_found", result: null };

@@ -14,7 +14,7 @@ const config = process.env as any;
 // least one listed key.
 const requirePermission = (...keys: string[]) => {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const user = (req as any).user as RequestUser | undefined;
+    const user = (req).user as RequestUser | undefined;
     if (!user?.isSubUser) {
       next();
       return;
@@ -77,7 +77,7 @@ const enforceModulePermissions = async (req: Request, res: Response, next: NextF
       return;
     }
     res.json(error(`Access denied: your role needs the "${required}" permission for this action.`, Enums.ErrorCode.no_access));
-  } catch (err: any) {
+  } catch (err) {
     // Never hard-fail the request here — verifyToken remains the authority.
     next();
   }

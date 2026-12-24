@@ -33,9 +33,9 @@ const getOverview = async (filter: Record<string, unknown>): Promise<InventoryOv
 const getOverviewImpl = async (filter: Record<string, unknown>): Promise<InventoryOverview> => {
   const matchScope = toAggregateFilter(filter);
 
-  const totalProducts = await ProductModel.countDocuments(filter as any);
-  const totalVariants = await VariantModel.countDocuments(filter as any);
-  const totalCategories = await CategoryModel.countDocuments(filter as any);
+  const totalProducts = await ProductModel.countDocuments(filter);
+  const totalVariants = await VariantModel.countDocuments(filter);
+  const totalCategories = await CategoryModel.countDocuments(filter);
 
   // Value at cost: open batches at their own cost, the rest at the item's
   // average cost — the same basis COGS is booked on (see valueStockLevels).

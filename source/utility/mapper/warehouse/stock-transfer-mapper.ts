@@ -27,7 +27,7 @@ const mapDbToDto = (dbModel: IStockTransferModel): stockTransferDto => {
     status: dbModel.status || null,
     approvedBy: dbModel.approvedBy ? String(dbModel.approvedBy) : null,
     notes: dbModel.notes || null,
-    items: (dbModel.items || []).map((item: any) => {
+    items: (dbModel.items || []).map((item) => {
       const v = populated(item.variantId, "variantName");
       const b = populated(item.batchId, "batchNo");
       return {

@@ -8,6 +8,7 @@ import { buildScopeFilter, resolveTenantScope, RequestUser } from "../../utility
 import * as stockCountService from "../../service/warehouse/stock-count-service";
 import * as stockReportService from "../../service/warehouse/stock-report-service";
 import { validateDateRange } from "../../utility/helper/input-guard";
+import { errorText } from "../../utility/helper/error-text";
 
 const pageOf = (q: { page?: string }) => (!q.page || isNaN(Number(q.page)) ? 1 : Math.max(1, Number(q.page)));
 // limit=0 means every row (exports); anything else is a page size.
@@ -51,8 +52,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit, result.summary));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -91,7 +92,7 @@ const adjustmentHistory = async (req: Request, res: Response): Promise<Response>
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
+  } catch (err) {
     return failure(res, err);
   }
 };
@@ -104,8 +105,8 @@ const summary = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await stockLevelService.getStockSummary(filter, query.warehouseId || undefined);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -116,8 +117,8 @@ const count = async (req: Request, res: Response): Promise<Response> => {
     const scope = resolveTenantScope(user, req.body);
     const result = await stockCountService.postCount(req.body, scope, user.id);
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -147,7 +148,7 @@ const reportHandler =
       const filter = buildScopeFilter(user, query);
       const result = await run(filter, query, page, limit);
       return res.json(pagination(result.result, result.totalCount, page, limit, result.summary));
-    } catch (err: any) {
+    } catch (err) {
       return failure(res, err);
     }
   };

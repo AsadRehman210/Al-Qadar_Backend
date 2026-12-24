@@ -116,7 +116,7 @@ const run = async (): Promise<void> => {
   const dbAddress = process.env.DB_ADDRESS || "mongodb://localhost:27017/genaric_code_auth";
   await mongoose.connect(dbAddress);
 
-  let admin =
+  const admin =
     (process.env.HR_SEED_ADMIN_ID
       ? await AccountModel.findById(process.env.HR_SEED_ADMIN_ID)
       : null) ||

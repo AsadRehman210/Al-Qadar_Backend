@@ -4,6 +4,7 @@ import { success, error, missingError } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { errorText } from "../../utility/helper/error-text";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -14,8 +15,8 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const scope = resolveTenantScope(user, req.body);
     const result = await templateService.create(req.body, scope, user.id);
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -28,8 +29,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -42,8 +43,8 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -56,8 +57,8 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -69,8 +70,8 @@ const reorder = async (req: Request, res: Response): Promise<Response> => {
     if (!orderedIds.length) return res.json(missingError([["orderedIds", true]]));
     const result = await templateService.reorder(orderedIds, filter);
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

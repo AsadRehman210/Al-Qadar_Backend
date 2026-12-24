@@ -13,6 +13,7 @@ import { Messages } from "../../utility/helper/constants/message";
 import { requestLang } from "../../utility/i18n/translate";
 import * as Enums from "../../utility/helper/constants/enum";
 import { credentialsError } from "../../utility/helper/credentials";
+import { errorText } from "../../utility/helper/error-text";
 
 const login = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -34,8 +35,8 @@ const login = async (req: Request, res: Response): Promise<Response> => {
       return res.json(success(result.message, result.errorCode, result.result));
     }
     return res.json(error(result.message, result.errorCode));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -46,8 +47,8 @@ const me = async (req: Request, res: Response): Promise<Response> => {
       return res.json(success(result.message, result.errorCode, result.result));
     }
     return res.json(error(result.message, result.errorCode));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -55,8 +56,8 @@ const logout = async (req: Request, res: Response): Promise<Response> => {
   try {
     await endSessions(req.user as RequestUser);
     return res.json(success(Messages.MSG_LOGOUT_SUCCESS, Enums.ErrorCode.success));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_LOGOUT_FAILED, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_LOGOUT_FAILED, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -74,8 +75,8 @@ const forgotPassword = async (req: Request, res: Response): Promise<Response> =>
       return res.json(success(result.message, result.errorCode));
     }
     return res.json(error(result.message, result.errorCode));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -93,8 +94,8 @@ const verifyOtp = async (req: Request, res: Response): Promise<Response> => {
       return res.json(success(result.message, result.errorCode));
     }
     return res.json(error(result.message, result.errorCode));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -114,8 +115,8 @@ const resetPassword = async (req: Request, res: Response): Promise<Response> => 
       return res.json(success(result.message, result.errorCode));
     }
     return res.json(error(result.message, result.errorCode));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

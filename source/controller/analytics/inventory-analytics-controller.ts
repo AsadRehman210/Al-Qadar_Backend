@@ -4,6 +4,7 @@ import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { errorText } from "../../utility/helper/error-text";
 
 const getOverview = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -12,8 +13,8 @@ const getOverview = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await inventoryAnalyticsService.getOverview(filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -24,8 +25,8 @@ const getExpiryBuckets = async (req: Request, res: Response): Promise<Response> 
     const filter = buildScopeFilter(user, query);
     const result = await inventoryAnalyticsService.getExpiryBuckets(filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -48,8 +49,8 @@ const getExpiryBucketDetail = async (req: Request, res: Response): Promise<Respo
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

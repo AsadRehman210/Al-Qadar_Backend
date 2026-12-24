@@ -3,6 +3,7 @@ import * as currencyService from "../../service/reference/currency-service";
 import { error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
+import { errorText } from "../../utility/helper/error-text";
 
 const getCurrencies = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -18,8 +19,8 @@ const getCurrencies = async (req: Request, res: Response): Promise<Response> => 
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(pageItems, all.length, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

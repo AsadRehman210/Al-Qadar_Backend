@@ -77,3 +77,31 @@ export const stockOf = async (owner: Client, shop: Shop) => {
   const row = rows[0] || { totalQty: 0, availableQty: 0, reservedQty: 0 };
   return { onHand: row.totalQty, reserved: row.reservedQty, available: row.availableQty };
 };
+
+export const newEmployee = async (owner: Client) => {
+  const n = ++items;
+  const department = await owner.ok("POST", "/department", { name: `Operations ${n}`, code: `OPS-${n}` });
+  const designation = await owner.ok("POST", "/designation", { title: `Clerk ${n}`, departmentId: idOf(department) });
+  const employee = await owner.ok("POST", "/employee", {
+    first_name: `Staff ${n}`,
+    departmentId: idOf(department),
+    designationId: idOf(designation),
+    joining_date: `${Number(today().slice(0, 4)) - 1}-01-01`,
+  });
+  return idOf(employee);
+};
+
+export const newWarehouse = async (owner: Client): Promise<string> => {
+  const n = ++items;
+  return idOf(await owner.ok("POST", "/warehouse/warehouse", { name: `Depot ${n}`, code: `DP-${n}` }));
+};
+
+// An empty list answers "No Record Found" (success: false), so that is not a failure.
+export const batchesOf = async (owner: Client, variantId: string, warehouseId: string): Promise<any[]> => {
+  const reply = await owner.send("GET", `/inventory/stock-batch?variantId=${variantId}&warehouseId=${warehouseId}`);
+  if (!reply.success) assert.match(String(reply.message), /no record/i);
+  return rowsOf(reply.result);
+};
+
+export const onHandAt = async (owner: Client, variantId: string, warehouseId: string): Promise<number> =>
+  (await batchesOf(owner, variantId, warehouseId)).reduce((sum: number, b: any) => sum + (b.remainingQty || 0), 0);

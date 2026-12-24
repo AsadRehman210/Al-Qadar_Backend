@@ -29,7 +29,7 @@ const mapDbToDto = (dbModel: IEmployeeRequestModel): employeeRequestDto => {
     employeeName: emp.name,
     employeeCode: emp.code,
     department: populatedDepartmentName(dbModel.employeeId),
-    managerId: dbModel.managerId ? String((dbModel.managerId as any)?._id || dbModel.managerId) : null,
+    managerId: dbModel.managerId ? String((dbModel.managerId)?._id || dbModel.managerId) : null,
     managerName: populatedManagerName(dbModel.managerId),
     details: dbModel.details || {},
     summary: dbModel.summary || null,

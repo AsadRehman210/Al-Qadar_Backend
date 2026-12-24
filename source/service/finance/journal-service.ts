@@ -419,7 +419,7 @@ const postReversal = async (
         credit: Number(l.debit) || 0,
       })),
     });
-    original!.reversedById = reversal._id as any;
+    original!.reversedById = reversal._id;
     if (reason) original!.reversalReason = reason;
     await original!.save();
     return reversal;

@@ -265,7 +265,7 @@ const getInvoices = async (
   };
 };
 
-export interface PaymentListOptions extends InvoiceListOptions {}
+export type PaymentListOptions = InvoiceListOptions;
 
 // GET /:id/payments — every payment entry across this customer's invoices,
 // flattened, filtered (date/amount/invoice number) and sorted newest-first.
@@ -642,7 +642,7 @@ const addOpeningPayment = async (
       reference: data.reference || null,
       bankAccountId: data.method !== "Cash" && data.bankAccountId ? data.bankAccountId : null,
     },
-  ] as any;
+  ];
   customer.updatedAt = new Date();
   await customer.save();
 

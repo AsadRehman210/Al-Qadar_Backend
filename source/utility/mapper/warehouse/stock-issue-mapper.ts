@@ -33,7 +33,7 @@ const mapDbToDto = (dbModel: IStockIssueModel): stockIssueDto => {
     reversedAt: dbModel.reversedAt || null,
     reversalReason: dbModel.reversalReason || null,
     reversedBy: dbModel.reversedBy ? String(dbModel.reversedBy) : null,
-    items: (dbModel.items || []).map((item: any) => {
+    items: (dbModel.items || []).map((item) => {
       const v = populated(item.variantId, "variantName");
       const b = populated(item.batchId, "batchNo");
       return {

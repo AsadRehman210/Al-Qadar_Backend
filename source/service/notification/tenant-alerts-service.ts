@@ -1,3 +1,4 @@
+import { log } from "../../utility/helper/logger";
 import mongoose from "mongoose";
 import nodemailer from "nodemailer";
 import { AccountModel } from "../../model/account/account-model";
@@ -86,7 +87,7 @@ const paymentsDue = async (scope: TenantScope, now: Date): Promise<AlertDraft | 
   ]);
   const customerIds = [...new Set(rec.result.map((d) => d.customerId).filter(Boolean))].map((id) => oid(id));
   const terms = new Map(
-    (await CustomerModel.find({ _id: { $in: customerIds } }).select("creditDays").lean()).map((c: any) => [String(c._id), c.creditDays]),
+    (await CustomerModel.find({ _id: { $in: customerIds } }).select("creditDays").lean()).map((c) => [String(c._id), c.creditDays]),
   );
   const dueOf = (date: string | null | undefined, days: number) => {
     const d = date ? new Date(String(date).slice(0, 10) + "T00:00:00Z") : null;
@@ -227,7 +228,7 @@ const sendDigest = async (to: string, company: string, drafts: AlertDraft[], dat
     await transporter.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER || "", to, subject, html });
     return true;
   } catch (err) {
-    console.error("[alerts] digest email failed:", (err as Error)?.message);
+    log.error("[alerts] digest email failed:", (err as Error)?.message);
     return false;
   }
 };
@@ -263,7 +264,7 @@ const runAlertsForTenant = async (scope: TenantScope, now: Date = new Date()): P
     try {
       draft = await collect();
     } catch (err) {
-      console.error("[alerts] collector failed:", (err as Error)?.message);
+      log.error("[alerts] collector failed:", (err as Error)?.message);
     }
     if (!draft) continue;
     // Insert only if today's row for this type doesn't exist yet.
@@ -280,7 +281,7 @@ const runAlertsForTenant = async (scope: TenantScope, now: Date = new Date()): P
     email = (await sendDigest(s.alertEmail, owner.companyName || owner.name || "Your company", created.map((c) => c.draft), date, s.emailLanguage)) ? "sent" : "failed";
   }
   if (created.length) {
-    await NotificationModel.updateMany({ _id: { $in: created.map((c) => c.id) } } as any, { $set: { emailStatus: email } } as any);
+    await NotificationModel.updateMany({ _id: { $in: created.map((c) => c.id) } } as any, { $set: { emailStatus: email } });
   }
   return { created: created.length, types: created.map((c) => c.draft.type), email };
 };
@@ -291,11 +292,11 @@ const runAlertsForAllTenants = async (now: Date = new Date()): Promise<void> => 
     .select("_id role adminId")
     .lean();
   for (const a of tenants) {
-    const scope: TenantScope = a.role === "merchant" ? ({ adminId: a.adminId ? String(a.adminId) : null, merchantId: String(a._id) } as any) : ({ adminId: String(a._id), merchantId: null } as any);
+    const scope: TenantScope = a.role === "merchant" ? ({ adminId: a.adminId ? String(a.adminId) : null, merchantId: String(a._id) }) : ({ adminId: String(a._id), merchantId: null });
     try {
       await runAlertsForTenant(scope, now);
     } catch (err) {
-      console.error(`[alerts] tenant ${a._id} failed:`, (err as Error)?.message);
+      log.error(`[alerts] tenant ${a._id} failed:`, (err as Error)?.message);
     }
   }
 };

@@ -5,6 +5,7 @@ import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { errorText } from "../../utility/helper/error-text";
 
 const getOverview = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -13,8 +14,8 @@ const getOverview = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await salesAnalyticsService.getOverview(filter, { fromDate: query.fromDate, toDate: query.toDate });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -26,8 +27,8 @@ const getProfitTrend = async (req: Request, res: Response): Promise<Response> =>
     const months = !query.months || isNaN(Number(query.months)) ? 12 : Number(query.months);
     const result = await salesAnalyticsService.getProfitTrend(filter, months);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -39,8 +40,8 @@ const getTopProducts = async (req: Request, res: Response): Promise<Response> =>
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
     const result = await salesAnalyticsService.getTopProducts(filter, { fromDate: query.fromDate, toDate: query.toDate, limit, sortBy: query.sortBy });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -65,8 +66,8 @@ const getPurchaseReport = async (req: Request, res: Response): Promise<Response>
         page_number: page,
       })
     );
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -82,8 +83,8 @@ const getTopProductsPaginated = async (req: Request, res: Response): Promise<Res
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -97,8 +98,8 @@ const getBusinessSummary = async (req: Request, res: Response): Promise<Response
     const months = !query.months || isNaN(Number(query.months)) ? 12 : Number(query.months);
     const result = await businessAnalyticsService.getBusinessSummary(filter, months);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

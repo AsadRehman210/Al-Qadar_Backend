@@ -65,7 +65,7 @@ const logoMulter = multer({
 const logoUpload = (req: Request, res: Response, next: NextFunction): void => {
   logoMulter.single("logo")(req, res, (err: unknown) => {
     if (!err) {
-      const file = (req as any).file as { path: string; filename: string } | undefined;
+      const file = (req).file as { path: string; filename: string } | undefined;
       if (file) {
         const ext = sniffImageExt(file.path);
         if (!ext) {

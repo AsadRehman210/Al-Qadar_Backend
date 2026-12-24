@@ -4,7 +4,7 @@ import { formatDateOnly } from "../../helper/date-only";
 import { mapAudit } from "../../helper/audit";
 
 const paidOf = (dbModel: IAssetPurchaseModel): number =>
-  (dbModel.paymentHistory || []).filter((p: any) => !p.reversedAt).reduce((sum, p) => sum + (p.amount || 0), 0);
+  (dbModel.paymentHistory || []).filter((p) => !p.reversedAt).reduce((sum, p) => sum + (p.amount || 0), 0);
 
 const mapDbToDto = (dbModel: IAssetPurchaseModel): assetPurchaseDto => {
   const paidAmount = Math.round(paidOf(dbModel) * 100) / 100;
@@ -12,12 +12,12 @@ const mapDbToDto = (dbModel: IAssetPurchaseModel): assetPurchaseDto => {
   return {
     id: String(dbModel._id),
     purchaseNumber: dbModel.purchaseNumber || null,
-    supplierId: dbModel.supplierId ? String((dbModel.supplierId as any)._id || dbModel.supplierId) : null,
+    supplierId: dbModel.supplierId ? String((dbModel.supplierId)._id || dbModel.supplierId) : null,
     supplierName: (dbModel.supplierId as any)?.name || null,
     date: formatDateOnly(dbModel.date),
     lines: (dbModel.lines || []).map((line) => ({
       name: line.name || null,
-      categoryId: line.categoryId ? String((line.categoryId as any)._id || line.categoryId) : null,
+      categoryId: line.categoryId ? String((line.categoryId)._id || line.categoryId) : null,
       categoryName: (line.categoryId as any)?.name || null,
       qty: line.qty ?? 0,
       price: line.price ?? 0,
@@ -47,17 +47,17 @@ const mapDbToDto = (dbModel: IAssetPurchaseModel): assetPurchaseDto => {
       method: p.method || null,
       reference: p.reference || null,
       bankAccountId: p.bankAccountId
-        ? String((p.bankAccountId as any)._id || p.bankAccountId)
+        ? String((p.bankAccountId)._id || p.bankAccountId)
         : null,
-      bankAccountName: (p.bankAccountId as any)?.name || null,
+      bankAccountName: (p.bankAccountId)?.name || null,
     })),
     paidAmount,
     balanceDue: dbModel.status === "Voided" ? 0 : Math.round((total - paidAmount) * 100) / 100,
-    voidedAt: (dbModel as any).voidedAt || null,
-    voidReason: (dbModel as any).voidReason || null,
+    voidedAt: (dbModel).voidedAt || null,
+    voidReason: (dbModel).voidReason || null,
     initialPaidAmount: dbModel.initialPaidAmount ?? null,
     initialBankAccountId: dbModel.initialBankAccountId
-      ? String((dbModel.initialBankAccountId as any)._id || dbModel.initialBankAccountId)
+      ? String((dbModel.initialBankAccountId)._id || dbModel.initialBankAccountId)
       : null,
     initialPaymentMethod: dbModel.initialPaymentMethod || null,
     initialPaymentDate: formatDateOnly(dbModel.initialPaymentDate),

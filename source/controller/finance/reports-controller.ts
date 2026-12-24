@@ -6,6 +6,7 @@ import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, resolveTenantScope, RequestUser } from "../../utility/helper/tenant-scope";
 import { validateDateRange } from "../../utility/helper/input-guard";
 import { getSettings } from "../../service/setup/tenant-settings-service";
+import { errorText } from "../../utility/helper/error-text";
 
 const getTrialBalance = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -14,8 +15,8 @@ const getTrialBalance = async (req: Request, res: Response): Promise<Response> =
     const filter = buildScopeFilter(user, query);
     const result = await reportsService.getTrialBalance(filter, validateDateRange(query.fromDate, query.toDate));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -26,8 +27,8 @@ const getProfitAndLoss = async (req: Request, res: Response): Promise<Response> 
     const filter = buildScopeFilter(user, query);
     const result = await reportsService.getProfitAndLoss(filter, validateDateRange(query.fromDate, query.toDate));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -44,8 +45,8 @@ const getBalanceSheet = async (req: Request, res: Response): Promise<Response> =
       fiscalYearStartMonth: query.fiscalYearStartMonth ? Number(query.fiscalYearStartMonth) : settings.fiscalYearStartMonth,
     });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -56,8 +57,8 @@ const getVatSummary = async (req: Request, res: Response): Promise<Response> => 
     const filter = buildScopeFilter(user, query);
     const result = await reportsService.getVatSummary(filter, validateDateRange(query.fromDate, query.toDate));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -68,8 +69,8 @@ const getCashFlow = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await reportsService.getCashFlow(filter, validateDateRange(query.fromDate, query.toDate));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

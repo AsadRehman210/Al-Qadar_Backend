@@ -206,7 +206,7 @@ const validateEmployeeInput = (data: Partial<CreateEmployeeInput>, partial: bool
     }
   }
   if (Array.isArray(d.weekly_schedule)) {
-    const days = d.weekly_schedule.map((x: any) => x?.day);
+    const days = d.weekly_schedule.map((x) => x?.day);
     const valid = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
     if (days.some((x: string) => !valid.includes(x)) || new Set(days).size !== days.length) invalid("Weekly schedule has an invalid or repeated day.");
   }
@@ -627,11 +627,11 @@ const reassignReports = async (
 ): Promise<void> => {
   await EmployeeModel.updateMany(
     { managerEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId } as any,
-    { $set: { managerEmployeeId: newManagerId } } as any
+    { $set: { managerEmployeeId: newManagerId } }
   );
   await DepartmentModel.updateMany(
     { hodEmployeeId: employeeId, adminId: tenant.adminId, merchantId: tenant.merchantId } as any,
-    { $set: { hodEmployeeId: null } } as any
+    { $set: { hodEmployeeId: null } }
   );
 };
 

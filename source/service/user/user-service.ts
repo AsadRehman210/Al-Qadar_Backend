@@ -176,7 +176,7 @@ const getAll = async (
     .lean();
   const count = await userModel.countDocuments(query);
 
-  return { totalCount: count, result: mapDbListToDtoList(data as any) };
+  return { totalCount: count, result: mapDbListToDtoList(data) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<userDto | null> => {
@@ -185,7 +185,7 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<userDto
     .findOne({ _id: id, ...filter, ...NOT_DELETED })
     .populate(ROLE_POPULATE)
     .lean();
-  return data ? mapDbToDto(data as any) : null;
+  return data ? mapDbToDto(data) : null;
 };
 
 const update = async (
@@ -242,7 +242,7 @@ const update = async (
     .lean();
   if (!updated) return { errorCode: "not_found", result: null };
 
-  return { errorCode: "updated", result: mapDbToDto(updated as any) };
+  return { errorCode: "updated", result: mapDbToDto(updated) };
 };
 
 const setStatus = async (
@@ -260,7 +260,7 @@ const setStatus = async (
     .populate(ROLE_POPULATE)
     .lean();
   if (!updated) return { errorCode: "not_found", result: null };
-  return { errorCode: "updated", result: mapDbToDto(updated as any) };
+  return { errorCode: "updated", result: mapDbToDto(updated) };
 };
 
 const deleteByID = async (

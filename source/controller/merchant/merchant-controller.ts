@@ -23,6 +23,7 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { credentialsError, profileTextError } from "../../utility/helper/credentials";
 import { publicLogoPath, removeStoredLogo } from "../../utility/helper/logo-upload";
+import { errorText } from "../../utility/helper/error-text";
 
 const create = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -65,8 +66,8 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
     }
     return res.json(error(Messages.MSG_SOME_ERROR_OCCURED, Enums.ErrorCode.failed));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -102,8 +103,8 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -120,8 +121,8 @@ const linkAdmin = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_ADMIN_NOT_EXIST, Enums.ErrorCode.invalid_id));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -132,8 +133,8 @@ const unlinkAdmin = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_MERCHANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -144,8 +145,8 @@ const activate = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_MERCHANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -156,8 +157,8 @@ const deactivate = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_MERCHANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -178,8 +179,8 @@ const unlock = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_ACCOUNT_NOT_LOCKED, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_ACCOUNT_UNLOCKED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -200,8 +201,8 @@ const unlockOpeningStock = async (req: Request, res: Response): Promise<Response
       return res.json(error(Messages.MSG_OPENING_STOCK_NOT_IMPORTED, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_OPENING_STOCK_UNLOCKED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -226,8 +227,8 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_USER_IS_NOT_AUTHORIZED, Enums.ErrorCode.no_access));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -242,8 +243,8 @@ const getPayments = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_LIST, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -272,8 +273,8 @@ const getAllMerchants = async (req: Request, res: Response): Promise<Response> =
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -285,8 +286,8 @@ const getMerchantSummary = async (req: Request, res: Response): Promise<Response
     };
     const result = await getSummary(requester, req.query as { adminId?: string });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -301,8 +302,8 @@ const getMerchant = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_MERCHANT_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

@@ -36,7 +36,7 @@ const mapDbToDto = (dbModel: ILeaveModel): leaveDto => {
   employeeName: emp.name,
   employeeCode: emp.code,
   department: populatedDepartmentName(dbModel.employeeId),
-  leaveTypeId: dbModel.leaveTypeId ? String((dbModel.leaveTypeId as any)?._id || dbModel.leaveTypeId) : null,
+  leaveTypeId: dbModel.leaveTypeId ? String((dbModel.leaveTypeId)?._id || dbModel.leaveTypeId) : null,
   leaveTypeName: populatedLeaveTypeName(dbModel.leaveTypeId),
   fromDate: dbModel.fromDate || null,
   toDate: dbModel.toDate || null,

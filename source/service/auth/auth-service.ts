@@ -1,3 +1,4 @@
+import { log } from "../../utility/helper/logger";
 import { ensurePlatformBooks } from "../finance/chart-of-account-service";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
@@ -189,7 +190,7 @@ const login = async (
 
   // The Super Admin's platform books are created on first use.
   if (account.role === Enums.AccountRole.super_admin) {
-    await ensurePlatformBooks().catch((err) => console.error("[finance] platform books check failed:", err?.message || err));
+    await ensurePlatformBooks().catch((err) => log.error("[finance] platform books check failed:", err?.message || err));
   }
 
   const accountDtoResult = applyOwnerIdentity(await toSessionAccount(account), account);
@@ -366,7 +367,7 @@ const requestPasswordResetOtp = async (email: string, lang: "en" | "ur" | "ar" =
   // testable without email. This is NOT a fallback code; it's the same
   // random value stored above and required by resetPasswordWithOtp below.
   if (process.env.PRODUCTION !== "TRUE") {
-    console.log(`[dev] password reset OTP for ${account.email}: ${code}`);
+    log.info(`[dev] password reset OTP for ${account.email}: ${code}`);
   }
 
   // Fire-and-forget via Agenda instead of awaiting the SMTP round-trip
@@ -378,7 +379,7 @@ const requestPasswordResetOtp = async (email: string, lang: "en" | "ur" | "ar" =
   try {
     await agenda.now('send-otp-email', { email: account.email, code, lang });
   } catch (err) {
-    console.error('[agenda] failed to schedule send-otp-email:', err);
+    log.error('[agenda] failed to schedule send-otp-email:', err);
   }
 
   return { errorCode: Enums.ErrorCode.success, message: Messages.MSG_OTP_SENT };

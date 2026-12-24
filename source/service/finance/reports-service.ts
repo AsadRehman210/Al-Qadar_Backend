@@ -214,8 +214,8 @@ const getVatSummary = async (
   options: { fromDate?: string; toDate?: string } = {}
 ): Promise<{ outputVat: number; inputVat: number; netVat: number; outstandingOutput: number; outstandingInput: number }> => {
   const accounts = await ChartOfAccountModel.find({ ...filter, code: { $in: ["2050", "1150"] } }, { code: 1 }).lean();
-  const codeById = new Map(accounts.map((a: any) => [String(a._id), a.code]));
-  const ids = accounts.map((a: any) => new mongoose.Types.ObjectId(String(a._id)));
+  const codeById = new Map(accounts.map((a) => [String(a._id), a.code]));
+  const ids = accounts.map((a) => new mongoose.Types.ObjectId(String(a._id)));
   const dateRange: Record<string, Date> = {};
   if (options.fromDate) dateRange.$gte = new Date(options.fromDate);
   if (options.toDate) {
@@ -356,7 +356,7 @@ const warmCashFlowRollups = async (): Promise<void> => {
     const defaults = await ChartOfAccountModel.find({ ...filter, code: { $in: ["1000", "1010"] } }).select("_id").lean();
     const banks = await BankAccountModel.find(filter).select("chartAccountId").lean();
     const ids = [...new Set([...defaults.map((a) => String(a._id)), ...banks.map((b) => String(b.chartAccountId)).filter(Boolean)])];
-    if (ids.length) await refreshCashflow(filter as any, ids.map((id) => new mongoose.Types.ObjectId(id)));
+    if (ids.length) await refreshCashflow(filter, ids.map((id) => new mongoose.Types.ObjectId(id)));
   }
 };
 

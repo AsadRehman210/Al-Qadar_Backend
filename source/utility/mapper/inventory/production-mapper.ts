@@ -32,7 +32,7 @@ const mapDbToDto = (dbModel: IProductionOrderModel): productionOrderDto => {
     };
   });
 
-  let outputLines = (dbModel.outputLines || []).map((line: any) => {
+  let outputLines = (dbModel.outputLines || []).map((line) => {
     const wh = populated(line.warehouseId, "name");
     return {
       warehouseId: wh.id || "",
@@ -63,10 +63,10 @@ const mapDbToDto = (dbModel: IProductionOrderModel): productionOrderDto => {
     reversalReason: dbModel.reversalReason || null,
     // User date: new docs use completedDate; legacy used scheduledDate.
     // finishedAt: new docs; legacy stamped the finish time into completedDate while scheduledDate held the form date.
-    completedDate: formatDateOnly((dbModel as any).scheduledDate ?? dbModel.completedDate),
+    completedDate: formatDateOnly((dbModel).scheduledDate ?? dbModel.completedDate),
     finishedAt: formatDateOnly(
-      (dbModel as any).finishedAt ??
-        ((dbModel as any).scheduledDate && dbModel.completedDate ? dbModel.completedDate : null)
+      (dbModel).finishedAt ??
+        ((dbModel).scheduledDate && dbModel.completedDate ? dbModel.completedDate : null)
     ),
     outputVariantId: output.id,
     outputVariantName: output.name,

@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import crypto from "crypto";
 import jwt, { SignOptions } from 'jsonwebtoken';
 import nodemailer from 'nodemailer';
@@ -35,9 +36,9 @@ const sendOtpEmail = async (email: string, code: string, lang: EmailLang = 'en')
 
   try {
     const info = await transporter.sendMail(mailOptions);
-    console.log('OTP email sent: ' + info.response);
+    log.info('OTP email sent: ' + info.response);
   } catch (error) {
-    console.error('Error sending OTP email: ', error);
+    log.error('Error sending OTP email: ', error);
   }
 };
 
@@ -89,11 +90,11 @@ function writeConsole(message: string, data?: any): void {
   const production = process.env.PRODUCTION;
   if (data != null) {
     if (production === "TRUE" || production === "true") {
-      console.log(`${message} ${data}`);
+      log.info(`${message} ${data}`);
     }
   } else {
     if (production === "TRUE" || production === "true") {
-      console.log(message);
+      log.info(message);
     }
   }
 }

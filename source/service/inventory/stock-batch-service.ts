@@ -188,13 +188,13 @@ const getAll = async (
     ? { expiryDate: 1 }
     : (options.sortId && SORT_MAP[options.sortId]) || { createdAt: -1 };
   let cursor = StockBatchModel.find(query).skip(startIndex).limit(limit).sort(sort);
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await StockBatchModel.countDocuments(query);
 
   const free = await getAvailableByBatch(filter, data as any[], options.excludeInvoiceId);
   const result = mapDbListToDtoList(data).map((dto) => {
-    const availableQty = free.get(dto.id) ?? Number(dto.remainingQty) ?? 0;
+    const availableQty = free.get(dto.id) ?? (Number(dto.remainingQty) || 0);
     return { ...dto, availableQty, reservedQty: Math.max(0, round3((Number(dto.remainingQty) || 0) - availableQty)) };
   });
   return { totalCount: count, result };

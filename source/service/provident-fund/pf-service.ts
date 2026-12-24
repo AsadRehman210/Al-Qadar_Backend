@@ -118,7 +118,7 @@ const creditAccount = async (
         totalEmployeeContrib: employeeContribution,
         totalEmployerContrib: employerContribution,
       },
-    } as any,
+    },
     { returnDocument: "after" }
   );
 

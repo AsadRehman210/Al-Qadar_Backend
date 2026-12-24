@@ -11,10 +11,11 @@ export interface Reply {
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
-export const request = async (method: string, path: string, token?: string, body?: unknown): Promise<Reply> => {
+export const request = async (method: string, path: string, token?: string, body?: unknown, extra: Record<string, string> = {}): Promise<Reply> => {
   const res = await fetch(`${baseUrl}/api${path}`, {
     method,
     headers: {
+      ...extra,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
     },
@@ -35,7 +36,7 @@ export const login = async (email: string, password: string): Promise<string> =>
 
 // A signed-in caller whose helpers fail the test with the server's own reason.
 export const client = (token: string) => {
-  const send = (method: string, path: string, body?: unknown) => request(method, path, token, body);
+  const send = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => request(method, path, token, body, headers);
   const ok = async (method: string, path: string, body?: unknown): Promise<any> => {
     const reply = await send(method, path, body);
     assert.equal(reply.success, true, `${method} ${path}: ${reply.message} ${reply.error_message || ""}`);

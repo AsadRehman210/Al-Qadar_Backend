@@ -9,6 +9,7 @@ import { sessionTooOld, revokedBy } from '../source/utility/helper/session';
 import { resolveActorId } from '../source/utility/helper/tenant-scope';
 import { runWithActor } from '../source/utility/helper/audit';
 import { runForTenant } from '../source/utility/helper/transaction';
+import { errorText } from "../source/utility/helper/error-text";
 
 const config = process.env as any;
 
@@ -110,8 +111,8 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
             // Re-read live too, so linking/unlinking an employee applies at once.
             decoded.employeeId = subUser.employeeId ? String(subUser.employeeId) : null;
         }
-    } catch (err: any) {
-        res.json(error(messages.Messages.MSG_DB_CONNECTION_ERROR, Enums.ErrorCode.exception, err.message));
+    } catch (err) {
+        res.json(error(messages.Messages.MSG_DB_CONNECTION_ERROR, Enums.ErrorCode.exception, errorText(err)));
         return;
     }
 

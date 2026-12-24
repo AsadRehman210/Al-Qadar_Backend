@@ -48,12 +48,12 @@ const outstandingVat = async (scope: TenantScope, periodTo: Date) => {
     { code: 1 }
   ).lean();
   if (!accounts.length) return { output: 0, input: 0 };
-  const codeById = new Map(accounts.map((a: any) => [String(a._id), a.code]));
+  const codeById = new Map(accounts.map((a) => [String(a._id), a.code]));
   const grouped = await LedgerLineModel.aggregate([
     {
       $match: {
         ...toAggregateFilter({ adminId: scope.adminId, merchantId: scope.merchantId }),
-        accountId: { $in: accounts.map((a: any) => new mongoose.Types.ObjectId(String(a._id))) },
+        accountId: { $in: accounts.map((a) => new mongoose.Types.ObjectId(String(a._id))) },
         $or: [{ source: VAT_SETTLEMENT_SOURCE }, { date: { $lte: endOfDay(periodTo) } }],
       },
     },
@@ -263,7 +263,7 @@ const reverse = async (
   doc.reversedAt = new Date();
   doc.reversedBy = actor as any;
   doc.reverseReason = reason;
-  doc.reverseJournalEntryId = reversal._id as any;
+  doc.reverseJournalEntryId = reversal._id;
   await doc.save();
   await doc.populate("bankAccountId", "name");
   return { errorCode: "success", result: toDto(doc as IVatSettlementModel) };

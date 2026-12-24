@@ -147,14 +147,14 @@ const voidEntry = async (id: string, filter: Record<string, unknown>, actor: str
     scope,
     actor,
     new Date(),
-    `Void — ${entry.description || (entry as any).source || "Income entry"}`,
+    `Void — ${entry.description || (entry).source || "Income entry"}`,
     reason
   );
   entry.status = "Voided";
   entry.voidedAt = new Date();
   entry.voidedBy = actor as any;
   entry.voidReason = reason;
-  entry.voidJournalEntryId = reversal._id as any;
+  entry.voidJournalEntryId = reversal._id;
   await entry.save();
   await entry.populate("bankAccountId", "name");
   await entry.populate("revenueAccountId", "code name");

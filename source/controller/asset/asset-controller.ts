@@ -5,6 +5,7 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { requireReason } from "../../service/finance/journal-service";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { errorText } from "../../utility/helper/error-text";
 
 const ERROR_MESSAGE: Record<string, string> = {
   not_found: Messages.MSG_ASSET_NOT_EXIST,
@@ -39,8 +40,8 @@ const create = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -70,8 +71,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -85,8 +86,8 @@ const get = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -100,8 +101,8 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -118,8 +119,8 @@ const assign = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -133,8 +134,8 @@ const returnAsset = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -148,8 +149,8 @@ const addMaintenance = async (req: Request, res: Response): Promise<Response> =>
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -163,8 +164,8 @@ const updateMaintenance = async (req: Request, res: Response): Promise<Response>
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -178,8 +179,8 @@ const updateInsurance = async (req: Request, res: Response): Promise<Response> =
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -196,8 +197,8 @@ const transferLocation = async (req: Request, res: Response): Promise<Response> 
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -214,8 +215,8 @@ const addDocument = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -229,8 +230,8 @@ const removeDocument = async (req: Request, res: Response): Promise<Response> =>
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -244,8 +245,8 @@ const dispose = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_ASSET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -261,8 +262,8 @@ const addDisposalReceipt = async (req: Request, res: Response): Promise<Response
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -272,8 +273,8 @@ const getSummary = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await assetService.getSummary(filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -291,8 +292,8 @@ const postDepreciation = async (req: Request, res: Response): Promise<Response> 
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -310,8 +311,8 @@ const postAppreciation = async (req: Request, res: Response): Promise<Response> 
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -328,8 +329,8 @@ const addPayment = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -343,8 +344,8 @@ const reversePayment = async (req: Request, res: Response): Promise<Response> =>
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -358,8 +359,8 @@ const voidAsset = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(ERROR_MESSAGE[result.errorCode] || Messages.MSG_INVALID_DATA, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -383,8 +384,8 @@ const getDistinctLocations = async (req: Request, res: Response): Promise<Respon
     }
     const result = await assetService.getDistinctLocations(filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

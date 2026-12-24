@@ -867,4 +867,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["From warehouse", "بھیجنے والا گودام", "مستودع المصدر"],
   ["To warehouse", "وصول کرنے والا گودام", "مستودع الوجهة"],
   ["Employee ids", "ملازمین", "الموظفون"],
+  ["{0} must be a number.", "{0} عدد ہونا چاہیے۔", "يجب أن يكون {0} رقماً."],
+  ["{0} is not a valid id.", "{0} درست آئی ڈی نہیں ہے۔", "{0} ليس معرّفاً صالحاً."],
+  ["Request body must be an object.", "درخواست کا مواد درست شکل میں نہیں۔", "يجب أن يكون محتوى الطلب كائناً."],
 ];

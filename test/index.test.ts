@@ -9,3 +9,7 @@ import "./sales";
 import "./purchases";
 import "./finance";
 import "./payroll";
+import "./quotations-returns";
+import "./warehouse";
+import "./assets-leave-access";
+import "./validation";

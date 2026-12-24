@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { agenda } from "../../config/agenda";
 
@@ -66,7 +67,7 @@ const archiveOlderThan = async (
 // job list and can be hand-run for testing, but never actually scheduled.
 const registerArchiveJob = (): void => {
   agenda.define("archive-old-records", async () => {
-    console.log("[agenda] archive-old-records ran, but no collection has an archiving policy configured yet — see archive.ts");
+    log.info("[agenda] archive-old-records ran, but no collection has an archiving policy configured yet — see archive.ts");
   });
 };
 

@@ -5,6 +5,7 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser } from "../../utility/helper/tenant-scope";
 import { getSettings } from "../../service/setup/tenant-settings-service";
+import { errorText } from "../../utility/helper/error-text";
 
 const upsert = async (req: Request, res: Response): Promise<Response> => {
   try {
@@ -24,8 +25,8 @@ const upsert = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_BUDGET_INVALID_ACCOUNT_TYPE, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -40,8 +41,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -55,8 +56,8 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_BUDGET_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -70,8 +71,8 @@ const getBudgetVsActual = async (req: Request, res: Response): Promise<Response>
     const year = /^\d{4}$/.test(String(query.year || "")) ? String(query.year) : settings.currentFiscalYear.from.slice(0, 4);
     const result = await budgetService.getBudgetVsActual(filter, year, settings.fiscalYearStartMonth);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

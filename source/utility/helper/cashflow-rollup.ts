@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { JournalEntryModel } from "../../model/finance/journal-entry-model";
 import { CashflowRollupModel, CashflowRollupMetaModel } from "../../model/finance/cashflow-rollup-model";
@@ -105,7 +106,7 @@ const refresh = (scope: Scope, cashOids: mongoose.Types.ObjectId[]): Promise<voi
   if (running) return running;
   const job = (async () => {
     const sig = sigOf(cashOids);
-    let meta = (await CashflowRollupMetaModel.findOne(scope).lean()) as any;
+    let meta = (await CashflowRollupMetaModel.findOne(scope).lean());
     if (meta && meta.cashSig !== sig) {
       await CashflowRollupMetaModel.deleteOne(scope); // cash accounts changed: start over
       meta = null;
@@ -140,7 +141,7 @@ const refresh = (scope: Scope, cashOids: mongoose.Types.ObjectId[]): Promise<voi
     }
     await CashflowRollupMetaModel.updateOne(scope, { $set: { watermark: upper, cashSig: sig } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[cashflow-rollup] refresh failed:", e?.message))
+    .catch((e) => log.warn("[cashflow-rollup] refresh failed:", e?.message))
     .finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;
@@ -159,7 +160,7 @@ export const cashFlowGroups = async (
   const hasScope = "adminId" in scopeFilter && "merchantId" in scopeFilter && ok(scopeFilter.adminId) && ok(scopeFilter.merchantId);
   if (!hasScope || process.env.DISABLE_ROLLUPS === "1") return groupJournals(scopeFilter as any, cashOids, dateMatch, false);
   const scope = { adminId: scopeFilter.adminId as any, merchantId: scopeFilter.merchantId as any };
-  const meta = (await CashflowRollupMetaModel.findOne(scope).lean()) as any;
+  const meta = (await CashflowRollupMetaModel.findOne(scope).lean());
   if (!meta || meta.cashSig !== sigOf(cashOids)) {
     void refresh(scope, cashOids);
     return groupJournals(scope, cashOids, dateMatch, false);

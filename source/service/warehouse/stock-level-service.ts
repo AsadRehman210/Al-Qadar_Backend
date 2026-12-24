@@ -1,3 +1,4 @@
+import { log } from "../../utility/helper/logger";
 import { invalid } from "../../utility/helper/input-guard";
 import mongoose from "mongoose";
 import { StockLevelModel } from "../../model/warehouse/stock-level-model";
@@ -345,7 +346,7 @@ const refreshStockSummary = (scope: { adminId: mongoose.Types.ObjectId | null; m
   const running = summaryInflight.get(key);
   if (running) return running;
   const job = (async () => {
-    const meta = (await StockSummaryMetaModel.findOne(scope).lean()) as any;
+    const meta = (await StockSummaryMetaModel.findOne(scope).lean());
     const started = new Date();
     const replace = async (ids: mongoose.Types.ObjectId[], fresh: boolean) => {
       for (let i = 0; i < ids.length; i += 2000) {
@@ -367,10 +368,10 @@ const refreshStockSummary = (scope: { adminId: mongoose.Types.ObjectId | null; m
         StockBatchModel.find({ ...scope, updatedAt: { $gt: since } }).select("variantId").lean(),
         ProductModel.find({ ...scope, updatedAt: { $gt: since } }).select("_id").lean(),
       ]);
-      const ids = new Set<string>([...vs.map((x: any) => String(x._id)), ...ls.map((x: any) => String(x.variantId)), ...bs.map((x: any) => String(x.variantId))]);
+      const ids = new Set<string>([...vs.map((x) => String(x._id)), ...ls.map((x) => String(x.variantId)), ...bs.map((x) => String(x.variantId))]);
       if (ps.length) {
-        const ofProducts = await VariantModel.find({ ...scope, productId: { $in: ps.map((p: any) => p._id) } }).select("_id").lean();
-        ofProducts.forEach((x: any) => ids.add(String(x._id)));
+        const ofProducts = await VariantModel.find({ ...scope, productId: { $in: ps.map((p) => p._id) } }).select("_id").lean();
+        ofProducts.forEach((x) => ids.add(String(x._id)));
       }
       ids.delete("undefined");
       ids.delete("null");
@@ -386,7 +387,7 @@ const refreshStockSummary = (scope: { adminId: mongoose.Types.ObjectId | null; m
     }
     await StockSummaryMetaModel.updateOne(scope, { $set: { watermark: new Date(started.getTime() - SUMMARY_SAFETY_MS) } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[stock-summary] refresh failed:", e?.message))
+    .catch((e) => log.warn("[stock-summary] refresh failed:", e?.message))
     .finally(() => summaryInflight.delete(key));
   summaryInflight.set(key, job);
   return job;
@@ -419,7 +420,7 @@ const enrichStockPage = async (
     .lean();
   const valueByPair = await valueStockLevels(
     matchScope,
-    pageLevels as any,
+    pageLevels,
     new Map(pageRows.map((r) => [String(r.v._id), Number(r.v.costPrice) || 0]))
   );
   const batchCounts = await StockBatchModel.aggregate([
@@ -437,9 +438,9 @@ const enrichStockPage = async (
 
   const result: StockRow[] = pageRows.map(({ v, totalQty, minQty, status, value }) => {
     const variantLevels = pageLevels.filter((l) => String(l.variantId) === String(v._id));
-    const product = productById.get(String(v.productId)) as any;
+    const product = productById.get(String(v.productId));
     const levelWarehouseId = (l: (typeof variantLevels)[number]) => {
-      const wh = l.warehouseId as any;
+      const wh = l.warehouseId;
       return wh && typeof wh === "object" && "_id" in wh ? String(wh._id) : String(wh);
     };
     const reservedAt = (warehouseId: string) => reserved.get(`${String(v._id)}|${warehouseId}`) || 0;
@@ -572,7 +573,7 @@ const getStockViewImpl = async (
           outOfStockCount,
           totalValue: round2(totalValue),
         };
-        const pageRows = pageDocs.map((r: any) => ({
+        const pageRows = pageDocs.map((r) => ({
           v: { _id: r.variantId, productId: r.productId, variantName: r.variantName, sku: r.sku, unit: r.unit, costPrice: r.costPrice },
           totalQty: r.qty,
           minQty: r.minQty,
@@ -731,9 +732,9 @@ const getAdjustmentHistory = async (
     totalCount: count,
     result: data.map((a) => ({
       id: String(a._id),
-      warehouseId: a.warehouseId ? String((a.warehouseId as any)._id || a.warehouseId) : null,
+      warehouseId: a.warehouseId ? String((a.warehouseId)._id || a.warehouseId) : null,
       warehouseName: (a.warehouseId as any)?.name || null,
-      variantId: a.variantId ? String((a.variantId as any)._id || a.variantId) : null,
+      variantId: a.variantId ? String((a.variantId)._id || a.variantId) : null,
       variantName: (a.variantId as any)?.variantName || null,
       sku: (a.variantId as any)?.sku || null,
       unit: (a.variantId as any)?.unit || null,

@@ -19,6 +19,8 @@ import {
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { AccountRole } from "../../utility/helper/constants/enum";
+import { validateBody } from "../../../middleware/validate";
+import { schemas } from "../../utility/validation/schemas";
 
 const payrollRunRoute = Router();
 
@@ -26,7 +28,7 @@ const canWrite = requireRole(AccountRole.admin, AccountRole.merchant);
 const canRead = requireRole(AccountRole.super_admin, AccountRole.admin, AccountRole.merchant);
 
 payrollRunRoute
-  .post("/", verifyToken, canWrite, create)
+  .post("/", verifyToken, canWrite, validateBody(schemas.payrollRun), create)
   .get("/", verifyToken, canRead, getAll)
   .get("/summary", verifyToken, canRead, getSummary)
   .get("/employees-history", verifyToken, canRead, getAllEmployeesHistory)

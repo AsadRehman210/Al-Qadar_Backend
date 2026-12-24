@@ -21,7 +21,7 @@ const mapDbToDto = (dbModel: IDepartmentModel): departmentDto => {
     departmentCode: dbModel.departmentCode || null,
     description: dbModel.description || null,
     location: dbModel.location || null,
-    hodEmployeeId: dbModel.hodEmployeeId ? String((dbModel.hodEmployeeId as any)?._id || dbModel.hodEmployeeId) : null,
+    hodEmployeeId: dbModel.hodEmployeeId ? String((dbModel.hodEmployeeId)?._id || dbModel.hodEmployeeId) : null,
     hodName: hod.name,
     hodEmail: hod.email,
     hodPhone: hod.phone,

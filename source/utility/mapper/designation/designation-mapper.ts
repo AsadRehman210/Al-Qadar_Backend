@@ -16,7 +16,7 @@ const mapDbToDto = (dbModel: IDesignationModel): designationDto => {
     title: dbModel.title || null,
     code: dbModel.code || null,
     shortName: dbModel.shortName || null,
-    departmentId: dbModel.departmentId ? String((dbModel.departmentId as any)?._id || dbModel.departmentId) : null,
+    departmentId: dbModel.departmentId ? String((dbModel.departmentId)?._id || dbModel.departmentId) : null,
     departmentName: populatedDepartmentName(dbModel),
     level: dbModel.level || null,
     grade: dbModel.grade || null,

@@ -64,7 +64,7 @@ const getPending = async (
   ]);
 
   const employeeIds = new Set<string>();
-  [...leaves, ...loans, ...expenses, ...requests].forEach((x: any) => x.employeeId && employeeIds.add(String(x.employeeId)));
+  [...leaves, ...loans, ...expenses, ...requests].forEach((x) => x.employeeId && employeeIds.add(String(x.employeeId)));
   const employees = await EmployeeModel.find({ _id: { $in: [...employeeIds] } })
     .select("first_name last_name managerEmployeeId")
     .lean();
@@ -85,41 +85,41 @@ const getPending = async (
     else hrItems.push(item);
   };
 
-  leaves.forEach((l: any) =>
+  leaves.forEach((l) =>
     push(l.status, {
       module: "leave", id: String(l._id), employeeId: String(l.employeeId), employeeName: nameOf(l.employeeId),
       title: leaveTypeName.get(String(l.leaveTypeId)) || "—", sub: `${day(l.fromDate)} → ${day(l.toDate)}`,
       status: l.status, amount: null, createdAt: l.createdAt || null,
     })
   );
-  loans.forEach((l: any) =>
+  loans.forEach((l) =>
     push(l.status === "Pending" ? PENDING_HR : l.status, {
       module: "loan", id: String(l._id), employeeId: String(l.employeeId), employeeName: nameOf(l.employeeId),
       title: `${l.loanNumber || ""} · ${l.loanType || ""}`.trim(), sub: l.loanPurpose || "",
       status: l.status, amount: l.loanAmount ?? null, createdAt: l.createdAt || null,
     })
   );
-  expenses.forEach((e: any) =>
+  expenses.forEach((e) =>
     push(e.approvalStatus, {
       module: "expense", id: String(e._id), employeeId: String(e.employeeId), employeeName: nameOf(e.employeeId),
       title: e.expenseNumber || "", sub: e.description || "",
       status: e.approvalStatus, amount: e.amount ?? null, createdAt: e.createdAt || null,
     })
   );
-  requests.forEach((r: any) =>
+  requests.forEach((r) =>
     push(r.status, {
       module: "request", id: String(r._id), employeeId: String(r.employeeId), employeeName: nameOf(r.employeeId),
       title: r.requestNumber || "", sub: r.summary || "", requestType: r.type || null,
       status: r.status, amount: null, createdAt: r.createdAt || null,
     })
   );
-  runs.forEach((r: any) =>
+  runs.forEach((r) =>
     hrItems.push({
       module: "payroll", id: String(r._id), employeeId: null, employeeName: `${r.employees?.length || 0} employees`,
       title: r.runNumber || "", sub: r.month || "", status: r.status, amount: r.totalNet ?? null, createdAt: r.createdAt || null,
     })
   );
-  payments.forEach((p: any) =>
+  payments.forEach((p) =>
     hrItems.push({
       module: "specialPayment", id: String(p._id), employeeId: null, employeeName: `${p.employees?.length || 0} employees`,
       title: p.title || "", sub: "", status: p.status, amount: p.totalAmount ?? null, createdAt: p.createdAt || null,

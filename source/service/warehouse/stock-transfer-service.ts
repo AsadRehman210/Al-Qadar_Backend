@@ -107,7 +107,7 @@ const enrichShortageVariants = async (shortages: TransferShortage[]): Promise<vo
     if (!v) continue;
     s.sku = v.sku || null;
     s.variantName = v.variantName || null;
-    s.productName = (v.productId as any)?.productName || null;
+    s.productName = (v.productId)?.productName || null;
   }
 };
 
@@ -192,7 +192,7 @@ const create = async (
   createdBy: string,
   createdBySubUser: string | null = null
 ): Promise<StockTransferResult> => {
-  validateLines(data.items as any);
+  validateLines(data.items);
   notInFuture(data.date, "Transfer date");
   await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), scope, "Product variant");
   if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
@@ -249,7 +249,7 @@ const getAll = async (
   };
 
   let cursor = StockTransferModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await StockTransferModel.countDocuments(query);
 
@@ -258,7 +258,7 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<stockTransferDto | null> => {
   let cursor = StockTransferModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
@@ -278,7 +278,7 @@ const update = async (
     adminId: transfer.adminId ? String(transfer.adminId) : null,
     merchantId: transfer.merchantId ? String(transfer.merchantId) : null,
   };
-  validateLines(data.items as any);
+  validateLines(data.items);
   notInFuture(data.date, "Transfer date");
   await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), editScope, "Product variant");
   if (String(data.fromWarehouseId) === String(data.toWarehouseId)) {
@@ -313,7 +313,7 @@ const update = async (
 
   transfer.fromWarehouseId = data.fromWarehouseId as any;
   transfer.toWarehouseId = data.toWarehouseId as any;
-  transfer.date = toDateOnly(data.date) as any;
+  transfer.date = toDateOnly(data.date);
   transfer.notes = data.notes || null;
   transfer.items = data.items as any;
   await transfer.save();
@@ -439,7 +439,7 @@ const approveClaimed = async (transfer: any, approvedBy: string): Promise<StockT
   }
 
   transfer.status = "Completed";
-  transfer.approvedBy = approvedBy as any;
+  transfer.approvedBy = approvedBy;
   await transfer.save();
   await populateAll(transfer);
 

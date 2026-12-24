@@ -33,11 +33,11 @@ const mapDbToDto = (dbModel: IEmployeeModel): employeeDto => {
     image: dbModel.image || null,
 
     departmentId: dbModel.departmentId
-      ? String((dbModel.departmentId as any)?._id || dbModel.departmentId)
+      ? String((dbModel.departmentId)?._id || dbModel.departmentId)
       : null,
     departmentName: populatedName(dbModel.departmentId, "name"),
     designationId: dbModel.designationId
-      ? String((dbModel.designationId as any)?._id || dbModel.designationId)
+      ? String((dbModel.designationId)?._id || dbModel.designationId)
       : null,
     designationName: populatedName(dbModel.designationId, "title"),
     weekly_schedule: dbModel.weekly_schedule || [],

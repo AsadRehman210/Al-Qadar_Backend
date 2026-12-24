@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
 import { LedgerRollupModel, LedgerRollupMetaModel } from "../../model/finance/ledger-rollup-model";
@@ -44,7 +45,7 @@ const toScope = (scopeFilter: Record<string, unknown>): Scope | null => {
   const m = scopeFilter.merchantId;
   const ok = (v: unknown) => v === null || v instanceof mongoose.Types.ObjectId;
   if (!ok(a) || !ok(m)) return null;
-  return { adminId: a as any, merchantId: m as any };
+  return { adminId: a, merchantId: m };
 };
 const keyOf = (s: Scope) => `${s.adminId ?? "null"}|${s.merchantId ?? "null"}`;
 const idAt = (ms: number) => new mongoose.Types.ObjectId(Math.floor(ms / 1000).toString(16).padStart(8, "0") + "0000000000000000");
@@ -54,7 +55,7 @@ const refresh = (scope: Scope): Promise<void> => {
   const running = inflight.get(key);
   if (running) return running;
   const job = (async () => {
-    const meta = (await LedgerRollupMetaModel.findOne(scope).lean()) as any;
+    const meta = (await LedgerRollupMetaModel.findOne(scope).lean());
     const upper = idAt(Date.now() - SAFETY_MS);
     if (meta && String(meta.watermark) >= String(upper)) return;
     const first = !meta;
@@ -88,7 +89,7 @@ const refresh = (scope: Scope): Promise<void> => {
     }
     await LedgerRollupMetaModel.updateOne(scope, { $set: { watermark: upper, refreshedAt: new Date() } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[rollup] refresh failed:", e?.message))
+    .catch((e) => log.warn("[rollup] refresh failed:", e?.message))
     .finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;
@@ -109,7 +110,7 @@ const groupId = (groupBy: RollupQuery["groupBy"]) =>
 const rollupSums = async (scopeFilter: Record<string, unknown>, q: RollupQuery): Promise<RollupRow[] | null> => {
   const scope = toScope(scopeFilter);
   if (!scope || process.env.DISABLE_ROLLUPS === "1") return null; // kill switch: full scans
-  const meta = (await LedgerRollupMetaModel.findOne(scope).lean()) as any;
+  const meta = (await LedgerRollupMetaModel.findOne(scope).lean());
   if (!meta) {
     void refresh(scope); // build in the background; this call keeps the old path
     return null;

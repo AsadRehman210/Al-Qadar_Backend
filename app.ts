@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./source/types/express.d.ts" />
 // A triple-slash reference, not a normal import: express.d.ts is a pure
 // ambient `declare global` file with no runtime exports, so a real `import`
@@ -12,7 +13,9 @@
 // statements above these requires, so keep env loading in its own side-effect
 // module that every config file also pulls in first.
 require("./source/config/load-env");
+import { log } from "./source/utility/helper/logger";
 import express from "express";
+import { requestLog } from "./middleware/request-log";
 import { warmOpenSummaries } from "./source/utility/helper/open-balances";
 import { warmCashFlowRollups } from "./source/service/finance/reports-service";
 import { warmStockSummaries } from "./source/service/warehouse/stock-level-service";
@@ -33,6 +36,16 @@ import { randomUUID } from "crypto";
 const EXPORT_ROW_CAP = Number(process.env.EXPORT_ROW_CAP) || 20000;
 const app = express();
 
+// /api/v1 is the same API as /api. The version is removed here, before anything
+// reads the path, so permissions, limits and setup checks treat both alike.
+app.use((req, _res, next) => {
+  if (/^\/api\/v1(\/|\?|$)/i.test(req.url)) {
+    req.url = req.url.replace(/^\/api\/v1/i, "/api");
+    req.originalUrl = req.url;
+  }
+  next();
+});
+
 // Default (qs) query parsing turns `?status[$ne]=Cancelled` into a nested
 // object — `{ status: { $ne: 'Cancelled' } }` — which then flows straight
 // into buildExactFilters/buildScopeFilter as a live Mongo operator, since
@@ -42,7 +55,7 @@ const app = express();
 // bracket-style query params (checked all three frontends).
 app.set('query parser', 'simple');
 
-import * as config from "./source/config/database"
+import "./source/config/database";
 import router from "./source/route/index"
 import jwt from 'jsonwebtoken';
 import { JwtPayload, SignOptions } from 'jsonwebtoken';
@@ -84,8 +97,6 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
 // Before the body parser and rate limits so their errors are translated too.
 app.use(translateResponses);
-// Explicit body cap (default is 100kb; stated so it is a decision, not an accident).
-app.use(express.json({ limit: "1mb" }));
 // Every request gets an id (taken from a sane incoming X-Request-Id, else made up)
 // that is echoed in the response header and in error logs, so a user's report can
 // be matched to a server log line.
@@ -96,6 +107,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader("X-Request-Id", id);
   next();
 });
+app.use(requestLog);
+// Explicit body cap (default is 100kb; stated so it is a decision, not an accident).
+app.use(express.json({ limit: "1mb" }));
 // Liveness (process is up) and readiness (database answers). For load balancers,
 // uptime monitors and deploy scripts; no auth, no data.
 app.get("/health", (_req: Request, res: Response) => {
@@ -113,7 +127,6 @@ app.get("/ready", async (_req: Request, res: Response) => {
     res.status(503).json({ status: "not-ready" });
   }
 });
-config;
 app.get("/", (req: Request, res: Response) => {
   res.send("Hello, World from auth!");
 });
@@ -123,7 +136,7 @@ app.get("/", (req: Request, res: Response) => {
 const responseHandler = interceptor((req: Request, res: Response) => {
 
   return {
-    isInterceptable: (body: any) => {
+    isInterceptable: (_body: any) => {
       return true;
     },
     
@@ -211,17 +224,17 @@ app.use("/api", (req: Request, res: Response, next: NextFunction) => {
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
     try {
-      const user = (req as any).user as { id?: string; adminId?: string | null } | undefined;
+      const user = (req).user as { id?: string; adminId?: string | null } | undefined;
       const ids = new Set<string>();
       const add = (v: unknown) => {
         if (typeof v === "string" && /^[a-f0-9]{24}$/i.test(v)) ids.add(v);
       };
       add(user?.id);
       add(user?.adminId);
-      add((req.query as any)?.adminId);
-      add((req.query as any)?.merchantId);
-      add((req.body as any)?.adminId);
-      add((req.body as any)?.merchantId);
+      add((req.query)?.adminId);
+      add((req.query)?.merchantId);
+      add((req.body)?.adminId);
+      add((req.body)?.merchantId);
       const keys = cache.keys();
       // The Super Admin's own (tenant-less) answers are keyed with nulls.
       const own = '"adminId":null,"merchantId":null';
@@ -257,7 +270,7 @@ app.use((req: Request, res: Response) => {
 
 // Final safety net — catches anything thrown/rejected in a route that wasn't
 // already caught locally, so a client never sees a raw stack trace.
-app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   // Client mistakes in the request body are a 400/413, not a server error, and
   // the parser's own text (which quotes the bad input) is never echoed back.
   if (err?.type === "entity.parse.failed") {
@@ -266,7 +279,7 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   if (err?.type === "entity.too.large" || err?.status === 413) {
     return res.status(413).json(error("Request body is too large.", Enums.ErrorCode.failed));
   }
-  console.error(`[error] request ${(req as any).id || "-"} ${req.method} ${req.originalUrl.split("?")[0]}:`, err);
+  log.error(`[error] request ${(req as any).id || "-"} ${req.method} ${req.originalUrl.split("?")[0]}:`, err);
   // Internal detail only outside production.
   const detail = process.env.PRODUCTION === "TRUE" ? undefined : err?.message;
   return res.status(500).json(error(Messages.MSG_INTERNAL_SERVER_ERROR, Enums.ErrorCode.exception, detail));
@@ -276,21 +289,21 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 // failing later on the first login with a confusing error.
 const missing = ["TOKEN_KEY", "TOKEN_TIME"].filter((k) => !process.env[k]);
 if (missing.length) {
-  console.error(`[config] Missing required environment setting(s): ${missing.join(", ")} — see .env.example.`);
+  log.error(`[config] Missing required environment setting(s): ${missing.join(", ")} — see .env.example.`);
   process.exit(1);
 }
 if (process.env.PRODUCTION === "TRUE") {
   const key = process.env.TOKEN_KEY || "";
   if (key.length < 32 || /replace-with|change-this|secret$/i.test(key)) {
-    console.error("[config] TOKEN_KEY must be a random value of at least 32 characters in production.");
+    log.error("[config] TOKEN_KEY must be a random value of at least 32 characters in production.");
     process.exit(1);
   }
-  if (!process.env.ALLOWED_ORIGINS) console.warn("[config] ALLOWED_ORIGINS is not set: cross-origin browser access is disabled.");
+  if (!process.env.ALLOWED_ORIGINS) log.warn("[config] ALLOWED_ORIGINS is not set: cross-origin browser access is disabled.");
 }
 
 const port = process.env.PORT || 4001;
 const server = app.listen(port, () => {
-  console.log("server up and running on PORT :", port);
+  log.info("server up and running on PORT :", port);
 });
 // Node closes an idle connection after 5s by default, which can happen just as
 // the client (or a proxy in front) reuses it and shows up as a reset request.
@@ -298,7 +311,7 @@ const server = app.listen(port, () => {
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 server.on("error", (err: any) => {
-  console.error(err?.code === "EADDRINUSE" ? `[server] Port ${port} is already in use — is another copy running?` : `[server] ${err?.message || err}`);
+  log.error(err?.code === "EADDRINUSE" ? `[server] Port ${port} is already in use — is another copy running?` : `[server] ${err?.message || err}`);
   process.exit(1);
 });
 
@@ -318,8 +331,8 @@ dbReady
     if (ok) return;
     const msg =
       "[db] MongoDB is NOT a replica set — multi-step writes (payroll, invoices, stock, journals) run WITHOUT transactions and can be left half-done on a failure. Run MongoDB as a replica set (a single-node one is enough).";
-    if (process.env.PRODUCTION === "TRUE") console.error(`\n!!!!! ${msg}\n`);
-    else console.warn(msg);
+    if (process.env.PRODUCTION === "TRUE") log.error(`\n!!!!! ${msg}\n`);
+    else log.warn(msg);
   })
   .catch(() => undefined);
 // Balance reports read a daily rollup of the ledger; build/extend it for every
@@ -327,48 +340,48 @@ dbReady
 dbReady
   .then(() => warmOpenSummaries())
   .then(() => setInterval(() => void warmOpenSummaries().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[open-invoice] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[open-invoice] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmCashFlowRollups())
   .then(() => setInterval(() => void warmCashFlowRollups().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[cashflow-rollup] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[cashflow-rollup] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmStockSummaries())
   .then(() => setInterval(() => void warmStockSummaries().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[stock-summary] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[stock-summary] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmPurchaseRollups())
   .then(() => setInterval(() => void warmPurchaseRollups().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[purchase-rollup] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[purchase-rollup] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmSalesRollups())
   .then(() => warmTopCustomers())
   .then(() => setInterval(() => void warmSalesRollups().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[sales-rollup] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[sales-rollup] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmAttendanceRegisters())
   .then(() => setInterval(() => void warmAttendanceRegisters().catch(() => undefined), 3 * 60 * 1000).unref())
-  .catch((err) => console.error("[attendance-register] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[attendance-register] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmSearchGrams())
   .then(() => setInterval(() => void warmSearchGrams().catch(() => undefined), 5 * 60 * 1000).unref())
-  .catch((err) => console.error("[search-gram] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[search-gram] warm-up failed:", err?.message || err));
 dbReady
   .then(() => warmAllRollups())
   .then(() => {
     setInterval(() => void warmAllRollups().catch(() => undefined), 5 * 60 * 1000).unref();
   })
-  .catch((err) => console.error("[rollup] warm-up failed:", err?.message || err));
+  .catch((err) => log.error("[rollup] warm-up failed:", err?.message || err));
 dbReady
   .then(() => ensureDefaultBankAccountsForAllTenants())
   .then(() => ensurePlatformBooks())
-  .catch((err) => console.error("[bank] default accounts check failed:", err?.message || err));
+  .catch((err) => log.error("[bank] default accounts check failed:", err?.message || err));
 startAgenda()
   .then(() => {
     registerAssetDepreciationJobs();
     registerTenantAlertsJob();
   })
-  .catch((err) => console.error("[agenda] failed to start:", err));
+  .catch((err) => log.error("[agenda] failed to start:", err));
 
 // Let in-flight jobs finish (or at least stop cleanly) instead of the
 // process just vanishing mid-job on a deploy/restart.
@@ -376,7 +389,7 @@ let shuttingDown = false;
 const shutdown = (signal: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[server] ${signal} received — finishing in-flight requests and jobs`);
+  log.info(`[server] ${signal} received — finishing in-flight requests and jobs`);
   // Hard stop if something hangs, so a deploy is never stuck on this process.
   setTimeout(() => process.exit(1), 15000).unref();
   server.close(); // stop taking new connections; existing requests complete
@@ -391,8 +404,8 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 
 // Mongo/Agenda blips must not take down the HTTP server in local dev.
 process.on("unhandledRejection", (reason: any) => {
-  console.error("[process] unhandledRejection:", reason?.message || reason);
+  log.error("[process] unhandledRejection:", reason?.message || reason);
 });
 process.on("uncaughtException", (err: Error) => {
-  console.error("[process] uncaughtException:", err?.message || err);
+  log.error("[process] uncaughtException:", err?.message || err);
 });

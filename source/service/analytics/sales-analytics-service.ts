@@ -34,7 +34,7 @@ const getProfitTrend = async (
   months = 12
 ): Promise<ProfitTrendPoint[]> => {
   const count = Math.min(60, Math.max(1, Math.floor(months) || 12));
-  const today = new Date(`${await tenantToday(filter as any)}T00:00:00.000Z`);
+  const today = new Date(`${await tenantToday(filter)}T00:00:00.000Z`);
   const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - (count - 1), 1));
   const last = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
   const totals = await ledgerService.getMonthlyTotals(
@@ -74,7 +74,7 @@ const withVariantLabels = async (rows: any[]): Promise<TopProductRow[]> => {
     : [];
   const byId = new Map(variants.map((v: any) => [String(v._id), v]));
   return rows.map((g) => {
-    const v: any = byId.get(String(g._id));
+    const v = byId.get(String(g._id));
     const productLabel = v?.productId?.productName
       ? `${v.productId.productName}${v.variantName ? ` — ${v.variantName}` : ""}`
       : null;
@@ -445,7 +445,7 @@ const getPurchaseReport = async (
     }));
   } else {
     const suppliers = await SupplierModel.find({ _id: { $in: pageRows.map((r) => r._id) } }, { name: 1 }).lean();
-    const nameById = new Map(suppliers.map((sp: any) => [String(sp._id), sp.name]));
+    const nameById = new Map(suppliers.map((sp) => [String(sp._id), sp.name]));
     result = pageRows.map((r) => ({
       id: String(r._id),
       name: nameById.get(String(r._id)) || "—",

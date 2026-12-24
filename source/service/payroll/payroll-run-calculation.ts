@@ -1,0 +1,311 @@
+import mongoose from "mongoose";
+import { IPayrollLine } from "../../model/payroll/payroll-run-model";
+import { EmployeeModel } from "../../model/employee/employee-model";
+import { DesignationModel } from "../../model/designation/designation-model";
+import { getSalaryForMonth } from "../salary/salary-service";
+import { AttendanceModel } from "../../model/attendance/attendance-model";
+import { AttendancePolicyModel } from "../../model/attendance/attendance-policy-model";
+import { LoanModel } from "../../model/loan/loan-model";
+import { PFPolicyModel } from "../../model/provident-fund/pf-policy-model";
+import { PFContributionModel } from "../../model/provident-fund/pf-contribution-model";
+import { TenantScope } from "../../utility/helper/tenant-scope";
+import { ExitModel } from "../../model/offboarding/exit-model";
+import { toCalendarDate,todayCalendarDate } from "../../utility/helper/date-only";
+import { loadHolidayKeys,eachDay,isWorkingDay,dateKey } from "../attendance/work-calendar";
+import { AbsenceCount,LineOverride,inTenant,numOrUndef,r2 } from "./payroll-run-shared";
+
+// The attendance policy in effect for the month (latest implementedDate
+// before the month ends) — not simply the current one.
+export const getPolicyForMonth = async (month: string, scope: TenantScope) => {
+  const [y, m] = month.split("-").map(Number);
+  const monthEnd = new Date(Date.UTC(y, m || 1, 1));
+  return (
+    (await AttendancePolicyModel.findOne({ ...inTenant(scope), implementedDate: { $lt: monthEnd } })
+      .sort({ implementedDate: -1 })
+      .lean()) ||
+    (await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean())
+  );
+};
+
+/**
+ * A completed exit whose full & final settlement already paid this month's
+ * salary (pendingSalaryDays > 0) — that person must not be paid again by a
+ * payroll run for the same month.
+ */
+const settledSalaryInSettlement = (
+  exit: { status?: string | null; lastWorkingDay?: Date | null; settlement?: { pendingSalaryDays?: number | null } | null } | null,
+  month: string
+): boolean =>
+  Boolean(
+    exit &&
+      exit.status === "Completed" &&
+      exit.lastWorkingDay &&
+      toCalendarDate(exit.lastWorkingDay).toISOString().slice(0, 7) === month &&
+      Number(exit.settlement?.pendingSalaryDays || 0) > 0
+  );
+
+type PolicyDoc = Awaited<ReturnType<typeof getPolicyForMonth>>;
+
+/**
+ * The attendance policy in effect on each day (a policy implemented in the
+ * middle of a month used to apply to the whole month). Days before the
+ * first policy use the earliest one.
+ */
+export const loadPolicyPicker = async (to: Date, scope: TenantScope): Promise<(day: Date) => PolicyDoc> => {
+  const all = await AttendancePolicyModel.find({ ...inTenant(scope), implementedDate: { $lte: to } })
+    .sort({ implementedDate: 1 })
+    .lean();
+  const fallback = all.length ? null : await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean();
+  return (day: Date) => {
+    let picked: PolicyDoc = all.length ? all[0] : fallback;
+    const t = toCalendarDate(day).getTime();
+    for (const p of all) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
+    return picked;
+  };
+};
+
+/**
+ * Deductible absence on the employee's working days in [from, until]:
+ *   no record ............ absent (unless that day's policy is "Always Present")
+ *   Absent ............... 1 day
+ *   Leave (unpaid type) .. 1 day;  paid leave .. 0
+ *   Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ * Shared by payroll and the final settlement.
+ */
+export const countAbsence = async (
+  employee: Parameters<typeof isWorkingDay>[0],
+  employeeId: unknown,
+  from: Date,
+  until: Date,
+  scope: TenantScope,
+  policyOn: (day: Date) => PolicyDoc
+): Promise<AbsenceCount> => {
+  const out: AbsenceCount = { absentDays: 0, unpaidLeaveDays: 0, halfDays: 0, deductionFactor: 0 };
+  if (from > until) return out;
+  const records = await AttendanceModel.find({ employeeId, ...inTenant(scope), date: { $gte: from, $lte: until } } as any).lean();
+  const byDay = new Map(records.map((r) => [dateKey(toCalendarDate(r.date as Date)), r]));
+  const holidays = await loadHolidayKeys(scope, from, until);
+  for (const day of eachDay(from, until)) {
+    if (!isWorkingDay(employee, day, holidays)) continue;
+    const policy = policyOn(day);
+    const perDay = 1 / (policy?.salaryCalculationDays || 30);
+    const rec = byDay.get(dateKey(day));
+    if (!rec) {
+      if (!policy?.rules?.alwaysPresent) {
+        out.absentDays += 1;
+        out.deductionFactor += perDay;
+      }
+      continue;
+    }
+    if (rec.status === "Absent") {
+      out.absentDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Leave" && rec.leaveId && rec.leavePaid === false) {
+      out.unpaidLeaveDays += 1;
+      out.deductionFactor += perDay;
+    } else if (rec.status === "Half-day") {
+      if (rec.leaveId && rec.leavePaid !== false) continue; // paid half-day leave
+      if (rec.leaveId) out.unpaidLeaveDays += 0.5;
+      else out.halfDays += 1;
+      out.deductionFactor += perDay * 0.5;
+    }
+  }
+  return out;
+};
+
+const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "absconding", "contract_ended"];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One employee's payroll line for `month` (HR audit Phase 3). Everything is
+ * read from the modules that own it:
+ *
+ *  - Salary in effect during the month (prorated across mid-month changes),
+ *    then prorated again to the days the person was actually EMPLOYED —
+ *    joining date and, for an exit in progress, the last working day.
+ *  - Attendance, day by day, over the employment window up to today, on the
+ *    employee's working days only (weekly schedule as of each day, minus
+ *    holidays):
+ *       no record ............ absent (tenant decision: missing = absent)
+ *       Absent ............... 1 day
+ *       Leave (unpaid type) .. 1 day;  paid leave / legacy Leave .. 0
+ *       Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ *       Present / Holiday .... 0
+ *    Deduction = days x (monthly basic / policy salaryCalculationDays).
+ *  - Late / early minutes beyond grace (already net of grace on the record)
+ *    x the policy's deductionPerMinute; a manager-approved late/early day is
+ *    excused when the policy says approval makes it a full day.
+ *  - Tax and PF from the Salary percentages on what was actually earned.
+ *  - Loans: only the installment actually DUE by month end, at its exact
+ *    amount, and only if still unpaid.
+ *
+ * Returns null for someone not employed at all during the month or not
+ * found — the caller leaves them out instead of writing a zero line.
+ */
+export const computeLine = async (
+  employeeId: mongoose.Types.ObjectId,
+  month: string,
+  scope: TenantScope,
+  override: LineOverride = {}
+): Promise<IPayrollLine | null> => {
+  const employee = await EmployeeModel.findOne({ _id: employeeId, ...inTenant(scope) }).lean();
+  if (!employee) return null;
+
+  const [y, m] = month.split("-").map(Number);
+  const monthStart = new Date(Date.UTC(y, (m || 1) - 1, 1));
+  const monthEnd = new Date(Date.UTC(y, m || 1, 1)); // exclusive
+  const lastDay = new Date(monthEnd.getTime() - DAY_MS);
+  const daysInMonth = Math.round((monthEnd.getTime() - monthStart.getTime()) / DAY_MS);
+
+  // Employment window inside the month.
+  const exit = await ExitModel.findOne({ employeeId, ...inTenant(scope), status: { $ne: "Cancelled" } })
+    .sort({ _id: -1 })
+    .select("lastWorkingDay status settlement.pendingSalaryDays")
+    .lean();
+  // Already paid for this month by the final settlement.
+  if (settledSalaryInSettlement(exit, month)) return null;
+  const exitDay = exit?.lastWorkingDay ? toCalendarDate(exit.lastWorkingDay) : null;
+  if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || "")) && !exitDay) return null;
+  const joined = employee.joining_date ? toCalendarDate(employee.joining_date) : null;
+  const windowStart = joined && joined > monthStart ? joined : monthStart;
+  const windowEnd = exitDay && exitDay < lastDay ? exitDay : lastDay;
+  if (windowStart > windowEnd) return null;
+  const employedDays = Math.round((windowEnd.getTime() - windowStart.getTime()) / DAY_MS) + 1;
+  const employedFactor = employedDays / daysInMonth;
+
+  const salary = await getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
+  // No Salary record in effect for the month — left out (and reported as
+  // skipped) instead of a silent zero-pay line marked "Paid".
+  if (!salary.found) return null;
+  const designation = employee?.designationId
+    ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
+    : null;
+  const policyOn = await loadPolicyPicker(lastDay, scope);
+
+  const prorate = (v: number) => r2((Number(v) || 0) * employedFactor);
+  const basic = prorate(salary.basic);
+  const a = salary.allowances;
+  const hra = prorate(a.hra);
+  const medical = prorate(a.medical_allowance);
+  const transport = prorate(a.transport_allowance);
+  const food = prorate(a.food_allowance);
+  const mobile = prorate(a.mobile_allowance);
+  const travel = prorate(a.travel_allowance);
+  const otherAllowances = prorate(a.other_allowances);
+
+  const monthAttendance = await AttendanceModel.find({
+    employeeId,
+    ...inTenant(scope),
+    date: { $gte: windowStart, $lte: windowEnd },
+  }).lean();
+
+  // Absence over the working days already past (future days can't be
+  // absent), each day under the policy in effect that day.
+  const today = todayCalendarDate();
+  const countUntil = windowEnd < today ? windowEnd : today;
+  const absence = await countAbsence(employee, employeeId, windowStart, countUntil, scope, policyOn);
+  const { absentDays, unpaidLeaveDays, halfDays } = absence;
+  const attendanceDeduction = r2(absence.deductionFactor * salary.basic);
+
+  // Late / early beyond grace, at the rate of the policy in effect that day.
+  // A manager-approved day is excused when that policy turns approval into
+  // a full day.
+  let lateMinutes = 0;
+  let lateDeduction = 0;
+  for (const rec of monthAttendance) {
+    // Only Present days: a Half-day is already deducted as half a day, so
+    // its short hours must not be charged again as early leave.
+    if (rec.leaveId || rec.status !== "Present") continue;
+    const rules = policyOn(toCalendarDate(rec.date as Date))?.rules || {};
+    if (rules.alwaysPresent) continue;
+    const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
+    const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
+    const minutes = (lateExcused ? 0 : rec.lateMinutes || 0) + (earlyExcused ? 0 : rec.earlyLeaveMinutes || 0);
+    lateMinutes += minutes;
+    lateDeduction += minutes * (rules.deductionPerMinute || 0);
+  }
+  lateDeduction = r2(lateDeduction);
+
+  const overtimeRate = designation?.overtimeRate || 0;
+  const overtimeOverride = numOrUndef(override.overtimeHours);
+  const overtimeHours =
+    overtimeOverride ?? r2(monthAttendance.reduce((sum, r) => sum + (r.overtimeHours || 0), 0));
+  const overtime = r2(overtimeHours * overtimeRate);
+
+  const bonus = Number(override.bonus) || 0;
+  const arrears = Number(override.arrears) || 0;
+  const grossEarnings = r2(basic + hra + medical + transport + food + mobile + travel + otherAllowances + overtime + bonus + arrears);
+  const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
+
+  // PF: the employee's Salary PF % of the basic actually earned this month
+  // (fixed amount from the Salary record when no % is set); employer share
+  // = that x the policy multiplier. A contribution already on file for this
+  // month (posted manually before the run) means PF for the month is done.
+  const pfPolicy = await PFPolicyModel.findOne(inTenant(scope)).lean();
+  const pfPercentage = salary.pf_percentage || 0;
+  const pfEmployerMultiplier = pfPolicy?.employerContributionMultiplier ?? 1;
+  const pfAlreadyPosted = await PFContributionModel.exists({ employeeId, month, adminId: scope.adminId, merchantId: scope.merchantId });
+  const pfEmployee = pfAlreadyPosted
+    ? 0
+    : pfPercentage > 0
+      ? r2((basic * pfPercentage) / 100)
+      : prorate(salary.deductions.provident_fund || 0);
+  const pfEmployer = r2(pfEmployee * pfEmployerMultiplier);
+
+  // Tax: the Salary tax % of what was actually earned (fixed amount when no %).
+  const d = salary.deductions;
+  const incomeTax = salary.tax_percentage > 0 ? r2((Math.max(0, earned) * salary.tax_percentage) / 100) : prorate(d.tax || 0);
+  const insurance = prorate(d.insurance_deduction || 0);
+  const advance = prorate(d.advance_salary || 0);
+  const otherDeductions = prorate(d.other_deductions || 0);
+
+  // Loans: the earliest unpaid installment due by month end, per loan, at
+  // its exact amount (the last one differs from the standard EMI).
+  const activeLoans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" }).lean();
+  const loanInstallments = [];
+  for (const loan of activeLoans) {
+    const due = (loan.emiSchedule || [])
+      .filter((row) => !row.paid && (!row.dueDate || new Date(row.dueDate) < monthEnd))
+      .sort((p, q) => (p.installmentNo || 0) - (q.installmentNo || 0))[0];
+    if (due) loanInstallments.push({ loanId: loan._id as mongoose.Types.ObjectId, installmentNo: due.installmentNo as number, amount: r2(due.emiAmount || 0) });
+  }
+  // A loan installment that doesn't fit in this month's pay is deferred to
+  // a later run (it stays unpaid on the schedule) instead of making net pay
+  // negative — a negative line used to block the WHOLE payroll run, so one
+  // over-borrowed employee stopped everybody's salary.
+  const otherTotal = r2(pfEmployee + incomeTax + insurance + advance + attendanceDeduction + lateDeduction + otherDeductions);
+  loanInstallments.sort((p, q) => p.amount - q.amount);
+  while (loanInstallments.length && r2(grossEarnings - otherTotal - loanInstallments.reduce((s, i) => s + i.amount, 0)) < 0) {
+    loanInstallments.pop();
+  }
+  const loanDeduction = r2(loanInstallments.reduce((s, i) => s + i.amount, 0));
+
+  const totalDeductions = r2(otherTotal + loanDeduction);
+  const netPay = r2(grossEarnings - totalDeductions);
+  // What the month really costs the company: pay actually earned (absence
+  // and late deductions are not paid out — the journal books exactly this
+  // to salary expense) plus the employer's PF share.
+  const employerCost = r2(earned + pfEmployer);
+
+  return {
+    employeeId,
+    basic, hra, medical, transport, food, mobile, travel, otherAllowances,
+    overtimeHours, overtimeOverride: overtimeOverride ?? null, overtimeRate, overtime, bonus, arrears,
+    grossEarnings,
+    pfEmployee, pfEmployer, pfPercentage, pfEmployerMultiplier,
+    incomeTax, insurance, loanDeduction, advance, attendanceDeduction, otherDeductions,
+    employedDays, daysInMonth, absentDays, unpaidLeaveDays, halfDays, lateMinutes, lateDeduction,
+    loanInstallments,
+    totalDeductions,
+    netPay,
+    employerCost,
+    paymentStatus: "Pending",
+    paymentDate: null,
+    paymentRef: null,
+    departmentId: (employee.departmentId as mongoose.Types.ObjectId) || null,
+    bankName: salary.bank_name,
+    bankBranch: salary.branch_name,
+    bankAccountNo: salary.account_no,
+  };
+};

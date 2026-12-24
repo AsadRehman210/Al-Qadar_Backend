@@ -197,7 +197,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<StockIssueResult> => {
-  validateLines(data.items as any);
+  validateLines(data.items);
   notInFuture(data.date, "Issue date");
   await assertAllInTenant(VariantModel, (data.items || []).map((i) => i.variantId), scope, "Product variant");
   // Inactive warehouses/products may still be written off (that's how they
@@ -295,7 +295,7 @@ const getAll = async (
   };
 
   let cursor = StockIssueModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await StockIssueModel.countDocuments(query);
 
@@ -304,7 +304,7 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<stockIssueDto | null> => {
   let cursor = StockIssueModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   return data ? attachApproverNames(mapDbToDto(data)) : null;
 };
@@ -325,7 +325,7 @@ const reverse = async (
   if ((current.status || "Issued") !== "Issued") {
     return { errorCode: "invalid_status", result: null };
   }
-  if ((current.items || []).some((it: any) => !it.batchId)) {
+  if ((current.items || []).some((it) => !it.batchId)) {
     return { errorCode: "missing_batch", result: null };
   }
   // Claim Issued -> Reversed in one conditional update so a double click
@@ -411,7 +411,7 @@ const reverseClaimed = async (issue: any, id: string, actor: string, reason: str
 
   issue.status = "Reversed";
   issue.reversedAt = new Date();
-  issue.reversedBy = actor as any;
+  issue.reversedBy = actor;
   issue.reversalReason = reason;
   await issue.save();
 

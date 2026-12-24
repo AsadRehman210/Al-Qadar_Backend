@@ -1,3 +1,4 @@
+import { log } from "../../utility/helper/logger";
 import { runInTransaction, inTransaction } from "../../utility/helper/transaction";
 import { Job } from "agenda";
 import { agenda } from "../../config/agenda";
@@ -83,7 +84,7 @@ const notifyDepreciationFailure = async (asset: any, yearMonth: string, message:
       { upsert: true }
     );
   } catch (e: any) {
-    console.error("[asset-dep] could not notify:", e?.message || e);
+    log.error("[asset-dep] could not notify:", e?.message || e);
   }
 };
 
@@ -93,7 +94,7 @@ const notifyDepreciationFailure = async (asset: any, yearMonth: string, message:
  */
 const depreciateOne = async (asset: any, yearMonth: string): Promise<"posted" | "skipped"> => {
   const previousMonth = asset.lastDepreciationMonth || null;
-  const calc = computeMonthDepreciation(asset as any, yearMonth);
+  const calc = computeMonthDepreciation(asset, yearMonth);
   if (calc.skip || !calc.amount || !calc.periodEnd || !calc.periodStart) return "skipped";
 
   // Claim the month so concurrent workers cannot double-post.
@@ -151,7 +152,7 @@ const depreciateOne = async (asset: any, yearMonth: string): Promise<"posted" | 
     claimed.currentValue = bookAfter;
     claimed.postedDepreciationAmount = round2((claimed.postedDepreciationAmount || 0) + amount);
     claimed.lastDepreciationMonth = yearMonth;
-    claimed.lastDepreciationThrough = calc.periodEnd as any;
+    claimed.lastDepreciationThrough = calc.periodEnd;
     claimed.valuationHistory = [
       {
         type: "depreciation",
@@ -160,14 +161,14 @@ const depreciateOne = async (asset: any, yearMonth: string): Promise<"posted" | 
         bookValueBefore: bookBefore,
         bookValueAfter: bookAfter,
         notes: `Auto month-end depreciation (IAS 16 daily pro-rata). ${startStr} to ${endStr} (${calc.days} day(s)); daily ≈ ${calc.dailyRate}.`,
-        journalEntryId: journal._id as any,
+        journalEntryId: journal._id,
         createdBy: actor as any,
       },
       ...(claimed.valuationHistory || []),
-    ] as any;
+    ];
     await claimed.save();
     return "posted";
-  } catch (inner: any) {
+  } catch (inner) {
     await releaseClaim();
     throw inner;
   }
@@ -225,14 +226,14 @@ export const runAutoDepreciationForMonth = async (
         assetTag: failed?.assetTag,
         message: err?.message || String(err),
       });
-      console.error(`[asset-dep] failed asset ${row._id} (${failed?.assetTag}):`, err?.message || err);
+      log.error(`[asset-dep] failed asset ${row._id} (${failed?.assetTag}):`, err?.message || err);
       // Tell the company — a silent server log meant nobody knew their
       // depreciation was missing (e.g. the month falls in closed books).
       await notifyDepreciationFailure(failed, yearMonth, err?.message || String(err));
     }
   }
 
-  console.log(
+  log.info(
     `[asset-dep] ${yearMonth}: scanned=${result.scanned} posted=${result.posted} skipped=${result.skipped} failed=${result.failed}`
   );
   return result;
@@ -253,12 +254,12 @@ export const registerAssetDepreciationJobs = (): void => {
   void agenda
     .every("5 0 1 * *", "asset-auto-depreciation-monthly", {}, { timezone: "UTC" })
     .then(() => {
-      console.log(
+      log.info(
         "[agenda] scheduled asset-auto-depreciation-monthly (00:05 UTC on day 1 → previous month)"
       );
     })
     .catch((err) => {
-      console.error("[agenda] failed to schedule asset-auto-depreciation-monthly:", err);
+      log.error("[agenda] failed to schedule asset-auto-depreciation-monthly:", err);
     });
 };
 

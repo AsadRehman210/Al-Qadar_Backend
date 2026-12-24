@@ -75,7 +75,7 @@ const monthlyTrend = async (now: Date) => {
     for (const x of [...adminPay, ...merchantPay]) {
       if (x._id.m === m) collected[x._id.c] = (collected[x._id.c] || 0) + Number(x.total || 0);
     }
-    const count = (role: string) => created.find((x: any) => x._id.m === m && x._id.role === role)?.n || 0;
+    const count = (role: string) => created.find((x) => x._id.m === m && x._id.role === role)?.n || 0;
     return { month: m, newAdmins: count(R.admin), newMerchants: count(R.merchant), collected };
   });
 };

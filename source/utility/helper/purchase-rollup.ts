@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
 import { PurchaseDayModel, PurchaseDaySupplierModel, PurchaseDayVariantModel, PurchaseDayRefModel, PurchaseDayMetaModel } from "../../model/purchase/purchase-day-model";
@@ -18,7 +19,7 @@ const live = { status: "Received", ...NOT_OPENING_STOCK };
 const scopeOf = (f: Record<string, unknown>): Scope | null => {
   if (!("adminId" in f) || !("merchantId" in f)) return null;
   const ok = (v: unknown) => v === null || v instanceof mongoose.Types.ObjectId;
-  return ok(f.adminId) && ok(f.merchantId) ? { adminId: f.adminId as any, merchantId: f.merchantId as any } : null;
+  return ok(f.adminId) && ok(f.merchantId) ? { adminId: f.adminId, merchantId: f.merchantId } : null;
 };
 // Summary rows carry a real id even for "no merchant"/"no admin" (a null can't be
 // answered from an index alone, which forces reading every row); this zero id
@@ -43,9 +44,9 @@ const facts = async (match: Record<string, unknown>, scope: Scope) => {
     ),
   ]);
   return {
-    days: days.filter((r: any) => r._id).map((r: any) => ({ ...rs(scope), day: r._id, count: r.count, subtotal: r.subtotal })),
-    sups: sups.filter((r: any) => r._id.d).map((r: any) => ({ ...rs(scope), day: r._id.d, supplierId: r._id.s ?? null, count: r.count, subtotal: r.subtotal })),
-    vars: vars.filter((r: any) => r._id.d).map((r: any) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, amount: r.amount })),
+    days: days.filter((r) => r._id).map((r) => ({ ...rs(scope), day: r._id, count: r.count, subtotal: r.subtotal })),
+    sups: sups.filter((r) => r._id.d).map((r) => ({ ...rs(scope), day: r._id.d, supplierId: r._id.s ?? null, count: r.count, subtotal: r.subtotal })),
+    vars: vars.filter((r) => r._id.d).map((r) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, amount: r.amount })),
   };
 };
 
@@ -59,7 +60,7 @@ const refresh = (scope: Scope): Promise<void> => {
   const running = inflight.get(key);
   if (running) return running;
   const job = (async () => {
-    const meta = (await PurchaseDayMetaModel.findOne(scope).lean()) as any;
+    const meta = (await PurchaseDayMetaModel.findOne(scope).lean());
     const started = new Date();
     if (!meta) {
       await Promise.all([PurchaseDayModel, PurchaseDaySupplierModel, PurchaseDayVariantModel, PurchaseDayRefModel].map((m) => m.deleteMany(m === PurchaseDayRefModel ? scope : rs(scope))));
@@ -99,7 +100,7 @@ const refresh = (scope: Scope): Promise<void> => {
     }
     await PurchaseDayMetaModel.updateOne(scope, { $set: { watermark: new Date(started.getTime() - SAFETY_MS) } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[purchase-rollup] refresh failed:", e?.message))
+    .catch((e) => log.warn("[purchase-rollup] refresh failed:", e?.message))
     .finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;

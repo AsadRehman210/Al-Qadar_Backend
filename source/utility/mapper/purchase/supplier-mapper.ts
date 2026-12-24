@@ -36,7 +36,7 @@ const mapDbToDto = (
     branchCode: dbModel.branchCode || null,
     swift: dbModel.swift || null,
     openingBalance,
-    openingBalanceDate: formatDateOnly((dbModel as any).openingBalanceDate),
+    openingBalanceDate: formatDateOnly((dbModel).openingBalanceDate),
     openingBalancePaid,
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
     openingBalanceLocked,

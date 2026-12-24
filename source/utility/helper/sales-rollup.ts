@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { SaleInvoiceModel, SALE_DATE_EXPR } from "../../model/sales/sale-invoice-model";
 import { SaleDayModel, SaleDayCustomerModel, SaleDayVariantModel, SaleMonthVariantModel, SaleVariantTotalModel, SaleDayRefModel, SaleDayMetaModel } from "../../model/sales/sale-day-model";
@@ -20,7 +21,7 @@ const inflight = new Map<string, Promise<void>>();
 const scopeOf = (f: Record<string, unknown>): Scope | null => {
   if (!("adminId" in f) || !("merchantId" in f)) return null;
   const ok = (v: unknown) => v === null || v instanceof mongoose.Types.ObjectId;
-  return ok(f.adminId) && ok(f.merchantId) ? { adminId: f.adminId as any, merchantId: f.merchantId as any } : null;
+  return ok(f.adminId) && ok(f.merchantId) ? { adminId: f.adminId, merchantId: f.merchantId } : null;
 };
 // Summary rows carry a real id even for "no merchant"/"no admin" (a null can't be
 // answered from an index alone, which forces reading every row); this zero id
@@ -57,9 +58,9 @@ const dayFacts = (match: Record<string, unknown>, scope: Scope) => {
       { allowDiskUse: true }
     ),
   ]).then(([days, custs, vars]) => ({
-    days: days.map((r: any) => ({ ...rs(scope), day: r._id, count: r.count, subtotal: r.subtotal })),
-    custs: custs.map((r: any) => ({ ...rs(scope), day: r._id.d, customerId: r._id.c ?? null, count: r.count, subtotal: r.subtotal })),
-    vars: vars.map((r: any) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })),
+    days: days.map((r) => ({ ...rs(scope), day: r._id, count: r.count, subtotal: r.subtotal })),
+    custs: custs.map((r) => ({ ...rs(scope), day: r._id.d, customerId: r._id.c ?? null, count: r.count, subtotal: r.subtotal })),
+    vars: vars.map((r) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })),
   }));
 };
 
@@ -81,7 +82,7 @@ const rebuildMonths = async (scope: Scope, months?: Date[]) => {
     ],
     { allowDiskUse: true }
   );
-  await insert(SaleMonthVariantModel, rows.map((r: any) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })));
+  await insert(SaleMonthVariantModel, rows.map((r) => ({ ...rs(scope), day: r._id.d, variantId: r._id.v ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })));
 };
 // Absolute all-time totals for the given variants (all variants when none given), from the day rows.
 const rebuildTotals = async (scope: Scope, variantIds?: unknown[]) => {
@@ -94,7 +95,7 @@ const rebuildTotals = async (scope: Scope, variantIds?: unknown[]) => {
     ],
     { allowDiskUse: true }
   );
-  await insert(SaleVariantTotalModel, rows.map((r: any) => ({ ...rs(scope), variantId: r._id ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })));
+  await insert(SaleVariantTotalModel, rows.map((r) => ({ ...rs(scope), variantId: r._id ?? null, productName: r.productName ?? null, qty: r.qty, revenue: r.revenue, profit: r.profit })));
 };
 const monthStart = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 const nextMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
@@ -104,7 +105,7 @@ const refresh = (scope: Scope): Promise<void> => {
   const running = inflight.get(key);
   if (running) return running;
   const job = (async () => {
-    const meta = (await SaleDayMetaModel.findOne(scope).lean()) as any;
+    const meta = (await SaleDayMetaModel.findOne(scope).lean());
     const started = new Date();
     if (!meta) {
       await Promise.all([SaleDayModel, SaleDayCustomerModel, SaleDayVariantModel, SaleMonthVariantModel, SaleVariantTotalModel, SaleDayRefModel].map((m) => m.deleteMany(m === SaleDayRefModel ? scope : rs(scope))));
@@ -130,7 +131,7 @@ const refresh = (scope: Scope): Promise<void> => {
         .select("_id invoiceDate createdAt")
         .lean();
       if (changed.length) {
-        const ids = changed.map((c: any) => c._id);
+        const ids = changed.map((c) => c._id);
         const oldRefs = await SaleDayRefModel.find({ ...scope, invoiceId: { $in: ids } }).lean();
         const days = new Map<number, Date>();
         const newRef: Record<string, Date> = {};
@@ -166,7 +167,7 @@ const refresh = (scope: Scope): Promise<void> => {
     }
     await SaleDayMetaModel.updateOne(scope, { $set: { watermark: new Date(started.getTime() - SAFETY_MS) } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[sales-rollup] refresh failed:", e?.message))
+    .catch((e) => log.warn("[sales-rollup] refresh failed:", e?.message))
     .finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;

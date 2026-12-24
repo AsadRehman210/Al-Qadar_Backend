@@ -4,14 +4,15 @@ import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, RequestUser } from "../../utility/helper/tenant-scope";
 import { getHrSettings, setHrSettings } from "../../service/account/account-service";
+import { errorText } from "../../utility/helper/error-text";
 
 // GET /hr-settings — tenant HR switches (currently: maker-checker).
 const get = async (req: Request, res: Response): Promise<Response> => {
   try {
     const scope = resolveTenantScope(req.user as RequestUser, req.query as { adminId?: string; merchantId?: string });
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, await getHrSettings(scope)));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -31,8 +32,8 @@ const update = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_INVALID_LOAN_INTEREST_METHOD, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

@@ -133,7 +133,7 @@ const periodTotals = async (filter: Record<string, unknown>, now: Date, offset: 
 const cashPosition = async (filter: Record<string, unknown>) => {
   const accounts = await BankAccountModel.find(filter, { type: 1, chartAccountId: 1 }).lean();
   if (!accounts.length) return { cash: 0, bank: 0, total: 0 };
-  const cashIds = accounts.map((a: any) => new mongoose.Types.ObjectId(String(a.chartAccountId)));
+  const cashIds = accounts.map((a) => new mongoose.Types.ObjectId(String(a.chartAccountId)));
   const fast = await rollupSums(toAggregateFilter(filter), { accountIds: cashIds, closing: "include", groupBy: "account" });
   const grouped = fast
     ? fast.map((r) => ({ _id: r.accountId, debit: r.debit, credit: r.credit }))
@@ -144,7 +144,7 @@ const cashPosition = async (filter: Record<string, unknown>) => {
   const balance = new Map(grouped.map((g) => [String(g._id), (g.debit || 0) - (g.credit || 0)]));
   let cash = 0;
   let bank = 0;
-  accounts.forEach((a: any) => {
+  accounts.forEach((a) => {
     const b = balance.get(String(a.chartAccountId)) || 0;
     if (a.type === "Cash") cash += b;
     else bank += b;
@@ -267,15 +267,15 @@ const topCustomersNow = async (filter: Record<string, unknown>, months: number, 
       { $group: { _id: "$customerId", total: { $sum: "$subtotal" } } },
     ]),
   ]);
-  const returned = new Map(returns.map((r: any) => [String(r._id), r.total || 0]));
+  const returned = new Map(returns.map((r) => [String(r._id), r.total || 0]));
   const grouped = sales
-    .map((g: any) => ({ id: String(g._id), invoices: g.invoices || 0, total: (g.total || 0) - (returned.get(String(g._id)) || 0) }))
-    .sort((a: any, b: any) => b.total - a.total)
+    .map((g) => ({ id: String(g._id), invoices: g.invoices || 0, total: (g.total || 0) - (returned.get(String(g._id)) || 0) }))
+    .sort((a, b) => b.total - a.total)
     .slice(0, limit);
   const customers = await CustomerModel.find({ _id: { $in: grouped.map((g) => g.id) } }, { name: 1, companyName: 1 }).lean();
-  const byId = new Map(customers.map((c: any) => [String(c._id), c]));
+  const byId = new Map(customers.map((c) => [String(c._id), c]));
   return grouped.map((g) => {
-    const c: any = byId.get(g.id);
+    const c = byId.get(g.id);
     return {
       customerId: g.id,
       name: c?.companyName || c?.name || "—",
@@ -285,7 +285,7 @@ const topCustomersNow = async (filter: Record<string, unknown>, months: number, 
   });
 };
 
-const companyNow = async (filter: Record<string, unknown>) => new Date(`${await tenantToday(filter as any)}T00:00:00.000Z`);
+const companyNow = async (filter: Record<string, unknown>) => new Date(`${await tenantToday(filter)}T00:00:00.000Z`);
 
 const getBusinessSummaryImpl = async (filter: Record<string, unknown>, months: number): Promise<BusinessSummary> => {
   const now = await companyNow(filter);

@@ -64,7 +64,7 @@ const metaS = new Schema(
 );
 metaS.index({ adminId: 1, merchantId: 1 }, { unique: true });
 
-const m = <T>(name: string, s: Schema) => (mongoose.models[name] as mongoose.Model<any>) || model(name, s);
+const m = (name: string, s: Schema) => (mongoose.models[name] as mongoose.Model<any>) || model(name, s);
 export const SaleDayModel = m("SaleDay", dayS);
 export const SaleDayCustomerModel = m("SaleDayCustomer", custS);
 export const SaleDayVariantModel = m("SaleDayVariant", varS);

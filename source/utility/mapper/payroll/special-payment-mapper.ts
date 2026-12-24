@@ -19,10 +19,10 @@ const populatedName = (value: unknown, nameField: string): string | null => {
 const mapDbToDto = (dbModel: ISpecialPaymentModel): specialPaymentDto => ({
   id: dbModel._id ? String(dbModel._id) : "",
   title: dbModel.title || null,
-  typeId: dbModel.typeId ? String((dbModel.typeId as any)?._id || dbModel.typeId) : null,
+  typeId: dbModel.typeId ? String((dbModel.typeId)?._id || dbModel.typeId) : null,
   typeName: populatedName(dbModel.typeId, "name"),
   target: dbModel.target || null,
-  departmentId: dbModel.departmentId ? String((dbModel.departmentId as any)?._id || dbModel.departmentId) : null,
+  departmentId: dbModel.departmentId ? String((dbModel.departmentId)?._id || dbModel.departmentId) : null,
   departmentName: populatedName(dbModel.departmentId, "name"),
   employeeId: dbModel.employeeId ? String(dbModel.employeeId) : null,
   customEmployeeIds: (dbModel.customEmployeeIds || []).map((id) => String(id)),

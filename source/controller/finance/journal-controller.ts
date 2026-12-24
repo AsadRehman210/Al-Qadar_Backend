@@ -4,6 +4,7 @@ import { success, error, pagination } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { errorText } from "../../utility/helper/error-text";
 
 // Manual journal entries are closed: every journal is posted automatically by
 // the finance document behind it (invoice, payment, expense, income, payroll,
@@ -40,8 +41,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
     return res.json(pagination(result.result, result.totalCount, page, limit));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -55,8 +56,8 @@ const get = async (req: Request, res: Response): Promise<Response> => {
       return res.json(error(Messages.MSG_JOURNAL_ENTRY_NOT_EXIST, Enums.ErrorCode.not_exist));
     }
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 
@@ -68,8 +69,8 @@ const reverse = async (req: Request, res: Response): Promise<Response> => {
     const reversal = await journalService.reverseManual(req.params.id, filter, resolveActorId(user), reason);
     if (!reversal) return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, { id: String(reversal._id), journalNo: reversal.journalNo }));
-  } catch (err: any) {
-    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, err.message));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }
 };
 

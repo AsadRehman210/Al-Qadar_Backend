@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { toAggregateFilter } from "./tenant-scope";
 import { OpenInvoiceModel, OpenInvoiceMetaModel } from "../../model/finance/open-invoice-model";
@@ -134,7 +135,7 @@ const refreshSummary = (opts: Cfg, summary: Summary): Promise<void> => {
   if (running) return running;
   const job = (async () => {
     const id = { kind: summary.kind, ...t };
-    const meta = (await OpenInvoiceMetaModel.findOne(id).lean()) as any;
+    const meta = (await OpenInvoiceMetaModel.findOne(id).lean());
     const started = new Date();
     const base = { ...summary.baseMatch, ...t };
     let totals: { set?: { n: number; bal: number; ref: number }; inc?: { n: number; bal: number; ref: number } } = {};
@@ -180,7 +181,7 @@ const refreshSummary = (opts: Cfg, summary: Summary): Promise<void> => {
       const since = meta.watermark as Date;
       const changed = await opts.invoiceModel.find({ ...t, updatedAt: { $gt: since } }).select("_id").lean();
       const noted = await opts.noteModel.find({ ...t, updatedAt: { $gt: since } }).select("originalInvoiceId").lean();
-      const ids = [...new Set([...changed.map((d: any) => String(d._id)), ...noted.map((n: any) => String(n.originalInvoiceId || "")).filter(Boolean)])]
+      const ids = [...new Set([...changed.map((d) => String(d._id)), ...noted.map((n) => String(n.originalInvoiceId || "")).filter(Boolean)])]
         .map((x) => new mongoose.Types.ObjectId(x));
       if (ids.length) {
         const credited = new Set((await appliedInvoiceIds(opts, t, ids)).map(String));
@@ -210,7 +211,7 @@ const refreshSummary = (opts: Cfg, summary: Summary): Promise<void> => {
       { upsert: true }
     );
   })()
-    .catch((e) => console.warn("[open-invoice] refresh failed:", e?.message))
+    .catch((e) => log.warn("[open-invoice] refresh failed:", e?.message))
     .finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;
@@ -228,7 +229,7 @@ const fromSummary = async (opts: Cfg, summary: Summary): Promise<OpenSplit | nul
   if (!(await OpenInvoiceMetaModel.exists(id))) return null;
   const credited = await appliedInvoiceIds(opts, t);
   const [meta, top] = await Promise.all([
-    OpenInvoiceMetaModel.findOne(id).lean() as any,
+    OpenInvoiceMetaModel.findOne(id).lean(),
     OpenInvoiceModel.find(id).sort({ d: -1, c: -1, invoiceId: -1 }).limit(Math.max(1, opts.topN)).select("invoiceId").lean(),
   ]);
   return {
@@ -236,7 +237,7 @@ const fromSummary = async (opts: Cfg, summary: Summary): Promise<OpenSplit | nul
     aCount: meta?.n || 0,
     aBalanceDue: Math.round((meta?.bal || 0) * 100) / 100,
     aRefundDue: Math.round((meta?.ref || 0) * 100) / 100,
-    aTopIds: top.map((r: any) => String(r.invoiceId)),
+    aTopIds: top.map((r) => String(r.invoiceId)),
   };
 };
 

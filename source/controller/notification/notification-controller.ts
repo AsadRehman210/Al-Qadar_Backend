@@ -19,7 +19,7 @@ const list = async (req: Request, res: Response): Promise<Response> => {
     const lang = requestLang(req);
     if (lang) result.rows = result.rows.map((row) => translateNotification(row, lang));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -29,7 +29,7 @@ const markRead = async (req: Request, res: Response): Promise<Response> => {
     const updated = await notificationService.markRead(req.user as RequestUser, req.params.id);
     if (!updated) return res.json(error("Notification not found.", Enums.ErrorCode.not_exist));
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.success, { updated }));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -38,7 +38,7 @@ const markAllRead = async (req: Request, res: Response): Promise<Response> => {
   try {
     const updated = await notificationService.markRead(req.user as RequestUser);
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.success, { updated }));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -50,7 +50,7 @@ const runNow = async (req: Request, res: Response): Promise<Response> => {
     if (user.isSubUser) return res.json(error(Messages.MSG_SETTINGS_OWNER_ONLY, Enums.ErrorCode.no_access));
     const result = await runAlertsForTenant(resolveTenantScope(user, {}));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -60,7 +60,7 @@ const getSettings = async (req: Request, res: Response): Promise<Response> => {
   try {
     const result = await settingsService.getSettings(resolveTenantScope(req.user as RequestUser, {}));
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -69,7 +69,7 @@ const updateSettings = async (req: Request, res: Response): Promise<Response> =>
   try {
     const result = await settingsService.updateSettings(resolveTenantScope(req.user as RequestUser, {}), req.body || {});
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };

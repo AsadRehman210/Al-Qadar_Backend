@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import mongoose from "mongoose";
 import { SearchGramModel, SearchGramMetaModel } from "../../model/finance/search-gram-model";
 
@@ -52,7 +53,7 @@ const refresh = (kind: Kind): Promise<void> => {
     const cfg = KINDS[kind];
     const Model = cfg.model();
     const select = ["_id", "adminId", "merchantId", ...cfg.fields].join(" ");
-    const meta = (await SearchGramMetaModel.findOne({ kind }).lean()) as any;
+    const meta = (await SearchGramMetaModel.findOne({ kind }).lean());
     const started = new Date();
     if (!meta) {
       await SearchGramModel.deleteMany({ kind });
@@ -73,14 +74,14 @@ const refresh = (kind: Kind): Promise<void> => {
         .lean();
       if (changed.length) {
         await SearchGramModel.bulkWrite(
-          changed.map((d: any) => ({ replaceOne: { filter: { kind, refId: d._id }, replacement: rowOf(kind, d), upsert: true } })),
+          changed.map((d) => ({ replaceOne: { filter: { kind, refId: d._id }, replacement: rowOf(kind, d), upsert: true } })),
           { ordered: false }
         );
       }
     }
     await SearchGramMetaModel.updateOne({ kind }, { $set: { watermark: new Date(started.getTime() - SAFETY_MS) } }, { upsert: true });
   })()
-    .catch((e) => console.warn("[search-gram] refresh failed:", e?.message))
+    .catch((e) => log.warn("[search-gram] refresh failed:", e?.message))
     .finally(() => inflight.delete(kind));
   inflight.set(kind, job);
   return job;
@@ -110,7 +111,7 @@ export const candidateIds = async (kind: Kind, tenantFilter: Record<string, unkn
     .limit(CANDIDATE_CAP + 1)
     .lean();
   if (rows.length > CANDIDATE_CAP) return null;
-  return rows.map((r: any) => r.refId);
+  return rows.map((r) => r.refId);
 };
 
 export const warmSearchGrams = async (): Promise<void> => {

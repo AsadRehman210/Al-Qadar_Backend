@@ -111,7 +111,7 @@ export const translateResponses = (req: Request, res: Response, next: NextFuncti
   const lang = requestLang(req);
   if (lang) {
     const json = res.json.bind(res);
-    res.json = (body?: any) => json(translateBody(body, lang));
+    res.json = (body?) => json(translateBody(body, lang));
   }
   next();
 };

@@ -1,3 +1,4 @@
+import { log, hidePassword } from "../utility/helper/logger";
 import "./load-env";
 import mongoose, { Connection } from "mongoose";
 
@@ -19,10 +20,10 @@ const connectWithRetry = async (attempt = 1): Promise<void> => {
       // below covers start-up), so it fails in seconds, not half a minute.
       serverSelectionTimeoutMS: 8000,
     });
-    console.log(`Connected to database ${dbAddress}`);
+    log.info(`Connected to database ${hidePassword(dbAddress)}`);
     resolveReady();
   } catch (error: any) {
-    console.error(`[db] connect failed (attempt ${attempt}):`, error?.message || error);
+    log.error(`[db] connect failed (attempt ${attempt}):`, error?.message || error);
     const delayMs = Math.min(30000, 2000 * attempt);
     setTimeout(() => {
       void connectWithRetry(attempt + 1);
@@ -34,6 +35,6 @@ void connectWithRetry();
 
 const db: Connection = mongoose.connection;
 
-db.on("error", (error) => console.log("[db] error:", error?.message || error));
-db.on("disconnected", () => console.log("[db] disconnected — mongoose will retry"));
+db.on("error", (error) => log.info("[db] error:", error?.message || error));
+db.on("disconnected", () => log.info("[db] disconnected — mongoose will retry"));
 db.once("open", () => resolveReady());

@@ -182,13 +182,13 @@ const priceFromInvoice = async (
   return input.map((line) => {
     // Same item twice at different prices: the return is priced at their
     // quantity-weighted average, not at whichever line came first.
-    const matches = (invoice.products || []).filter((p: any) => lineKey(p.variantId) === lineKey(line.variantId));
+    const matches = (invoice.products || []).filter((p) => lineKey(p.variantId) === lineKey(line.variantId));
     if (!matches.length) invalid("A returned line is not on the original purchase invoice.");
     const src = matches[0];
-    const boughtQty = matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0), 0);
+    const boughtQty = matches.reduce((s: number, p) => s + (Number(p.qty) || 0), 0);
     const avgPrice =
       boughtQty > 0
-        ? Math.round((matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0) * (Number(p.price) || 0), 0) / boughtQty) * 10000) / 10000
+        ? Math.round((matches.reduce((s: number, p) => s + (Number(p.qty) || 0) * (Number(p.price) || 0), 0) / boughtQty) * 10000) / 10000
         : Number(src.price) || 0;
     const batch = batches.find((b) => String(b.variantId) === String(line.variantId));
     return {
@@ -209,7 +209,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<DebitNoteResult> => {
-  validateLines(data.products as any);
+  validateLines(data.products);
   notInFuture(data.date, "Date");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   const originalInvoice = await PurchaseInvoiceModel.findOne({
@@ -228,7 +228,7 @@ const create = async (
   }
   assertReturnable(originalInvoice);
   {
-    const ref: any = (originalInvoice as any).date;
+    const ref = (originalInvoice).date;
     const invDate = String(ref?.toISOString?.() || ref || "").slice(0, 10);
     if (invDate && String(data.date).slice(0, 10) < invDate) invalid(`The debit note date can't be before the invoice date (${invDate}).`);
   }
@@ -304,7 +304,7 @@ const getAll = async (
   };
 
   let cursor = DebitNoteModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await DebitNoteModel.countDocuments(query);
 
@@ -313,12 +313,12 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<debitNoteDto | null> => {
   let cursor = DebitNoteModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   if (!data) return null;
 
   const dto = mapDbToDto(data);
-  const invoiceId = data.originalInvoiceId ? String((data.originalInvoiceId as any)._id || data.originalInvoiceId) : null;
+  const invoiceId = data.originalInvoiceId ? String((data.originalInvoiceId)._id || data.originalInvoiceId) : null;
   if (!invoiceId || !dto.products?.length) return dto;
 
   const invoice = await PurchaseInvoiceModel.findById(invoiceId).select("products").lean();
@@ -393,7 +393,7 @@ const getReturnableLines = async (
     if (!batchByVariant.has(key)) batchByVariant.set(key, String(batch._id));
   }
 
-  const lines: ReturnableLine[] = (invoice.products || []).map((line: any) => {
+  const lines: ReturnableLine[] = (invoice.products || []).map((line) => {
     const key = lineKey(line.variantId);
     const soldQty = line.qty || 0;
     const alreadyDebitedQty = debitedByKey.get(key) || 0;

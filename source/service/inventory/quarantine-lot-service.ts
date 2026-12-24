@@ -122,7 +122,7 @@ const getAll = async (
   };
 
   let cursor = QuarantineLotModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await QuarantineLotModel.countDocuments(query);
 
@@ -131,13 +131,13 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<quarantineLotDto | null> => {
   let cursor = QuarantineLotModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   if (!data) return null;
   const dto = mapDbToDto(data);
   if ((!dto.expiryDate || !dto.unit) && data.sourceId && data.sourceType === "Credit Note") {
     const cn = await CreditNoteModel.findById(data.sourceId).select("products").lean();
-    const line = (cn?.products || []).find((p) => String(p.variantId) === String((data.variantId as any)?._id || data.variantId));
+    const line = (cn?.products || []).find((p) => String(p.variantId) === String((data.variantId)?._id || data.variantId));
     if (line) {
       if (!dto.expiryDate) dto.expiryDate = line.expiryDate || null;
       if (!dto.unit) dto.unit = line.unit || null;

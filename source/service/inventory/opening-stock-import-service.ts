@@ -297,7 +297,7 @@ const settleOpeningInvoice = async (invoiceId: string, scope: TenantScope, actor
   invoice.paymentHistory = [
     ...(invoice.paymentHistory || []),
     { date: new Date(date), amount: total, method: "Opening balance", reference: "Opening stock — no payment due" },
-  ] as any;
+  ];
   invoice.paymentStatus = "Cleared";
   await invoice.save();
 };

@@ -1,3 +1,4 @@
+import { log } from "../../utility/helper/logger";
 import { Job } from "agenda";
 import { agenda } from "../../config/agenda";
 import { runAlertsForAllTenants } from "./tenant-alerts-service";
@@ -10,6 +11,6 @@ export const registerTenantAlertsJob = (): void => {
   });
   void agenda
     .every("0 3 * * *", "tenant-alerts-daily", {}, { timezone: "UTC" })
-    .then(() => console.log("[agenda] scheduled tenant-alerts-daily (03:00 UTC)"))
-    .catch((err) => console.error("[agenda] failed to schedule tenant-alerts-daily:", err));
+    .then(() => log.info("[agenda] scheduled tenant-alerts-daily (03:00 UTC)"))
+    .catch((err) => log.error("[agenda] failed to schedule tenant-alerts-daily:", err));
 };

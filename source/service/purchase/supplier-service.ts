@@ -238,7 +238,7 @@ const getInvoices = async (
   };
 };
 
-export interface PaymentListOptions extends InvoiceListOptions {}
+export type PaymentListOptions = InvoiceListOptions;
 
 const getPayments = async (
   supplierId: string,
@@ -595,7 +595,7 @@ const addOpeningPayment = async (
       reference: data.reference || null,
       bankAccountId: data.method !== "Cash" && data.bankAccountId ? data.bankAccountId : null,
     },
-  ] as any;
+  ];
   supplier.updatedAt = new Date();
   await supplier.save();
 

@@ -1,3 +1,4 @@
+import { log } from "./logger";
 import { AsyncLocalStorage } from "async_hooks";
 import mongoose from "mongoose";
 
@@ -28,7 +29,7 @@ export const transactionsSupported = async (): Promise<boolean> => {
   } catch {
     lastCheck = 0; // not connected yet — ask again next time
   }
-  if (supported) console.log("[db] replica set detected — multi-step writes now run in transactions.");
+  if (supported) log.info("[db] replica set detected — multi-step writes now run in transactions.");
   return supported;
 };
 
@@ -89,7 +90,7 @@ export const runInTransaction = async <T>(fn: () => Promise<T>, options: RunOpti
   if (!(await transactionsSupported())) {
     if (!warned) {
       warned = true; // once per process
-      console.warn("[db] MongoDB is not a replica set — multi-step writes run WITHOUT transactions.");
+      log.warn("[db] MongoDB is not a replica set — multi-step writes run WITHOUT transactions.");
     }
     return fn();
   }

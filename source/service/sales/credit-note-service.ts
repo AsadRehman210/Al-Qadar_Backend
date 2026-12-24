@@ -190,14 +190,14 @@ const priceFromInvoice = (
     // does not say which of them it is, so it is credited at their
     // quantity-weighted average instead of whichever line came first.
     const matches = (invoice.products || []).filter(
-      (p: any) => lineKey(p.variantId, p.batchId) === lineKey(line.variantId, line.batchId)
+      (p) => lineKey(p.variantId, p.batchId) === lineKey(line.variantId, line.batchId)
     );
     if (!matches.length) invalid("A returned line is not on the original invoice.");
     const src = matches[0];
-    const soldQty = matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0), 0);
+    const soldQty = matches.reduce((s: number, p) => s + (Number(p.qty) || 0), 0);
     const avg = (field: string) =>
       soldQty > 0
-        ? Math.round((matches.reduce((s: number, p: any) => s + (Number(p.qty) || 0) * (Number(p[field]) || 0), 0) / soldQty) * 10000) / 10000
+        ? Math.round((matches.reduce((s: number, p) => s + (Number(p.qty) || 0) * (Number(p[field]) || 0), 0) / soldQty) * 10000) / 10000
         : Number(src[field]) || 0;
     return {
       ...line,
@@ -223,7 +223,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<CreditNoteResult> => {
-  validateLines(data.products as any);
+  validateLines(data.products);
   notInFuture(data.date, "Date");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   const originalInvoice = await SaleInvoiceModel.findOne({
@@ -242,7 +242,7 @@ const create = async (
   }
   assertReturnable(originalInvoice);
   {
-    const ref: any = (originalInvoice as any).invoiceDate || (originalInvoice as any).createdAt;
+    const ref = (originalInvoice).invoiceDate || (originalInvoice).createdAt;
     const invDate = String(ref?.toISOString?.() || ref || "").slice(0, 10);
     if (invDate && String(data.date).slice(0, 10) < invDate) invalid(`The credit note date can't be before the invoice date (${invDate}).`);
   }
@@ -314,7 +314,7 @@ const getAll = async (
   };
 
   let cursor = CreditNoteModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await CreditNoteModel.countDocuments(query);
 
@@ -323,7 +323,7 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<creditNoteDto | null> => {
   let cursor = CreditNoteModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   return data ? mapDbToDto(data) : null;
 };
@@ -350,7 +350,7 @@ const getReturnableLines = async (
   }
 
   const creditedByKey = await getAlreadyCreditedMap(invoiceId);
-  const lines: ReturnableLine[] = (invoice.products || []).map((line: any) => {
+  const lines: ReturnableLine[] = (invoice.products || []).map((line) => {
     const key = lineKey(line.variantId, line.batchId);
     const soldQty = line.qty || 0;
     const alreadyCreditedQty = creditedByKey.get(key) || 0;

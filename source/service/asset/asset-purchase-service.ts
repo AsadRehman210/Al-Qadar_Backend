@@ -239,7 +239,7 @@ const create = async (data: CreateInput, scope: TenantScope, createdBy: string):
     paymentStatus: intent.paymentStatus,
     paymentHistory: [],
     initialPaidAmount: intent.initialPaidAmount,
-    initialBankAccountId: intent.initialBankAccountId as any,
+    initialBankAccountId: intent.initialBankAccountId,
     initialPaymentMethod: intent.initialPaymentMethod,
     initialPaymentDate: intent.initialPaymentDate,
     initialPaymentReference: intent.initialPaymentReference,
@@ -269,17 +269,17 @@ const getAll = async (
     .skip((page - 1) * limit)
     .limit(limit)
     .sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const totalCount = await AssetPurchaseModel.countDocuments(query);
-  return { totalCount, result: mapDbListToDtoList(data as any) };
+  return { totalCount, result: mapDbListToDtoList(data) };
 };
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<assetPurchaseDto | null> => {
   let cursor = AssetPurchaseModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
-  return data ? mapDbToDto(data as any) : null;
+  return data ? mapDbToDto(data) : null;
 };
 
 const update = async (id: string, data: Partial<CreateInput>, filter: Record<string, unknown>): Promise<Result> => {
@@ -340,7 +340,7 @@ const update = async (id: string, data: Partial<CreateInput>, filter: Record<str
   ) {
     const intent = resolvePaymentIntent(
       {
-        paymentStatus: data.paymentStatus ?? (doc.paymentStatus as any) ?? "Pending",
+        paymentStatus: data.paymentStatus ?? (doc.paymentStatus) ?? "Pending",
         paidAmount: data.paidAmount ?? doc.initialPaidAmount ?? undefined,
         bankAccountId: data.bankAccountId ?? (doc.initialBankAccountId ? String(doc.initialBankAccountId) : undefined),
         paymentMethod: data.paymentMethod ?? doc.initialPaymentMethod ?? undefined,
@@ -471,7 +471,7 @@ const post = async (id: string, filter: Record<string, unknown>, actor: string):
 
   doc.status = "Posted";
   doc.posted = true;
-  doc.journalEntryId = journal._id as any;
+  doc.journalEntryId = journal._id;
   await doc.save();
 
   // Apply draft payment intent (Partial / Fully paid) right after posting AP.
@@ -531,7 +531,7 @@ async function addPayment(
   if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
   notInFuture(data.date, "Payment date");
 
-  const paidToDate = (doc.paymentHistory || []).filter((p: any) => !p.reversedAt).reduce((sum, p) => sum + (p.amount || 0), 0);
+  const paidToDate = (doc.paymentHistory || []).filter((p) => !p.reversedAt).reduce((sum, p) => sum + (p.amount || 0), 0);
   const balanceDue = (doc.total || 0) - paidToDate;
   if (data.amount > balanceDue) return { errorCode: "exceeds_balance", result: null };
 
@@ -580,9 +580,9 @@ async function addPayment(
       method: data.method || null,
       reference: data.reference || null,
       bankAccountId: bankAccountId as any,
-      journalEntryId: payJournal._id as any,
+      journalEntryId: payJournal._id,
     },
-  ] as any;
+  ];
   const newPaid = paidToDate + data.amount;
   doc.paymentStatus = newPaid >= (doc.total || 0) ? "Cleared" : "Partial";
   await doc.save();
@@ -601,7 +601,7 @@ const reversePayment = async (
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (doc.status === "Voided") return { errorCode: "invalid_status", result: null };
-  const payment: any = (doc.paymentHistory || []).find((p: any) => String(p._id) === String(paymentId));
+  const payment: any = (doc.paymentHistory || []).find((p) => String(p._id) === String(paymentId));
   if (!payment) invalid("Payment not found.");
   if (payment.reversedAt) invalid("This payment is already reversed.");
   if (!payment.journalEntryId) {
@@ -615,7 +615,7 @@ const reversePayment = async (
   payment.reversedAt = new Date();
   payment.reverseReason = reason;
   payment.reverseJournalEntryId = reversal._id;
-  const paid = round2((doc.paymentHistory || []).filter((p: any) => !p.reversedAt).reduce((s, p) => s + (p.amount || 0), 0));
+  const paid = round2((doc.paymentHistory || []).filter((p) => !p.reversedAt).reduce((s, p) => s + (p.amount || 0), 0));
   doc.paymentStatus = paid <= 0 ? "Pending" : paid >= (doc.total || 0) ? "Cleared" : "Partial";
   doc.markModified("paymentHistory");
   await doc.save();
@@ -639,7 +639,7 @@ const voidPurchase = async (
   const doc = await AssetPurchaseModel.findOne({ _id: id, ...filter });
   if (!doc) return { errorCode: "not_found", result: null };
   if (!doc.posted || doc.status !== "Posted") return { errorCode: "not_posted", result: null };
-  if ((doc.paymentHistory || []).some((p: any) => !p.reversedAt)) {
+  if ((doc.paymentHistory || []).some((p) => !p.reversedAt)) {
     invalid("Reverse this purchase's payments first.");
   }
   const scope: TenantScope = {
@@ -653,7 +653,7 @@ const voidPurchase = async (
       a.assignedToId ||
       a.lastDepreciationThrough ||
       (a.valuationHistory || []).length ||
-      (a.maintenanceHistory || []).some((m: any) => m.journalEntryId) ||
+      (a.maintenanceHistory || []).some((m) => m.journalEntryId) ||
       (a.assignmentHistory || []).length
     ) {
       invalid(`Asset ${a.assetTag || a.name} from this purchase is already in use (assigned, depreciated, maintained or disposed) — dispose of it instead.`);
@@ -661,12 +661,12 @@ const voidPurchase = async (
   }
   if (doc.journalEntryId) {
     const reversal = await postReversal(doc.journalEntryId, scope, actor, new Date(), `Asset Purchase voided ${doc.purchaseNumber}`, reason);
-    (doc as any).voidJournalEntryId = reversal._id;
+    (doc).voidJournalEntryId = reversal._id;
   }
   await removeAssetsOfPurchase(String(doc._id), scope);
   doc.status = "Voided";
-  (doc as any).voidedAt = new Date();
-  (doc as any).voidReason = reason;
+  (doc).voidedAt = new Date();
+  (doc).voidReason = reason;
   await doc.save();
   await populateAll(doc);
   return { errorCode: "success", result: mapDbToDto(doc) };
@@ -707,22 +707,22 @@ const listOpenPayables = async (
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId" }),
   };
   let cursor = AssetPurchaseModel.find(query as any).sort({ date: -1 });
-  cursor = cursor.populate("supplierId", "name") as any;
+  cursor = cursor.populate("supplierId", "name");
   const data = await cursor.lean();
   const rows = [];
   for (const raw of data) {
-    const dto = mapDbToDto(raw as any);
+    const dto = mapDbToDto(raw);
     if (cutoff) {
       // As of that day: purchases made later are not owed yet, and a payment
       // counts only if it was made (and not yet reversed) by then.
       if (dto.date && new Date(dto.date).getTime() > cutoff.getTime()) continue;
       const paid = (dto.paymentHistory || [])
         .filter(
-          (p: any) =>
+          (p) =>
             (!p.date || new Date(p.date).getTime() <= cutoff.getTime()) &&
             (!p.reversedAt || new Date(p.reversedAt).getTime() > cutoff.getTime())
         )
-        .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+        .reduce((s: number, p) => s + (Number(p.amount) || 0), 0);
       dto.balanceDue = Math.round(((dto.total || 0) - paid) * 100) / 100;
     }
     if ((dto.balanceDue || 0) <= 0) continue;

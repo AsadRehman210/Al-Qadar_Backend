@@ -121,7 +121,7 @@ const computeTotals = (lines: { qty: number; price: number; taxAmount?: number |
 };
 
 const validateQuoteInput = async (data: Partial<CreateQuotationInput>, scope: TenantScope, isCreate: boolean) => {
-  if (isCreate || data.lines !== undefined) validateLines(data.lines as any, { moneyPrice: true });
+  if (isCreate || data.lines !== undefined) validateLines(data.lines, { moneyPrice: true });
   if (data.validUntil !== undefined) notInPast(data.validUntil, "Valid until");
   percent(data.taxPercent, "Tax %");
   await assertInTenant(CustomerModel, data.customerId, scope, "Customer");
@@ -183,7 +183,7 @@ const getAll = async (
   };
 
   let cursor = QuotationModel.find(query).skip(startIndex).limit(limit).sort({ createdAt: -1 });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   const count = await QuotationModel.countDocuments(query);
 
@@ -192,7 +192,7 @@ const getAll = async (
 
 const get = async (id: string, filter: Record<string, unknown>): Promise<quotationDto | null> => {
   let cursor = QuotationModel.findOne({ _id: id, ...filter });
-  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select) as any;
+  for (const [field, select] of POPULATE) cursor = cursor.populate(field, select);
   const data = await cursor.lean();
   return data ? mapDbToDto(data) : null;
 };

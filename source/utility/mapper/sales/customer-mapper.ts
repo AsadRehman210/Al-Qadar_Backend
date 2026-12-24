@@ -26,7 +26,7 @@ const mapDbToDto = (
     taxNumber: dbModel.taxNumber || null,
     registrationNumber: dbModel.registrationNumber || null,
     openingBalance,
-    openingBalanceDate: formatDateOnly((dbModel as any).openingBalanceDate),
+    openingBalanceDate: formatDateOnly((dbModel).openingBalanceDate),
     openingBalancePaid,
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
     creditLimit: dbModel.creditLimit ?? 0,

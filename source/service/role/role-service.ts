@@ -105,7 +105,7 @@ const create = async (data: RoleInput, scope: RoleScope, createdBy: string): Pro
     createdBy,
   });
 
-  return { errorCode: "success", result: mapDbToDto(role.toObject() as any) };
+  return { errorCode: "success", result: mapDbToDto(role.toObject()) };
 };
 
 const getAll = async (
@@ -189,7 +189,7 @@ const update = async (
   if (data.permissions !== undefined) {
     const owner = await roleModel.findOne({ _id: id, ...filter, ...NOT_DELETED }).select("adminId merchantId").lean();
     if (!owner) return { errorCode: "not_found", result: null };
-    payload.permissions = sanitizePermissions(data.permissions, portalOf(owner as any));
+    payload.permissions = sanitizePermissions(data.permissions, portalOf(owner));
     if (!(payload.permissions as string[]).length) return { errorCode: "no_permissions", result: null };
   }
   if (data.status !== undefined) payload.status = data.status;

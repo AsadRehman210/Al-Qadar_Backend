@@ -35,7 +35,7 @@ const deny = (res: Response, message: string) =>
 /** POST apply: decide appliedVia on the server. */
 const enforceAppliedVia = (approvePermission: string) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const user = (req as any).user as RequestUser | undefined;
+    const user = (req).user as RequestUser | undefined;
     if (!user?.isSubUser) {
       next(); // owner: trusted
       return;
@@ -57,14 +57,14 @@ const loadApplicant = async (
   model: Model<any>,
   req: Request
 ): Promise<{ employeeId: string; managerEmployeeId: string | null } | null> => {
-  const user = (req as any).user as RequestUser;
+  const user = (req).user as RequestUser;
   const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
   const record = await model
     .findOne({ _id: req.params.id, ...filter, isDeleted: { $ne: true } })
     .select("employeeId")
     .lean();
-  if (!record || !(record as any).employeeId) return null;
-  const employeeId = String((record as any).employeeId);
+  if (!record || !(record).employeeId) return null;
+  const employeeId = String((record).employeeId);
   const employee = await EmployeeModel.findOne({ _id: employeeId }).select("managerEmployeeId").lean();
   return {
     employeeId,
@@ -76,7 +76,7 @@ const loadApplicant = async (
 const requireManagerStep = (model: Model<any>, approvePermission: string) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const user = (req as any).user as RequestUser | undefined;
+      const user = (req).user as RequestUser | undefined;
       if (!user?.isSubUser) {
         next();
         return;
@@ -108,7 +108,7 @@ const requireManagerStep = (model: Model<any>, approvePermission: string) => {
 const requireNotOwnRequest = (model: Model<any>) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const user = (req as any).user as RequestUser | undefined;
+      const user = (req).user as RequestUser | undefined;
       if (!user?.isSubUser || !user.employeeId) {
         next();
         return;

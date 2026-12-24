@@ -351,14 +351,14 @@ const payInstallment = async (
 ): Promise<ILoanModel | null> =>
   LoanModel.findOneAndUpdate(
     { _id: loanId, status: "Ongoing", emiSchedule: { $elemMatch: { installmentNo, paid: false } } } as any,
-    { $set: { "emiSchedule.$.paid": true, "emiSchedule.$.paidDate": paidDate } } as any,
+    { $set: { "emiSchedule.$.paid": true, "emiSchedule.$.paidDate": paidDate } },
     { returnDocument: "after" }
   );
 
 const unpayInstallment = async (loanId: unknown, installmentNo: number): Promise<void> => {
   await LoanModel.updateOne(
     { _id: loanId, "emiSchedule.installmentNo": installmentNo } as any,
-    { $set: { "emiSchedule.$.paid": false, "emiSchedule.$.paidDate": null, status: "Ongoing" } } as any
+    { $set: { "emiSchedule.$.paid": false, "emiSchedule.$.paidDate": null, status: "Ongoing" } }
   );
 };
 
@@ -366,7 +366,7 @@ const unpayInstallment = async (loanId: unknown, installmentNo: number): Promise
 const completeIfAllPaid = async (loanId: unknown): Promise<ILoanModel | null> => {
   const done = await LoanModel.findOneAndUpdate(
     { _id: loanId, status: "Ongoing", "emiSchedule.paid": { $ne: false } } as any,
-    { $set: { status: "Completed" } } as any,
+    { $set: { status: "Completed" } },
     { returnDocument: "after" }
   );
   return done || LoanModel.findById(loanId);

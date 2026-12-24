@@ -184,13 +184,13 @@ const getBudgetVsActualImpl = async (
         },
       ])
     : [];
-  const actualKey = new Map(actuals.map((a: any) => [`${a._id.accountId}|${a._id.month}`, a]));
+  const actualKey = new Map(actuals.map((a) => [`${a._id.accountId}|${a._id.month}`, a]));
 
   const rows: BudgetVsActualRow[] = [];
   for (const [accountId, { account, budgetByMonth }] of byAccount) {
     const debitNormal = account.type === "Asset" || account.type === "Expense";
     const actualByMonth = periods.map((period) => {
-      const a: any = actualKey.get(`${accountId}|${period}`);
+      const a = actualKey.get(`${accountId}|${period}`);
       if (!a) return 0;
       return debitNormal ? (a.debit || 0) - (a.credit || 0) : (a.credit || 0) - (a.debit || 0);
     });

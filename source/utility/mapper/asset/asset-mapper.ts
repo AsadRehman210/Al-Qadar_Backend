@@ -74,16 +74,16 @@ const mapDbToDto = (dbModel: IAssetModel): assetDto => {
         reason: dbModel.disposal.reason || null,
         approvedBy: dbModel.disposal.approvedBy ? String(dbModel.disposal.approvedBy) : null,
         journalEntryId: dbModel.disposal.journalEntryId ? String(dbModel.disposal.journalEntryId) : null,
-        customerId: (dbModel.disposal as any).customerId ? String((dbModel.disposal as any).customerId) : null,
-        receivable: Number((dbModel.disposal as any).receivable) || 0,
-        receivedAmount: ((dbModel.disposal as any).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0),
+        customerId: (dbModel.disposal).customerId ? String((dbModel.disposal).customerId) : null,
+        receivable: Number((dbModel.disposal).receivable) || 0,
+        receivedAmount: ((dbModel.disposal).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0),
         balanceDue:
           Math.round(
-            ((Number((dbModel.disposal as any).receivable) || 0) -
-              ((dbModel.disposal as any).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)) *
+            ((Number((dbModel.disposal).receivable) || 0) -
+              ((dbModel.disposal).receipts || []).reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)) *
               100
           ) / 100,
-        receipts: ((dbModel.disposal as any).receipts || []).map((r: any) => ({
+        receipts: ((dbModel.disposal).receipts || []).map((r: any) => ({
           id: r._id ? String(r._id) : undefined,
           date: r.date ? new Date(r.date).toISOString().slice(0, 10) : null,
           amount: Number(r.amount) || 0,
@@ -187,9 +187,9 @@ const mapPaymentFields = (dbModel: IAssetModel) => {
     method: p.method || null,
     reference: p.reference || null,
     bankAccountId: p.bankAccountId
-      ? String((p.bankAccountId as any)._id || p.bankAccountId)
+      ? String((p.bankAccountId)._id || p.bankAccountId)
       : null,
-    bankAccountName: (p.bankAccountId as any)?.name || null,
+    bankAccountName: (p.bankAccountId)?.name || null,
     journalEntryId: p.journalEntryId ? String(p.journalEntryId) : null,
     reversedAt: p.reversedAt || null,
     reverseReason: p.reverseReason || null,

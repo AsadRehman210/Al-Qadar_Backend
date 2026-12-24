@@ -1,3 +1,4 @@
+import { log } from "../utility/helper/logger";
 import "./load-env";
 import { Agenda } from "agenda";
 import { MongoBackend } from "@agendajs/mongo-backend";
@@ -62,10 +63,10 @@ const startAgenda = async (): Promise<void> => {
   pendingOn.length = 0;
 
   agenda.on("fail", (err: Error, job) => {
-    console.error(`[agenda] job "${job.attrs.name}" failed:`, err.message);
+    log.error(`[agenda] job "${job.attrs.name}" failed:`, err.message);
   });
   agenda.on("error", (err: Error) => {
-    console.error("[agenda] error:", err.message);
+    log.error("[agenda] error:", err.message);
   });
 
   for (const args of pendingDefines) {
@@ -75,7 +76,7 @@ const startAgenda = async (): Promise<void> => {
   pendingDefines.length = 0;
 
   await agenda.start();
-  console.log("[agenda] started");
+  log.info("[agenda] started");
 };
 
 const stopAgenda = async (): Promise<void> => {
@@ -83,7 +84,7 @@ const stopAgenda = async (): Promise<void> => {
   try {
     await agenda.stop();
   } catch (err: any) {
-    console.error("[agenda] stop failed:", err?.message || err);
+    log.error("[agenda] stop failed:", err?.message || err);
   }
 };
 

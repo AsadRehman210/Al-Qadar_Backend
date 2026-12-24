@@ -20,7 +20,7 @@ const getSetup = async (req: Request, res: Response): Promise<Response> => {
       ? { setupCompleted: result.setupCompleted, setupCompletedAt: result.setupCompletedAt }
       : result;
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, { ...body, isOwner: !user.isSubUser }));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -33,7 +33,7 @@ const completeSetup = async (req: Request, res: Response): Promise<Response> => 
     const scope = resolveTenantScope(user, {});
     const result = await setupService.completeSetup(scope, req.body || {}, resolveActorId(user));
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -43,7 +43,7 @@ const getProfile = async (req: Request, res: Response): Promise<Response> => {
   try {
     const scope = resolveTenantScope(req.user as RequestUser, {});
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, await setupService.getProfile(scope)));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
@@ -54,7 +54,7 @@ const updateProfile = async (req: Request, res: Response): Promise<Response> => 
     const scope = resolveTenantScope(req.user as RequestUser, {});
     const result = await setupService.updateProfile(scope, req.body || {});
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result));
-  } catch (err: any) {
+  } catch (err) {
     return fail(res, err);
   }
 };
