@@ -4,14 +4,14 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { getSalaryForMonth } from "../salary/salary-service";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
-import { AttendancePolicyModel } from "../../model/attendance/attendance-policy-model";
+import { AttendancePolicyModel,deductionModeOf } from "../../model/attendance/attendance-policy-model";
 import { LoanModel } from "../../model/loan/loan-model";
 import { PFPolicyModel } from "../../model/provident-fund/pf-policy-model";
 import { PFContributionModel } from "../../model/provident-fund/pf-contribution-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { ExitModel } from "../../model/offboarding/exit-model";
 import { toCalendarDate,todayCalendarDate } from "../../utility/helper/date-only";
-import { loadHolidayKeys,eachDay,isWorkingDay,dateKey,groupOn } from "../attendance/work-calendar";
+import { loadHolidayKeys,eachDay,isWorkingDay,dateKey,groupOn,scheduledDay } from "../attendance/work-calendar";
 import { AbsenceCount,LineOverride,inTenant,numOrUndef,r2 } from "./payroll-run-shared";
 
 // The attendance policy in effect for the month (latest implementedDate
@@ -136,6 +136,13 @@ const INACTIVE_EMPLOYEE_STATUSES = ["terminated", "resigned", "retired", "abscon
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Length of a duty, which may run past midnight.
+const dutyMinutes = (start?: string | null, end?: string | null): number => {
+  if (!start || !end) return 0;
+  const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  return (toMinutes(end) - toMinutes(start) + 24 * 60) % (24 * 60);
+};
+
 /**
  * One employee's payroll line for `month` (HR audit Phase 3). Everything is
  * read from the modules that own it:
@@ -153,8 +160,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *       Present / Holiday .... 0
  *    Deduction = days x (monthly basic / policy salaryCalculationDays).
  *  - Late / early minutes beyond grace (already net of grace on the record)
- *    x the policy's deductionPerMinute; a manager-approved late/early day is
- *    excused when the policy says approval makes it a full day.
+ *    x the rate of a minute under that day's policy: nothing, a fixed amount,
+ *    or the employee's own (basic / salaryCalculationDays / that day's duty
+ *    minutes). A manager-approved late/early day is excused when the policy
+ *    says approval makes it a full day.
  *  - Tax and PF from the Salary percentages on what was actually earned.
  *  - Loans: only the installment actually DUE by month end, at its exact
  *    amount, and only if still unpaid.
@@ -236,13 +245,21 @@ export const computeLine = async (
     // Only Present days: a Half-day is already deducted as half a day, so
     // its short hours must not be charged again as early leave.
     if (rec.leaveId || !["Present", "Incomplete"].includes(String(rec.status))) continue;
-    const rules = policyOn(toCalendarDate(rec.date as Date))?.rules || {};
+    const day = toCalendarDate(rec.date as Date);
+    const policy = policyOn(day);
+    const rules = policy?.rules || {};
     if (rules.alwaysPresent) continue;
     const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;
     const earlyExcused = rules.managerApprovalEnabled && rules.managerEarlyFullDay && rec.earlyApproved;
     const minutes = (lateExcused ? 0 : rec.lateMinutes || 0) + (earlyExcused ? 0 : rec.earlyLeaveMinutes || 0);
     lateMinutes += minutes;
-    lateDeduction += minutes * (rules.deductionPerMinute || 0);
+    const mode = deductionModeOf(rules);
+    if (mode === "fixed") lateDeduction += minutes * (rules.deductionPerMinute || 0);
+    else if (mode === "salary" && minutes) {
+      const duty = scheduledDay(employee, day);
+      const length = dutyMinutes(duty?.start, duty?.end);
+      if (length) lateDeduction += (minutes * salary.basic) / (policy?.salaryCalculationDays || 30) / length;
+    }
   }
   const lateCharge = r2(lateDeduction);
 

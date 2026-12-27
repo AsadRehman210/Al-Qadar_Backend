@@ -1,10 +1,19 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
+export const DEDUCTION_MODES = ["none", "salary", "fixed"] as const;
+export type DeductionMode = (typeof DEDUCTION_MODES)[number];
+
+/** Rules saved before the choice existed: a rate meant "fixed", no rate "none". */
+export const deductionModeOf = (rules?: { deductionMode?: string | null; deductionPerMinute?: number | null } | null) =>
+  rules?.deductionMode || (Number(rules?.deductionPerMinute) > 0 ? "fixed" : "none");
+
 export interface IAttendancePolicyRules {
   alwaysPresent?: boolean | null;
   lateGraceMinutes?: number | null;
   earlyGraceMinutes?: number | null;
+  /** none, salary (rate from each employee's basic) or fixed (deductionPerMinute). */
+  deductionMode?: DeductionMode | null;
   deductionPerMinute?: number | null;
   managerApprovalEnabled?: boolean | null;
   managerLateFullDay?: boolean | null;
@@ -45,6 +54,7 @@ const rulesSchema = new Schema<IAttendancePolicyRules>(
     alwaysPresent: { type: Boolean, default: false },
     lateGraceMinutes: { type: Number, default: 0 },
     earlyGraceMinutes: { type: Number, default: 0 },
+    deductionMode: { type: String, enum: [...DEDUCTION_MODES, null], default: null },
     deductionPerMinute: { type: Number, default: 0 },
     managerApprovalEnabled: { type: Boolean, default: false },
     managerLateFullDay: { type: Boolean, default: false },

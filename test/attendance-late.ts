@@ -56,6 +56,22 @@ describe("late and early minutes in salary", () => {
     assert.deepEqual(await run({ deductionPerMinute: 10 }), [75, 750]);
     assert.deepEqual(await run({ deductionPerMinute: 0.5 }), [75, 37.5]);
   });
+  it("prices a minute from each employee's own basic", async () => {
+    // 75 minutes of an 8-hour duty, 30 salary days.
+    const owner = await newTenant();
+    await policy(owner, { deductionMode: "salary", deductionPerMinute: 10 });
+    for (const [basic, expected] of [[30000, 156.25], [60000, 312.5]] as const) {
+      const id = await employeeOn(owner, basic);
+      await mark(owner, id);
+      assert.equal((await lineOf(owner, id)).lateDeduction, expected);
+    }
+  });
+  it("honours the chosen way and refuses an unknown one", async () => {
+    assert.equal((await run({ deductionMode: "none", deductionPerMinute: 10 }))[1], 0);
+    assert.equal((await run({ deductionMode: "fixed", deductionPerMinute: 10 }))[1], 750);
+    const owner = await newTenant();
+    await owner.refused("POST", "/attendance-policy", { name: "Bad", implementedDate: daysAgo(10), rules: { deductionMode: "double" } }, /./);
+  });
   it("takes nothing when the rate is zero or everyone is always present", async () => {
     assert.equal((await run({ deductionPerMinute: 0 }))[1], 0);
     assert.deepEqual(await run({ deductionPerMinute: 10, alwaysPresent: true }), [0, 0]);

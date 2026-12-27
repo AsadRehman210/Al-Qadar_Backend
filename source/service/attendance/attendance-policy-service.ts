@@ -1,6 +1,6 @@
 import moment from "moment";
 import { transactional } from "../../utility/helper/transaction";
-import { AttendancePolicyModel, IAttendancePolicyRules } from "../../model/attendance/attendance-policy-model";
+import { AttendancePolicyModel, IAttendancePolicyRules, DEDUCTION_MODES, deductionModeOf } from "../../model/attendance/attendance-policy-model";
 import { attendancePolicyDto } from "../../utility/dtos/attendance/attendance-policy-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-policy-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -42,6 +42,7 @@ const invalidPolicyNumbers = (data: Partial<CreateAttendancePolicyInput>): boole
     if (v === undefined || v === null || v === "") return false;
     return !Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > max;
   };
+  if (rules.deductionMode && !(DEDUCTION_MODES as readonly unknown[]).includes(rules.deductionMode)) return true;
   if (["lateGraceMinutes", "earlyGraceMinutes", "deductionPerMinute"].some((k) => badNumber(k, Infinity))) return true;
   if (badNumber("halfDayBelowHours", 24) || badNumber("absentBelowHours", 24)) return true;
   if (badNumber("requestBackDays", 31) || !Number.isInteger(Number(rules.requestBackDays || 0))) return true;
@@ -50,7 +51,7 @@ const invalidPolicyNumbers = (data: Partial<CreateAttendancePolicyInput>): boole
 };
 
 const RULE_FIELDS = [
-  "alwaysPresent", "lateGraceMinutes", "earlyGraceMinutes", "deductionPerMinute",
+  "alwaysPresent", "lateGraceMinutes", "earlyGraceMinutes", "deductionMode", "deductionPerMinute",
   "managerApprovalEnabled", "managerLateFullDay", "managerEarlyFullDay",
   "halfDayBelowHours", "absentBelowHours", "requestBackDays",
 ] as const;
@@ -75,7 +76,8 @@ const valuesOf = (policy: PolicyValues): Record<string, unknown> => {
   };
   for (const field of RULE_FIELDS) {
     const isNumber = field.endsWith("Minutes") || field.endsWith("Hours") || field === "deductionPerMinute";
-    if (field === "requestBackDays") out[field] = Number(rules[field] ?? 3);
+    if (field === "deductionMode") out[field] = deductionModeOf(rules);
+    else if (field === "requestBackDays") out[field] = Number(rules[field] ?? 3);
     else out[field] = isNumber ? Number(rules[field] || 0) : Boolean(rules[field]);
   }
   return out;
