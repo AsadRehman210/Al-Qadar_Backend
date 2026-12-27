@@ -65,6 +65,8 @@ export interface IPayrollLine {
   halfDays?: number | null;
   lateMinutes?: number | null;
   lateDeduction?: number | null;
+  /** Absence / late charges beyond what the pay could cover. */
+  uncollectedDeduction?: number | null;
   loanInstallments?: IPayrollLoanInstallment[];
   otherDeductions?: number | null;
   totalDeductions?: number | null;
@@ -120,6 +122,7 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     halfDays: { type: Number, default: 0 },
     lateMinutes: { type: Number, default: 0 },
     lateDeduction: { type: Number, default: 0 },
+    uncollectedDeduction: { type: Number, default: 0 },
     loanInstallments: {
       type: [new Schema({ loanId: { type: Schema.Types.ObjectId, ref: "Loan" }, installmentNo: Number, amount: Number }, { _id: false })],
       default: [],

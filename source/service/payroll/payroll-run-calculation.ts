@@ -225,7 +225,7 @@ export const computeLine = async (
   const countUntil = windowEnd < today ? windowEnd : today;
   const absence = await countAbsence(employee, employeeId, windowStart, countUntil, scope, policyOn);
   const { absentDays, unpaidLeaveDays, halfDays } = absence;
-  const attendanceDeduction = r2(absence.deductionFactor * salary.basic);
+  const absenceCharge = r2(absence.deductionFactor * salary.basic);
 
   // Late / early beyond grace, at the rate of the policy in effect that day.
   // A manager-approved day is excused when that policy turns approval into
@@ -244,7 +244,7 @@ export const computeLine = async (
     lateMinutes += minutes;
     lateDeduction += minutes * (rules.deductionPerMinute || 0);
   }
-  lateDeduction = r2(lateDeduction);
+  const lateCharge = r2(lateDeduction);
 
   const overtimeRate = designation?.overtimeRate || 0;
   const overtimeOverride = numOrUndef(override.overtimeHours);
@@ -255,7 +255,6 @@ export const computeLine = async (
   const bonus = Number(override.bonus) || 0;
   const arrears = Number(override.arrears) || 0;
   const grossEarnings = r2(basic + hra + medical + transport + food + mobile + travel + otherAllowances + overtime + bonus + arrears);
-  const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
 
   // PF: the employee's Salary PF % of the basic actually earned this month
   // (fixed amount from the Salary record when no % is set); employer share
@@ -272,12 +271,26 @@ export const computeLine = async (
       : prorate(salary.deductions.provident_fund || 0);
   const pfEmployer = r2(pfEmployee * pfEmployerMultiplier);
 
-  // Tax: the Salary tax % of what was actually earned (fixed amount when no %).
   const d = salary.deductions;
-  const incomeTax = salary.tax_percentage > 0 ? r2((Math.max(0, earned) * salary.tax_percentage) / 100) : prorate(d.tax || 0);
   const insurance = prorate(d.insurance_deduction || 0);
   const advance = prorate(d.advance_salary || 0);
   const otherDeductions = prorate(d.other_deductions || 0);
+
+  // Absence and late charges stop where the pay ends: they never take net
+  // below zero (which used to block the whole run). What could not be taken
+  // is kept on the line so HR sees it.
+  const taxRate = (salary.tax_percentage || 0) / 100;
+  const fixedTax = taxRate > 0 ? 0 : prorate(d.tax || 0);
+  const fixed = pfEmployee + insurance + advance + otherDeductions + fixedTax;
+  const mustKeep = taxRate < 1 ? Math.ceil((fixed / (1 - taxRate)) * 100) / 100 : fixed ? grossEarnings : 0;
+  const room = r2(Math.max(0, grossEarnings - mustKeep));
+  const attendanceDeduction = Math.min(absenceCharge, room);
+  lateDeduction = Math.min(lateCharge, r2(room - attendanceDeduction));
+  const uncollectedDeduction = r2(absenceCharge + lateCharge - attendanceDeduction - lateDeduction);
+  const earned = r2(grossEarnings - attendanceDeduction - lateDeduction);
+
+  // Tax: the Salary tax % of what was actually earned (fixed amount when no %).
+  const incomeTax = taxRate > 0 ? r2((Math.max(0, earned) * salary.tax_percentage) / 100) : fixedTax;
 
   // Loans: the earliest unpaid installment due by month end, per loan, at
   // its exact amount (the last one differs from the standard EMI).
@@ -314,7 +327,7 @@ export const computeLine = async (
     grossEarnings,
     pfEmployee, pfEmployer, pfPercentage, pfEmployerMultiplier,
     incomeTax, insurance, loanDeduction, advance, attendanceDeduction, otherDeductions,
-    employedDays, daysInMonth, absentDays, unpaidLeaveDays, halfDays, lateMinutes, lateDeduction,
+    employedDays, daysInMonth, absentDays, unpaidLeaveDays, halfDays, lateMinutes, lateDeduction, uncollectedDeduction,
     loanInstallments,
     totalDeductions,
     netPay,

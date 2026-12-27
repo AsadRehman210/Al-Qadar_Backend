@@ -16,6 +16,7 @@ import "./validation";
 import "./attendance";
 import "./attendance-groups";
 import "./attendance-status";
+import "./attendance-late";
 import "./attendance-requests";
 import "./attendance-review";
 import "./attendance-import";

@@ -31,6 +31,7 @@ export interface payrollLineDto {
   halfDays?: number | null;
   lateMinutes?: number | null;
   lateDeduction?: number | null;
+  uncollectedDeduction?: number | null;
   otherDeductions?: number | null;
   totalDeductions?: number | null;
   netPay?: number | null;

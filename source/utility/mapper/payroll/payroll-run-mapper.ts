@@ -47,6 +47,7 @@ const mapLine = (line: IPayrollLine): payrollLineDto => ({
   halfDays: line.halfDays ?? 0,
   lateMinutes: line.lateMinutes ?? 0,
   lateDeduction: line.lateDeduction ?? 0,
+  uncollectedDeduction: line.uncollectedDeduction ?? 0,
   otherDeductions: line.otherDeductions ?? 0,
   totalDeductions: line.totalDeductions ?? 0,
   netPay: line.netPay ?? 0,
