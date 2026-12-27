@@ -136,15 +136,17 @@ const create = async (
   if (replacing && dateKey(toCalendarDate(data.implementedDate as string)) <= (await tenantToday({ ...scope }))) {
     return { errorCode: "starts_tomorrow", result: null };
   }
+  // Calendar days only: parsing in the server's own time zone stored them a day early.
+  const starts = toCalendarDate(data.implementedDate as string);
   if (current) {
     // New implementedDate must be strictly after the current policy's own
     // start, or `dayBefore` lands before it — an inverted endDate <
     // implementedDate window on the record being closed (same bug class as
     // salary-service.ts's identical auto-close, fixed in the same pass).
-    if (!moment(data.implementedDate).isAfter(moment(current.implementedDate), "day")) {
+    if (!moment.utc(starts).isAfter(moment.utc(toCalendarDate(current.implementedDate as Date)), "day")) {
       return { errorCode: "invalid_implemented_date", result: null };
     }
-    const dayBefore = moment(data.implementedDate).subtract(1, "day").toDate();
+    const dayBefore = moment.utc(starts).subtract(1, "day").toDate();
     current.endDate = dayBefore;
     await current.save();
   }
@@ -153,7 +155,7 @@ const create = async (
   const policy = await AttendancePolicyModel.create({
     changeLog: changes.length ? [await logEntry(changes)] : [],
     name: data.name,
-    implementedDate: new Date(data.implementedDate),
+    implementedDate: starts,
     endDate: null,
     groupId,
     salaryCalculationDays: data.salaryCalculationDays ?? 30,
@@ -257,8 +259,7 @@ const update = async (
   if (!logged.length) return { errorCode: "success", result: mapDbToDto(stored) };
 
   if (changes.implementedDate) {
-    const newStart = moment(changes.implementedDate as string);
-    if (!newStart.isValid()) return { errorCode: "invalid_implemented_date", result: null };
+    const newStart = moment.utc(toCalendarDate(changes.implementedDate as string));
     const previous = await AttendancePolicyModel.findOne({
       adminId: existing.adminId,
       merchantId: existing.merchantId,
@@ -267,7 +268,7 @@ const update = async (
       endDate: { $ne: null },
     }).sort({ implementedDate: -1 });
     if (previous) {
-      if (!newStart.isAfter(moment(previous.implementedDate), "day")) {
+      if (!newStart.isAfter(moment.utc(toCalendarDate(previous.implementedDate as Date)), "day")) {
         return { errorCode: "invalid_implemented_date", result: null };
       }
       previous.endDate = newStart.clone().subtract(1, "day").toDate();
