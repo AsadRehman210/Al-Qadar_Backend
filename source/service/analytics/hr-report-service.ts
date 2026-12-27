@@ -262,7 +262,7 @@ export const getAttendanceRegister = async (filter: Record<string, unknown>, opt
           continue;
         }
         const leaveDay = (n: number) => (r.leavePaid === false ? (row.leaveUnpaid += n) : (row.leavePaid += n));
-        if (r.status === "Present") row.present += 1;
+        if (["Present", "On duty", "Incomplete"].includes(String(r.status))) row.present += 1;
         else if (r.status === "Absent") row.absent += 1;
         else if (r.status === "Leave") leaveDay(1);
         else if (r.status === "Half-day") {

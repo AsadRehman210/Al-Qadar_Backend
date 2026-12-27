@@ -41,6 +41,8 @@ export const PERMISSIONS = {
   designation: crud("designation"),
   attendance: crud("attendance"),
   attendancePolicy: crud("attendance-policy"),
+  attendanceDevice: crud("attendance-device"),
+  attendanceRequest: { ...crud("attendance-request"), approve: "attendance-request.approve" },
   salary: crud("salary"),
   loan: { ...crud("loan"), approve: "loan.approve" },
   expense: { ...crud("expense"), approve: "expense.approve" },
@@ -151,6 +153,7 @@ const SUPER_ADMIN_INCLUDES = new Set<string>([
   ...Object.values(PERMISSIONS.dashboard),
   ...Object.values(PERMISSIONS.adminManagement),
   ...Object.values(PERMISSIONS.merchantManagement),
+  ...Object.values(PERMISSIONS.attendanceDevice),
 ]);
 
 export const PORTAL_PERMISSIONS: Record<AccountRole, string[]> = {
@@ -196,7 +199,10 @@ export const MODULE_PERMISSION_MAP: Record<string, ModuleRoutePermission> = {
   "/pf-contribution": { base: "providentFund" },
   "/pf-withdrawal": { base: "providentFund" },
   "/attendance-policy": { base: "attendancePolicy" },
+  "/attendance-group": { base: "attendancePolicy" },
+  "/attendance-request": { base: "attendanceRequest" },
   "/attendance": { base: "attendance" },
+  "/attendance-device": { base: "attendanceDevice" },
   "/leave-type": { base: "leaveType" },
   "/leave": { base: "leave" },
   "/payroll-run": { base: "payrollRun" },
@@ -292,6 +298,13 @@ export const permissionForRoute = (method: string, rawPath: string): string | nu
 
   const entry = MODULE_PERMISSION_MAP[match];
   const group = PERMISSIONS[entry.base] as Record<string, string>;
+
+  // A manager needs no HR right for their own team's step (the route's guard
+  // checks who the manager is), and cancelling is part of requesting.
+  if (entry.base === "attendanceRequest") {
+    if (/\/manager-(approve|reject)$/.test(path)) return group.view;
+    if (/\/cancel$/.test(path)) return group.create;
+  }
 
   // Dedicated status endpoints (…/status, …/delivery-status) use `.status`
   // when the module defines one; otherwise they fall back to `.edit`.

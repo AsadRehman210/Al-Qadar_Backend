@@ -130,5 +130,5 @@ const mapAudit = (dbModel?: unknown): {
   };
 };
 
-export { resolveActorId, runWithActor, lookupActorName, auditPlugin, mapAudit };
+export { resolveActorId, currentActor, runWithActor, lookupActorName, auditPlugin, mapAudit };
 export type { RequestUser };

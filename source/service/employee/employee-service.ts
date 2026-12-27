@@ -10,8 +10,8 @@ import {
   IWeeklyScheduleDay,
   IWeeklyScheduleHistoryEntry,
   EmployeeStatus,
-  DEFAULT_WEEKLY_SCHEDULE,
 } from "../../model/employee/employee-model";
+import { historyWith, schedulesEqual } from "../attendance/schedule-history";
 import { DepartmentModel } from "../../model/department/department-model";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { SalaryModel } from "../../model/salary/salary-model";
@@ -53,6 +53,7 @@ interface CreateEmployeeInput {
   joining_date?: string;
   managerEmployeeId?: string;
   work_location?: string;
+  biometricId?: string | null;
   employment_type?: string;
   probation_end?: string;
   status?: EmployeeStatus;
@@ -74,7 +75,7 @@ const EMPLOYEE_EDITABLE_FIELDS = [
   "emergency_contact", "blood_group", "marital_status", "nationality", "national_id",
   "national_id_expiry", "nationality_type", "work_permit_no", "work_permit_expiry", "image",
   "departmentId", "designationId", "weekly_schedule", "joining_date", "managerEmployeeId",
-  "work_location", "employment_type", "probation_end", "status", "resignation_date",
+  "work_location", "biometricId", "employment_type", "probation_end", "status", "resignation_date",
   "retirement_date", "termination_date", "last_seen_date", "education", "certificates",
   "skills", "documents",
 ] as const;
@@ -127,6 +128,7 @@ const MAX_LEN: Record<string, [string, number]> = {
   national_id: ["National ID", 30],
   work_permit_no: ["Work permit number", 30],
   work_location: ["Work location", 100],
+  biometricId: ["Attendance machine ID", 30],
 };
 
 const parseDay = (value: unknown, label: string): Date => {
@@ -230,28 +232,16 @@ const designationExists = async (designationId: string, scope: TenantScope): Pro
   return Boolean(designation);
 };
 
-// At least one working day, and every working day's start must be before
-// its end — mirrors the frontend's own isWeeklyScheduleValid check.
+// At least one working day, each with two different times. An end earlier than
+// the start is a night shift that finishes the next morning. Mirrors the
+// frontend's own isWeeklyScheduleValid check.
 const isWeeklyScheduleValid = (schedule?: IWeeklyScheduleDay[]): boolean => {
   if (!schedule || !schedule.length) return true; // absent -> model default applies
   const hasWorkingDay = schedule.some((d) => d.isWorking);
   if (!hasWorkingDay) return false;
-  return schedule.every((d) => !d.isWorking || (d.start && d.end && d.start < d.end));
+  return schedule.every((d) => !d.isWorking || (d.start && d.end && d.start !== d.end));
 };
 
-const schedulesEqual = (a?: IWeeklyScheduleDay[], b?: IWeeklyScheduleDay[]): boolean => {
-  if (!a || !b || a.length !== b.length) return false;
-  return a.every((day, i) => {
-    const other = b[i];
-    return (
-      other &&
-      day.day === other.day &&
-      Boolean(day.isWorking) === Boolean(other.isWorking) &&
-      (day.start || null) === (other.start || null) &&
-      (day.end || null) === (other.end || null)
-    );
-  });
-};
 
 const managerExists = async (managerEmployeeId: string, scope: TenantScope): Promise<boolean> => {
   const manager = await EmployeeModel.findOne({ _id: managerEmployeeId, ...inTenant(scope) }).select("_id").lean();
@@ -287,6 +277,15 @@ const wouldCreateManagerCycle = async (
     currentId = nextId;
   }
   return false;
+};
+
+/** Two people on one machine number would take each other's punches. */
+const checkBiometricId = async (data: Partial<CreateEmployeeInput>, scope: TenantScope, employeeId?: string): Promise<void> => {
+  if (data.biometricId === undefined) return;
+  data.biometricId = String(data.biometricId ?? "").trim() || null;
+  if (!data.biometricId) return;
+  const clash = await EmployeeModel.exists({ ...inTenant(scope), biometricId: data.biometricId, ...(employeeId ? { _id: { $ne: employeeId } } : {}) });
+  if (clash) invalid("This attendance machine ID is already used by another employee.");
 };
 
 const generateEmployeeCode = async (scope: TenantScope): Promise<string> =>
@@ -408,6 +407,8 @@ const create = async (
     return { errorCode: invalidRef, result: null };
   }
 
+  await checkBiometricId(data, scope);
+
   if (data.employeeCode) {
     const existing = await EmployeeModel.findOne({
       adminId: scope.adminId,
@@ -525,6 +526,8 @@ const update = async (
     return { errorCode: invalidRef, result: null };
   }
 
+  await checkBiometricId(data, scope, id);
+
   if (data.employeeCode) {
     const clash = await EmployeeModel.findOne({
       _id: { $ne: id },
@@ -538,7 +541,7 @@ const update = async (
     }
   }
 
-  const updateData: Partial<CreateEmployeeInput> & { weeklyScheduleHistory?: IWeeklyScheduleHistoryEntry[] } = { ...data };
+  const updateData: Partial<CreateEmployeeInput> & { weeklyScheduleHistory?: IWeeklyScheduleHistoryEntry[]; ownSchedule?: boolean } = { ...data };
 
   // Record the schedule that was actually in effect before this change, so
   // the attendance calendar can later tell which days were weekly-off at any
@@ -546,21 +549,9 @@ const update = async (
   if (data.weekly_schedule) {
     const existing = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
     if (existing && !schedulesEqual(data.weekly_schedule, existing.weekly_schedule)) {
-      const history: IWeeklyScheduleHistoryEntry[] = existing.weeklyScheduleHistory
-        ? [...existing.weeklyScheduleHistory]
-        : [];
-      if (history.length === 0) {
-        history.push({
-          schedule:
-            existing.weekly_schedule && existing.weekly_schedule.length
-              ? existing.weekly_schedule
-              : DEFAULT_WEEKLY_SCHEDULE,
-          effectiveFrom: existing.joining_date || existing.get("createdAt") || new Date(0),
-        });
-      }
-      // From the start of today (a calendar date), not this exact moment.
-      history.push({ schedule: data.weekly_schedule, effectiveFrom: todayCalendarDate() });
-      updateData.weeklyScheduleHistory = history;
+      updateData.weeklyScheduleHistory = historyWith(existing.toObject(), data.weekly_schedule);
+      // Changed by hand while in a group: the group must not overwrite it later.
+      if (existing.attendanceGroupId) updateData.ownSchedule = true;
     }
   }
 
@@ -684,6 +675,7 @@ const deleteByIDTx = transactional(deleteByID);
 const reassignReportsTx = (...args: Parameters<typeof reassignReports>) => runInTransaction(() => reassignReports(...args));
 
 export {
+  isWeeklyScheduleValid,
   create,
   getAll,
   get,

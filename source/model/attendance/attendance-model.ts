@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
-export type AttendanceStatus = "Present" | "Absent" | "Leave" | "Holiday" | "Half-day";
+export type AttendanceStatus = "Present" | "Absent" | "Leave" | "Holiday" | "Half-day" | "On duty" | "Incomplete";
 export type AttendanceShiftType = "Day" | "Night" | "Flexible";
 
 export interface IAttendanceModel extends Document {
@@ -16,6 +16,8 @@ export interface IAttendanceModel extends Document {
   earlyLeaveMinutes?: number | null;
   /** Set when this day was written by an approved Leave (see leave-service). */
   leaveId?: mongoose.Types.ObjectId | null;
+  /** "machine" when the times came from the attendance machine; null = entered by a person. */
+  source?: string | null;
   /** That leave's type is paid — no payroll deduction for the day. */
   leavePaid?: boolean | null;
   /** Manager approved the late arrival / early checkout (policy rule). */
@@ -36,7 +38,7 @@ const attendanceSchema: Schema<IAttendanceModel> = new Schema(
     date: { type: Date, required: true },
     status: {
       type: String,
-      enum: ["Present", "Absent", "Leave", "Holiday", "Half-day"],
+      enum: ["Present", "Absent", "Leave", "Holiday", "Half-day", "On duty", "Incomplete"],
       required: true,
     },
     checkIn: { type: String, default: null },
@@ -46,6 +48,7 @@ const attendanceSchema: Schema<IAttendanceModel> = new Schema(
     lateMinutes: { type: Number, default: 0 },
     earlyLeaveMinutes: { type: Number, default: 0 },
     leaveId: { type: Schema.Types.ObjectId, ref: "Leave", default: null },
+    source: { type: String, default: null },
     leavePaid: { type: Boolean, default: null },
     lateApproved: { type: Boolean, default: false },
     earlyApproved: { type: Boolean, default: false },

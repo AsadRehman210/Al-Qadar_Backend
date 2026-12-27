@@ -6,7 +6,7 @@ import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
 import { errorText } from "../../utility/helper/error-text";
 
-const attendanceError = (errorCode: string): { message: string; code: Enums.ErrorCode } | null => {
+export const attendanceError = (errorCode: string): { message: string; code: Enums.ErrorCode } | null => {
   switch (errorCode) {
     case "already_marked":
       return { message: Messages.MSG_ATTENDANCE_ALREADY_MARKED, code: Enums.ErrorCode.duplicate_entry };
@@ -36,8 +36,8 @@ const attendanceError = (errorCode: string): { message: string; code: Enums.Erro
 
 const mark = async (req: Request, res: Response): Promise<Response> => {
   try {
-    if (!req.body.employeeId || !req.body.date || !req.body.status) {
-      return res.json(missingError([["employeeId", !req.body.employeeId], ["date", !req.body.date], ["status", !req.body.status]]));
+    if (!req.body.employeeId || !req.body.date) {
+      return res.json(missingError([["employeeId", !req.body.employeeId], ["date", !req.body.date]]));
     }
 
     const user = req.user as RequestUser;
@@ -54,16 +54,17 @@ const mark = async (req: Request, res: Response): Promise<Response> => {
 
 const markBulk = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { employeeIds, startDate, endDate, status } = req.body;
-    if (!Array.isArray(employeeIds) || !employeeIds.length || !startDate || !endDate || !status) {
-      return res.json(missingError([["employeeIds", !Array.isArray(employeeIds)], ["employeeIds", !employeeIds?.length], ["startDate", !startDate], ["endDate", !endDate], ["status", !status]]));
+    const { employeeIds, startDate, endDate } = req.body;
+    if (!Array.isArray(employeeIds) || !employeeIds.length || !startDate || !endDate) {
+      return res.json(missingError([["employeeIds", !Array.isArray(employeeIds)], ["employeeIds", !employeeIds?.length], ["startDate", !startDate], ["endDate", !endDate]]));
     }
 
     const user = req.user as RequestUser;
     const scope = resolveTenantScope(user, req.body);
-    const result = await attendanceService.markAttendanceBulk(req.body, scope, user.id);
+    const { records, skipped } = await attendanceService.markAttendanceBulk(req.body, scope, user.id);
+    const message = `Attendance saved: ${records.length}. Skipped: ${skipped.alreadyMarked} already marked, ${skipped.offDay} weekly off or holiday, ${skipped.other} not allowed.`;
 
-    return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result));
+    return res.json(success(message, Enums.ErrorCode.success, records));
   } catch (err) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
   }

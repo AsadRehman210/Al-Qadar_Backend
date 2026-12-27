@@ -11,20 +11,23 @@ import { PFContributionModel } from "../../model/provident-fund/pf-contribution-
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { ExitModel } from "../../model/offboarding/exit-model";
 import { toCalendarDate,todayCalendarDate } from "../../utility/helper/date-only";
-import { loadHolidayKeys,eachDay,isWorkingDay,dateKey } from "../attendance/work-calendar";
+import { loadHolidayKeys,eachDay,isWorkingDay,dateKey,groupOn } from "../attendance/work-calendar";
 import { AbsenceCount,LineOverride,inTenant,numOrUndef,r2 } from "./payroll-run-shared";
 
 // The attendance policy in effect for the month (latest implementedDate
 // before the month ends) — not simply the current one.
-export const getPolicyForMonth = async (month: string, scope: TenantScope) => {
+export const getPolicyForMonth = async (month: string, scope: TenantScope, groupId?: unknown) => {
   const [y, m] = month.split("-").map(Number);
   const monthEnd = new Date(Date.UTC(y, m || 1, 1));
-  return (
-    (await AttendancePolicyModel.findOne({ ...inTenant(scope), implementedDate: { $lt: monthEnd } })
-      .sort({ implementedDate: -1 })
-      .lean()) ||
-    (await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean())
-  );
+  const policyFor = async (group: unknown) => {
+    const of = { ...inTenant(scope), groupId: group as null };
+    return (
+      (await AttendancePolicyModel.findOne({ ...of, implementedDate: { $lt: monthEnd } })
+        .sort({ implementedDate: -1 })
+        .lean()) || (await AttendancePolicyModel.findOne({ ...of, endDate: null }).lean())
+    );
+  };
+  return (groupId ? await policyFor(groupId) : null) || (await policyFor(null));
 };
 
 /**
@@ -51,18 +54,33 @@ type PolicyDoc = Awaited<ReturnType<typeof getPolicyForMonth>>;
  * middle of a month used to apply to the whole month). Days before the
  * first policy use the earliest one.
  */
-export const loadPolicyPicker = async (to: Date, scope: TenantScope): Promise<(day: Date) => PolicyDoc> => {
+export const loadPolicies = async (to: Date, scope: TenantScope) => {
   const all = await AttendancePolicyModel.find({ ...inTenant(scope), implementedDate: { $lte: to } })
     .sort({ implementedDate: 1 })
     .lean();
-  const fallback = all.length ? null : await AttendancePolicyModel.findOne({ ...inTenant(scope), endDate: null }).lean();
+  const open = await AttendancePolicyModel.find({ ...inTenant(scope), endDate: null }).lean();
+  return { all, open };
+};
+
+export const policyPicker = (
+  { all, open }: Awaited<ReturnType<typeof loadPolicies>>,
+  employee?: Parameters<typeof groupOn>[0]
+): ((day: Date) => PolicyDoc) => {
+  const ofGroup = (list: typeof all, group: string) => list.filter((p) => String(p.groupId || "") === group);
   return (day: Date) => {
-    let picked: PolicyDoc = all.length ? all[0] : fallback;
+    let group = groupOn(employee, day);
+    // A group without rules of its own uses the default ones.
+    if (group && !ofGroup(all, group).length && !ofGroup(open, group).length) group = "";
+    const versions = ofGroup(all, group);
+    let picked: PolicyDoc = versions.length ? versions[0] : ofGroup(open, group)[0] || null;
     const t = toCalendarDate(day).getTime();
-    for (const p of all) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
+    for (const p of versions) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
     return picked;
   };
 };
+
+export const loadPolicyPicker = async (to: Date, scope: TenantScope, employee?: Parameters<typeof groupOn>[0]) =>
+  policyPicker(await loadPolicies(to, scope), employee);
 
 /**
  * Deductible absence on the employee's working days in [from, until]:
@@ -70,6 +88,7 @@ export const loadPolicyPicker = async (to: Date, scope: TenantScope): Promise<(d
  *   Absent ............... 1 day
  *   Leave (unpaid type) .. 1 day;  paid leave .. 0
  *   Half-day ............. 0.5 day, unless it's a PAID half-day leave
+ *   On duty, Incomplete .. 0 (an incomplete day waits for HR's correction)
  * Shared by payroll and the final settlement.
  */
 export const countAbsence = async (
@@ -181,7 +200,7 @@ export const computeLine = async (
   const designation = employee?.designationId
     ? await DesignationModel.findOne({ _id: employee.designationId, ...inTenant(scope) }).lean()
     : null;
-  const policyOn = await loadPolicyPicker(lastDay, scope);
+  const policyOn = await loadPolicyPicker(lastDay, scope, employee);
 
   const prorate = (v: number) => r2((Number(v) || 0) * employedFactor);
   const basic = prorate(salary.basic);
@@ -216,7 +235,7 @@ export const computeLine = async (
   for (const rec of monthAttendance) {
     // Only Present days: a Half-day is already deducted as half a day, so
     // its short hours must not be charged again as early leave.
-    if (rec.leaveId || rec.status !== "Present") continue;
+    if (rec.leaveId || !["Present", "Incomplete"].includes(String(rec.status))) continue;
     const rules = policyOn(toCalendarDate(rec.date as Date))?.rules || {};
     if (rules.alwaysPresent) continue;
     const lateExcused = rules.managerApprovalEnabled && rules.managerLateFullDay && rec.lateApproved;

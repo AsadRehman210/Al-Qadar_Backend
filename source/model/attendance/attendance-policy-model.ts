@@ -9,9 +9,24 @@ export interface IAttendancePolicyRules {
   managerApprovalEnabled?: boolean | null;
   managerLateFullDay?: boolean | null;
   managerEarlyFullDay?: boolean | null;
+  /** Fewer hours than this = Half-day / Absent. 0 = no limit. */
+  halfDayBelowHours?: number | null;
+  absentBelowHours?: number | null;
+  /** How many working days back an employee may request a missed day. */
+  requestBackDays?: number | null;
+}
+
+/** One saved edit: who changed what, and when. */
+export interface IPolicyChange {
+  at: Date;
+  byName?: string | null;
+  changes: { field: string; from: unknown; to: unknown }[];
 }
 
 export interface IAttendancePolicyModel extends Document {
+  changeLog?: IPolicyChange[] | null;
+  /** The attendance group these rules are for; null = the company default. */
+  groupId?: mongoose.Types.ObjectId | null;
   name?: string | null;
   implementedDate?: Date | null;
   endDate?: Date | null;
@@ -34,6 +49,18 @@ const rulesSchema = new Schema<IAttendancePolicyRules>(
     managerApprovalEnabled: { type: Boolean, default: false },
     managerLateFullDay: { type: Boolean, default: false },
     managerEarlyFullDay: { type: Boolean, default: false },
+    halfDayBelowHours: { type: Number, default: 0 },
+    absentBelowHours: { type: Number, default: 0 },
+    requestBackDays: { type: Number, default: 3 },
+  },
+  { _id: false }
+);
+
+const changeSchema = new Schema<IPolicyChange>(
+  {
+    at: { type: Date, required: true },
+    byName: { type: String, default: null },
+    changes: [{ _id: false, field: String, from: Schema.Types.Mixed, to: Schema.Types.Mixed }],
   },
   { _id: false }
 );
@@ -52,6 +79,8 @@ const attendancePolicySchema: Schema<IAttendancePolicyModel> = new Schema(
     salaryCalculationDays: { type: Number, default: 30 },
     notes: { type: String, required: false },
     rules: { type: rulesSchema, default: () => ({}) },
+    changeLog: { type: [changeSchema], default: [] },
+    groupId: { type: Schema.Types.ObjectId, ref: "AttendanceGroup", default: null },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     merchantId: { type: Schema.Types.ObjectId, ref: "Account", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Account", default: null },

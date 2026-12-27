@@ -122,7 +122,7 @@ export const Messages = {
     MSG_NOT_YOUR_APPROVAL:"Only the employee's own manager (or HR, when the employee has no manager) can take this approval step.",
     MSG_CANNOT_APPROVE_OWN_REQUEST:"You cannot approve or reject your own request.",
     MSG_INVALID_HOD:"Selected Head of Department must be an existing, active employee.",
-    MSG_INVALID_WEEKLY_SCHEDULE:"At least one working day is required, and each working day's start time must be before its end time.",
+    MSG_INVALID_WEEKLY_SCHEDULE:"At least one working day is required, and each working day needs a start and an end time that differ.",
     MSG_INVALID_LOAN_STATUS:"This action is not valid for the loan's current status.",
     MSG_INSTALLMENT_NOT_EXIST:"Installment not found.",
     MSG_INSTALLMENT_ALREADY_PAID:"This installment has already been paid.",

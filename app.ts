@@ -73,6 +73,7 @@ import { HelperFunctions } from "./source/utility/helper/helper-function";
 import { registerArchiveJob } from "./source/utility/helper/archive";
 import { registerAssetDepreciationJobs } from "./source/service/asset/asset-depreciation-job";
 import { registerTenantAlertsJob } from "./source/service/notification/tenant-alerts-job";
+import { zktecoRoute, punchPushRoute } from "./source/route/attendance/device-intake-route";
 import { translateResponses } from "./source/utility/i18n/translate";
 
 // Wide-open CORS is fine for local dev but not for a real deployment — make
@@ -176,6 +177,9 @@ const responseHandler = interceptor((req: Request, res: Response) => {
   };
 });
 
+// Attendance machines call these directly, without a login.
+app.use("/iclock", zktecoRoute);
+app.use("/device", punchPushRoute);
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
 app.use(responseHandler);

@@ -85,6 +85,22 @@ export const scheduledDay = (employee: ScheduledEmployee, date: Date): IWeeklySc
   return scheduleFor(employee, date).find((d) => d.day === key);
 };
 
+/** The attendance group the employee belonged to on `date` ("" = no group). */
+export const groupOn = (
+  employee: { attendanceGroupHistory?: { groupId: unknown; effectiveFrom: Date }[] | null } | null | undefined,
+  date: Date
+): string => {
+  const day = toCalendarDate(date).getTime();
+  let picked = "";
+  const history = [...(employee?.attendanceGroupHistory || [])].sort(
+    (a, b) => new Date(a.effectiveFrom).getTime() - new Date(b.effectiveFrom).getTime()
+  );
+  for (const entry of history) {
+    if (toCalendarDate(entry.effectiveFrom).getTime() <= day) picked = entry.groupId ? String(entry.groupId) : "";
+  }
+  return picked;
+};
+
 /** Scheduled to work that day AND not a holiday. */
 export const isWorkingDay = (employee: ScheduledEmployee, date: Date, holidayKeys: Set<string>): boolean => {
   if (holidayKeys.has(dateKey(toCalendarDate(date)))) return false;

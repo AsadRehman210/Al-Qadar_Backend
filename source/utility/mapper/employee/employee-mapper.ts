@@ -45,6 +45,7 @@ const mapDbToDto = (dbModel: IEmployeeModel): employeeDto => {
     joining_date: dbModel.joining_date || null,
     managerEmployeeId: dbModel.managerEmployeeId ? String(dbModel.managerEmployeeId) : null,
     work_location: dbModel.work_location || null,
+    biometricId: dbModel.biometricId || null,
     employment_type: dbModel.employment_type || null,
     probation_end: dbModel.probation_end || null,
     probationHistory: (dbModel.probationHistory || []).map((h) => ({

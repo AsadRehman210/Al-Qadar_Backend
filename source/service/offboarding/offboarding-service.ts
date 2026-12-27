@@ -307,7 +307,8 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
   const month = lastWorkingDay.toISOString().slice(0, 7);
 
   const salary = await salaryService.getSalaryForMonth(employeeId, month, { adminId: scope.adminId, merchantId: scope.merchantId });
-  const policy = await getPolicyForMonth(month, scope);
+  const member = await EmployeeModel.findOne({ _id: exit.employeeId, ...inTenant(scope) }).select("attendanceGroupId").lean();
+  const policy = await getPolicyForMonth(month, scope, member?.attendanceGroupId);
   const salaryDays = policy?.salaryCalculationDays || 30;
   const dailyRate = salaryDays ? salary.gross / salaryDays : 0;
 
@@ -333,7 +334,7 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
     const from = joined && joined > monthStart ? joined : monthStart;
     if (from <= lastWorkingDay) {
       pendingSalaryDays = Math.round((lastWorkingDay.getTime() - from.getTime()) / 86400000) + 1;
-      const policyOn = await loadPolicyPicker(lastWorkingDay, scope);
+      const policyOn = await loadPolicyPicker(lastWorkingDay, scope, employee);
       const absence = employee
         ? // Future days (a preview during notice) can't be absent yet.
           await countAbsence(employee, exit.employeeId, from, lastWorkingDay < todayCalendarDate() ? lastWorkingDay : todayCalendarDate(), scope, policyOn)

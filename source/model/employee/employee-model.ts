@@ -103,9 +103,16 @@ export interface IEmployeeModel extends Document {
   designationId?: mongoose.Types.ObjectId | null;
   weekly_schedule?: IWeeklyScheduleDay[];
   weeklyScheduleHistory?: IWeeklyScheduleHistoryEntry[];
+  /** null = no group: the default attendance policy. Set through attendance-group-service. */
+  attendanceGroupId?: mongoose.Types.ObjectId | null;
+  attendanceGroupHistory?: { groupId: mongoose.Types.ObjectId | null; effectiveFrom: Date }[];
+  /** Hours set for this person; a group's hours no longer overwrite them. */
+  ownSchedule?: boolean;
   joining_date?: Date | null;
   managerEmployeeId?: mongoose.Types.ObjectId | null;
   work_location?: string | null;
+  /** The number the person is enrolled with on the attendance machine. */
+  biometricId?: string | null;
   employment_type?: "permanent" | "contract" | "trainee" | null;
   probation_end?: Date | null;
   /** Every probation extension (old end -> new end), newest last. */
@@ -240,9 +247,13 @@ const employeeSchema: Schema<IEmployeeModel> = new Schema(
     designationId: { type: Schema.Types.ObjectId, ref: "Designation", required: true },
     weekly_schedule: { type: [weeklyScheduleDaySchema], default: () => DEFAULT_WEEKLY_SCHEDULE },
     weeklyScheduleHistory: { type: [weeklyScheduleHistorySchema], default: [] },
+    attendanceGroupId: { type: Schema.Types.ObjectId, ref: "AttendanceGroup", default: null },
+    attendanceGroupHistory: [{ _id: false, groupId: { type: Schema.Types.ObjectId, default: null }, effectiveFrom: Date }],
+    ownSchedule: { type: Boolean, default: false },
     joining_date: { type: Date, required: false },
     managerEmployeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null },
     work_location: { type: String, required: false },
+    biometricId: { type: String, default: null },
     employment_type: {
       type: String,
       enum: ["permanent", "contract", "trainee"],

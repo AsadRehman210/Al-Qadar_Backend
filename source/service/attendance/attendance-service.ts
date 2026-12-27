@@ -3,7 +3,7 @@ import moment from "moment";
 import { toCalendarDate, calendarDayBounds, todayCalendarDate } from "../../utility/helper/date-only";
 import { ExitModel } from "../../model/offboarding/exit-model";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
-import { loadHolidayKeys, scheduledDay, isWorkingDay } from "./work-calendar";
+import { loadHolidayKeys, scheduledDay, isWorkingDay, groupOn } from "./work-calendar";
 import { pickAllowed } from "../../utility/helper/pick";
 import { AttendanceModel, AttendanceStatus, AttendanceShiftType } from "../../model/attendance/attendance-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
@@ -15,20 +15,11 @@ import { buildSearchCondition } from "../../utility/helper/list-query";
 import { tenantToday } from "../../utility/helper/tenant-books";
 import { invalid } from "../../utility/helper/input-guard";
 
-// Upserts skip Mongoose's enum validation, so the allowed statuses are
-// checked here — a stray "present"/"bogus" would otherwise be stored and
-// never counted by the dashboard, payroll or reports.
-const ATTENDANCE_STATUSES: AttendanceStatus[] = ["Present", "Absent", "Leave", "Holiday", "Half-day"];
-const checkStatus = (status: unknown): void => {
-  if (!ATTENDANCE_STATUSES.includes(status as AttendanceStatus)) {
-    invalid(`Attendance status must be one of: ${ATTENDANCE_STATUSES.join(", ")}.`);
-  }
-};
-
 interface MarkAttendanceInput {
   employeeId: string;
   date: string;
-  status: AttendanceStatus;
+  /** Official work away from the workplace; no clock times needed. */
+  onDuty?: boolean;
   checkIn?: string | null;
   checkOut?: string | null;
   shiftType?: AttendanceShiftType | null;
@@ -37,15 +28,23 @@ interface MarkAttendanceInput {
   earlyApproved?: boolean;
 }
 
+/** Set only by the import; a request body cannot claim it. */
+type MarkSource = "machine" | null;
+
 interface BulkMarkInput {
   employeeIds: string[];
   startDate: string;
   endDate: string;
-  status: AttendanceStatus;
+  onDuty?: boolean;
   shiftType?: AttendanceShiftType | null;
   checkIn?: string | null;
   checkOut?: string | null;
   employeeTimes?: Record<string, { checkIn?: string; checkOut?: string }>;
+}
+
+interface BulkMarkResult {
+  records: attendanceDto[];
+  skipped: { alreadyMarked: number; offDay: number; other: number };
 }
 
 type AttendanceErrorCode =
@@ -102,17 +101,27 @@ const durationMinutesWrapping = (startHHMM: string, endHHMM: string): number => 
 };
 
 interface ComputedFields {
+  status: AttendanceStatus;
   overtimeHours: number;
   lateMinutes: number;
   earlyLeaveMinutes: number;
 }
 
-const ZERO_COMPUTED: ComputedFields = { overtimeHours: 0, lateMinutes: 0, earlyLeaveMinutes: 0 };
+const NO_FIGURES = { overtimeHours: 0, lateMinutes: 0, earlyLeaveMinutes: 0 };
+
+const NOTHING_TO_RECORD = "There is nothing to record: this day is a weekly off or holiday and no times were given.";
 
 
+// The status is never picked by hand: it follows from the times, the employee's
+// calendar and the policy's hour limits. Leave days come from approved leave.
+//   both times ........ Present, or Half-day / Absent when the hours are short
+//   one time .......... Incomplete (to be corrected; no deduction)
+//   no times .......... Absent
+//   marked on duty .... On duty
+//
 // Attendance marking must never hard-fail just because an employee's
-// schedule/Policy setup is incomplete — falls back to all-zero computed
-// fields in that case. Late/overtime/early-leave are now computed against
+// schedule/Policy setup is incomplete — the figures are zero in that case.
+// Late/overtime/early-leave are computed against
 // THIS employee's own hours for THIS specific day of the week (weekly_schedule),
 // not one shared company Shift — different employees, or the same employee on
 // different days, can have completely different hours.
@@ -121,9 +130,12 @@ const computeFields = async (
   date: string | Date | undefined,
   checkIn: string | null | undefined,
   checkOut: string | null | undefined,
+  onDuty: boolean,
   scope: TenantScope
 ): Promise<ComputedFields> => {
-  if (!checkIn || !checkOut || !date) return ZERO_COMPUTED;
+  const complete = Boolean(checkIn && checkOut);
+  const byTimes: AttendanceStatus = onDuty ? "On duty" : complete ? "Present" : checkIn || checkOut ? "Incomplete" : "Absent";
+  if (!date) return { status: byTimes, ...NO_FIGURES };
 
   const employee = await EmployeeModel.findOne({
     _id: employeeId,
@@ -131,47 +143,65 @@ const computeFields = async (
     merchantId: scope.merchantId,
     isDeleted: { $ne: true },
   }).lean();
-  if (!employee) return ZERO_COMPUTED;
+  if (!employee) return { status: byTimes, ...NO_FIGURES };
 
   const day = toCalendarDate(date as string | Date);
   const holidays = await loadHolidayKeys(scope, day, day);
   // Work on a weekly-off day or a holiday: every hour worked is overtime
   // (previously this returned zero, so off-day work was never paid).
   if (!isWorkingDay(employee, day, holidays)) {
-    const worked = durationMinutesWrapping(checkIn, checkOut);
-    return { overtimeHours: Math.round((worked / 60) * 100) / 100, lateMinutes: 0, earlyLeaveMinutes: 0 };
+    if (!checkIn && !checkOut && !onDuty) invalid(NOTHING_TO_RECORD);
+    const worked = checkIn && checkOut ? durationMinutesWrapping(checkIn, checkOut) : 0;
+    return { status: byTimes, ...NO_FIGURES, overtimeHours: Math.round((worked / 60) * 100) / 100 };
   }
+
+  // The policy that was in effect on that date, for the group the employee was
+  // in then; a group without rules of its own uses the default ones.
+  const policyFor = async (groupId: string | null) => {
+    const of = { adminId: scope.adminId, merchantId: scope.merchantId, groupId };
+    return (
+      (await AttendancePolicyModel.findOne({ ...of, implementedDate: { $lte: day } }).sort({ implementedDate: -1 }).lean()) ||
+      (await AttendancePolicyModel.findOne({ ...of, endDate: null }).lean())
+    );
+  };
+  const groupId = groupOn(employee, day);
+  const policy = (groupId ? await policyFor(groupId) : null) || (await policyFor(null));
+
+  const workedMinutes = checkIn && checkOut ? durationMinutesWrapping(checkIn, checkOut) : 0;
+  let status: AttendanceStatus = byTimes;
+  if (!onDuty && policy?.rules?.alwaysPresent) {
+    if (checkIn || checkOut) status = "Present";
+  } else if (status === "Present") {
+    if (workedMinutes < (policy?.rules?.absentBelowHours || 0) * 60) status = "Absent";
+    else if (workedMinutes < (policy?.rules?.halfDayBelowHours || 0) * 60) status = "Half-day";
+  }
+
   // The schedule that was in effect on that date, not today's.
   const daySchedule = scheduledDay(employee, day);
-  if (!daySchedule || !daySchedule.start || !daySchedule.end) {
-    return ZERO_COMPUTED;
-  }
-
-  // The policy that was in effect on that date.
-  const policy =
-    (await AttendancePolicyModel.findOne({
-      adminId: scope.adminId,
-      merchantId: scope.merchantId,
-      implementedDate: { $lte: day },
-    })
-      .sort({ implementedDate: -1 })
-      .lean()) ||
-    (await AttendancePolicyModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId, endDate: null }).lean());
+  if (!daySchedule || !daySchedule.start || !daySchedule.end) return { status, ...NO_FIGURES };
 
   const scheduledMinutes = durationMinutesWrapping(daySchedule.start, daySchedule.end);
-  const workedMinutes = durationMinutesWrapping(checkIn, checkOut);
   const overtimeHours = Math.round((Math.max(0, workedMinutes - scheduledMinutes) / 60) * 100) / 100;
 
-  if (policy?.rules?.alwaysPresent) {
-    return { overtimeHours, lateMinutes: 0, earlyLeaveMinutes: 0 };
+  if (policy?.rules?.alwaysPresent || onDuty) {
+    return { status, overtimeHours, lateMinutes: 0, earlyLeaveMinutes: 0 };
   }
 
   const lateGrace = policy?.rules?.lateGraceMinutes || 0;
   const earlyGrace = policy?.rules?.earlyGraceMinutes || 0;
-  const lateMinutes = Math.max(0, parseHHMM(checkIn) - parseHHMM(daySchedule.start) - lateGrace);
-  const earlyLeaveMinutes = Math.max(0, parseHHMM(daySchedule.end) - parseHHMM(checkOut) - earlyGrace);
+  // On a shift that runs past midnight, 00:30 is after a 22:00 start, not
+  // twenty-one hours before it.
+  const overnight = parseHHMM(daySchedule.end) < parseHHMM(daySchedule.start);
+  const minutesAfter = (time: string, mark: string): number => {
+    const diff = parseHHMM(time) - parseHHMM(mark);
+    if (!overnight) return diff;
+    if (diff < -12 * 60) return diff + 24 * 60;
+    return diff > 12 * 60 ? diff - 24 * 60 : diff;
+  };
+  const lateMinutes = checkIn ? Math.max(0, minutesAfter(checkIn, daySchedule.start) - lateGrace) : 0;
+  const earlyLeaveMinutes = checkOut ? Math.max(0, -minutesAfter(checkOut, daySchedule.end) - earlyGrace) : 0;
 
-  return { overtimeHours, lateMinutes, earlyLeaveMinutes };
+  return { status, overtimeHours, lateMinutes, earlyLeaveMinutes };
 };
 
 /**
@@ -240,9 +270,9 @@ const validateMark = async (
 const markAttendance = async (
   data: MarkAttendanceInput,
   scope: TenantScope,
-  createdBy: string
+  createdBy: string,
+  source: MarkSource = null
 ): Promise<AttendanceResult> => {
-  checkStatus(data.status);
   const dateOnly = toCalendarDate(data.date);
   const check = await validateMark(data.employeeId, dateOnly, data.checkIn, data.checkOut, data.shiftType, scope);
   if (check !== "success") return { errorCode: check, result: null };
@@ -261,17 +291,18 @@ const markAttendance = async (
     if (existing) return { errorCode: "already_marked", result: null };
   }
 
-  const computed = await computeFields(data.employeeId, data.date, data.checkIn, data.checkOut, scope);
+  const computed = await computeFields(data.employeeId, data.date, data.checkIn, data.checkOut, data.onDuty === true, scope);
 
   const updated = await AttendanceModel.findOneAndUpdate(
     { employeeId: data.employeeId, date: dateOnly, adminId: scope.adminId, merchantId: scope.merchantId },
     {
       $set: {
-        status: data.status,
+        status: computed.status,
         checkIn: data.checkIn || null,
         checkOut: data.checkOut || null,
         shiftType: data.shiftType || null,
         notes: data.notes || null,
+        source,
         overtimeHours: computed.overtimeHours,
         lateMinutes: computed.lateMinutes,
         earlyLeaveMinutes: computed.earlyLeaveMinutes,
@@ -296,8 +327,7 @@ const markAttendanceBulk = async (
   data: BulkMarkInput,
   scope: TenantScope,
   createdBy: string
-): Promise<attendanceDto[]> => {
-  checkStatus(data.status);
+): Promise<BulkMarkResult> => {
   const dates: string[] = [];
   let cursor = moment.utc(toCalendarDate(data.startDate));
   const last = moment.utc(toCalendarDate(data.endDate));
@@ -307,6 +337,7 @@ const markAttendanceBulk = async (
   }
 
   const results: attendanceDto[] = [];
+  const skipped = { alreadyMarked: 0, offDay: 0, other: 0 };
   const holidays = dates.length
     ? await loadHolidayKeys(scope, toCalendarDate(dates[0]), toCalendarDate(dates[dates.length - 1]))
     : new Set<string>();
@@ -322,25 +353,31 @@ const markAttendanceBulk = async (
     })
       .select("weekly_schedule weeklyScheduleHistory")
       .lean();
-    if (!employee) continue;
+    if (!employee) {
+      skipped.other += dates.length;
+      continue;
+    }
 
     for (const date of dates) {
       // Weekly-offs and holidays are skipped (they used to be overwritten
       // with the bulk status); days that fail validation — future, before
       // joining, after exit, approved-leave days — are skipped, not errors.
-      if (!isWorkingDay(employee, toCalendarDate(date), holidays)) continue;
+      if (!isWorkingDay(employee, toCalendarDate(date), holidays)) {
+        skipped.offDay += 1;
+        continue;
+      }
       const outcome = await markAttendance(
-        { employeeId, date, status: data.status, checkIn, checkOut, shiftType: data.shiftType || null },
+        { employeeId, date, onDuty: data.onDuty, checkIn, checkOut, shiftType: data.shiftType || null },
         scope,
         createdBy
       );
-      if (outcome.result) {
-        results.push(outcome.result);
-      }
+      if (outcome.result) results.push(outcome.result);
+      else if (outcome.errorCode === "already_marked") skipped.alreadyMarked += 1;
+      else skipped.other += 1;
     }
   }
 
-  return results;
+  return { records: results, skipped };
 };
 
 interface ListFilters {
@@ -427,7 +464,7 @@ const getTodayStats = async (filter: Record<string, unknown>): Promise<TodayStat
   const base = { ...filter, isDeleted: { $ne: true }, date: { $gte: todayStart, $lte: todayEnd } };
 
   const [presentToday, absentToday, onLeaveToday] = await Promise.all([
-    AttendanceModel.countDocuments({ ...base, status: { $in: ["Present", "Half-day"] } }),
+    AttendanceModel.countDocuments({ ...base, status: { $in: ["Present", "Half-day", "On duty", "Incomplete"] } }),
     AttendanceModel.countDocuments({ ...base, status: "Absent" }),
     AttendanceModel.countDocuments({ ...base, status: "Leave" }),
   ]);
@@ -451,7 +488,7 @@ const getSummary = async (
     isDeleted: { $ne: true },
   }).lean();
 
-  const summary: Record<string, number> = { Present: 0, Absent: 0, Leave: 0, Holiday: 0, "Half-day": 0 };
+  const summary: Record<string, number> = { Present: 0, Absent: 0, Leave: 0, Holiday: 0, "Half-day": 0, "On duty": 0, Incomplete: 0 };
   records.forEach((record) => {
     if (record.status && summary[record.status] !== undefined) {
       summary[record.status] += 1;
@@ -474,9 +511,8 @@ const update = async (
   filter: Record<string, unknown>,
   scope: TenantScope
 ): Promise<AttendanceResult> => {
-  if (data.status !== undefined) checkStatus(data.status);
   const existing = await AttendanceModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
-    .select("employeeId checkIn checkOut date leaveId shiftType")
+    .select("employeeId checkIn checkOut date leaveId shiftType status")
     .lean();
   if (!existing) {
     return { errorCode: "not_found", result: null };
@@ -512,8 +548,8 @@ const update = async (
   }
 
   const employeeId = existing.employeeId ? String(existing.employeeId) : "";
-  const checkIn = data.checkIn ?? existing.checkIn;
-  const checkOut = data.checkOut ?? existing.checkOut;
+  const checkIn = data.checkIn !== undefined ? data.checkIn : existing.checkIn;
+  const checkOut = data.checkOut !== undefined ? data.checkOut : existing.checkOut;
   const date = data.date ?? existing.date ?? undefined;
   if (data.date && toCalendarDate(data.date) > todayCalendarDate()) return { errorCode: "future_date", result: null };
   if (checkIn && checkOut && parseHHMM(checkOut) < parseHHMM(checkIn)) {
@@ -522,7 +558,16 @@ const update = async (
     const crosses = Boolean(day?.start && day?.end && parseHHMM(day.end) < parseHHMM(day.start));
     if ((data.shiftType ?? existing.shiftType) !== "Night" && !crosses) return { errorCode: "invalid_time", result: null };
   }
-  const computed = await computeFields(employeeId, date, checkIn, checkOut, scope);
+  const wasOnDuty = existing.status === "On duty";
+  const onDuty = data.onDuty ?? wasOnDuty;
+  // The status is worked out again only when what it rests on changes, so a
+  // note or a manager's approval does not re-judge an old record.
+  const changed =
+    (checkIn || null) !== (existing.checkIn || null) ||
+    (checkOut || null) !== (existing.checkOut || null) ||
+    onDuty !== wasOnDuty ||
+    Boolean(data.date && existing.date && toCalendarDate(data.date).getTime() !== toCalendarDate(existing.date).getTime());
+  const computed = await computeFields(employeeId, date, checkIn, checkOut, onDuty, scope);
 
   const updated = await AttendanceModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
@@ -530,8 +575,11 @@ const update = async (
       $set: {
         // Allow-list: employeeId / tenant fields / isDeleted can't be
         // reassigned through an attendance edit.
-        ...pickAllowed(data, ["status", "checkIn", "checkOut", "shiftType", "notes", "lateApproved", "earlyApproved"] as const),
+        ...pickAllowed(data, ["checkIn", "checkOut", "shiftType", "notes", "lateApproved", "earlyApproved"] as const),
+        // Times corrected by a person are no longer the machine's.
+        ...(changed ? { source: null } : {}),
         ...(data.date ? { date: toCalendarDate(data.date) } : {}),
+        ...(changed ? { status: computed.status } : {}),
         overtimeHours: computed.overtimeHours,
         lateMinutes: computed.lateMinutes,
         earlyLeaveMinutes: computed.earlyLeaveMinutes,
@@ -569,4 +617,4 @@ const deleteByID = async (
   return result ? "success" : "not_found";
 };
 
-export { markAttendance, markAttendanceBulk, getAll, getSummary, getTodayStats, get, update, deleteByID };
+export { validateMark, markAttendance, markAttendanceBulk, getAll, getSummary, getTodayStats, get, update, deleteByID };

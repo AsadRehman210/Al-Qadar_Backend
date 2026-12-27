@@ -11,6 +11,8 @@ const mapDbToDto = (dbModel: IAttendancePolicyModel): attendancePolicyDto => {
     salaryCalculationDays: dbModel.salaryCalculationDays ?? null,
     notes: dbModel.notes || null,
     rules: dbModel.rules || null,
+    changeLog: dbModel.changeLog || [],
+    groupId: dbModel.groupId ? String(dbModel.groupId) : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,
     ...mapAudit(dbModel),

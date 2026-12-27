@@ -1,4 +1,4 @@
-import { IAttendancePolicyRules } from "../../../model/attendance/attendance-policy-model";
+import { IAttendancePolicyRules, IPolicyChange } from "../../../model/attendance/attendance-policy-model";
 
 export interface attendancePolicyDto {
   id: string;
@@ -8,6 +8,8 @@ export interface attendancePolicyDto {
   salaryCalculationDays?: number | null;
   notes?: string | null;
   rules?: IAttendancePolicyRules | null;
+  changeLog?: IPolicyChange[];
+  groupId?: string | null;
   adminId?: string | null;
   merchantId?: string | null;
   createdBy?: string | null;

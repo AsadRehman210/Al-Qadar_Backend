@@ -62,7 +62,8 @@ export const bodyGuard = (req: Request, res: Response, next: NextFunction) => {
 // authentication still happens in verifyToken on every route.
 export const adminReadOnlyOnMerchants = (req: Request, res: Response, next: NextFunction) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-  if (req.path.startsWith("/merchant") || req.path.startsWith("/auth")) return next();
+  // Setting up a merchant's attendance machine is the one write an Admin does for them.
+  if (req.path.startsWith("/merchant") || req.path.startsWith("/auth") || req.path.startsWith("/attendance-device")) return next();
   const raw = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   const payload = raw ? (jwt.decode(raw) as { role?: string } | null) : null;
   if (payload?.role !== "admin") return next();

@@ -287,7 +287,7 @@ const assertNoWorkedDays = async (employeeId: unknown, fromDate: Date, toDate: D
     date: { $gte: fromDate, $lte: toDate },
     isDeleted: { $ne: true },
     leaveId: null,
-    status: { $in: ["Present", "Half-day"] },
+    status: { $in: ["Present", "Half-day", "On duty", "Incomplete"] },
   } as any)
     .select("date")
     .sort({ date: 1 })

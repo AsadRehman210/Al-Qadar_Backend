@@ -30,6 +30,7 @@ export interface employeeDto {
   joining_date?: Date | null;
   managerEmployeeId?: string | null;
   work_location?: string | null;
+  biometricId?: string | null;
   employment_type?: string | null;
   probation_end?: Date | null;
   probationHistory?: { previousEnd: Date | null; newEnd: Date | null; reason: string | null; on: Date | null }[];

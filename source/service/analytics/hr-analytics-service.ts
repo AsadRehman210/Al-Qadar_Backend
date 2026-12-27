@@ -119,7 +119,7 @@ const getOverviewImpl = async (filter: Record<string, unknown>, options: HrOverv
     onProbation: employed.filter((e) => e.status === "probation").length,
     formerEmployees: employees.length - employees.filter((e) => ["active", "probation"].includes(String(e.status))).length,
     attendanceDate: d.toISOString().slice(0, 10),
-    presentToday: statusCount("Present") + halfDayToday,
+    presentToday: statusCount("Present") + statusCount("On duty") + statusCount("Incomplete") + halfDayToday,
     absentToday: statusCount("Absent"),
     onLeaveToday: statusCount("Leave"),
     halfDayToday,
@@ -186,7 +186,7 @@ const getAttendanceTrend = async (filter: Record<string, unknown>, days = 14): P
     for (const g of grouped) {
       const bucket = byDate.get(g._id.date);
       if (!bucket || !missing.includes(g._id.date)) continue;
-      if (g._id.status === "Present") bucket.present += g.count;
+      if (["Present", "On duty", "Incomplete"].includes(String(g._id.status))) bucket.present += g.count;
       else if (g._id.status === "Half-day") bucket.halfDay += g.count;
       else if (g._id.status === "Absent") bucket.absent += g.count;
       else if (g._id.status === "Leave") bucket.leave += g.count;

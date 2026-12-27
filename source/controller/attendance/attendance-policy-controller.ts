@@ -21,7 +21,7 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "invalid_rules") {
       return res.json(
-        error("Salary calculation days must be 1–31, and grace minutes / deduction per minute can't be negative.", Enums.ErrorCode.failed)
+        error("Salary calculation days must be 1–31, grace and deduction can't be negative, hour limits must be 0–24 with the absent limit not above the half-day limit, and request days 0–31.", Enums.ErrorCode.failed)
       );
     }
     return res.json(success(Messages.MSG_SAVED, Enums.ErrorCode.success, result.result));
@@ -49,7 +49,7 @@ const getCurrent = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await attendancePolicyService.getCurrentPolicy(filter);
+    const result = await attendancePolicyService.getCurrentPolicy(filter, req.query.groupId);
 
     if (!result) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
@@ -92,7 +92,7 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "invalid_rules") {
       return res.json(
-        error("Salary calculation days must be 1–31, and grace minutes / deduction per minute can't be negative.", Enums.ErrorCode.failed)
+        error("Salary calculation days must be 1–31, grace and deduction can't be negative, hour limits must be 0–24 with the absent limit not above the half-day limit, and request days 0–31.", Enums.ErrorCode.failed)
       );
     }
     return res.json(success(Messages.MSG_UPDATED, Enums.ErrorCode.updated, result.result));
