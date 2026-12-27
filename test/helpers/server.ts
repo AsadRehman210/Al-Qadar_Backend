@@ -7,7 +7,7 @@ import path from "path";
 import bcrypt from "bcrypt";
 import mongoose from "mongoose";
 
-const DB_ADDRESS = process.env.TEST_DB_ADDRESS || "mongodb://127.0.0.1:27017/erp_autotest";
+export const DB_ADDRESS = process.env.TEST_DB_ADDRESS || "mongodb://127.0.0.1:27017/erp_autotest";
 
 export const SUPER_ADMIN = { email: "root@autotest.local", password: `Aa1!${randomBytes(9).toString("hex")}` };
 

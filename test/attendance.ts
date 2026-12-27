@@ -118,7 +118,24 @@ describe("attendance policy history", () => {
     await owner.refused("PUT", `/attendance-policy/${firstId}`, { name: "Old" }, /superseded/i);
   });
 
-  it("edits today's version in place and a rename without a new version", async () => {
+  it("never lets an edit reach today or an earlier day", async () => {
+    const current = await owner.ok("GET", "/attendance-policy/current");
+    assert.equal(String(current.implementedDate).slice(0, 10), daysAgo(-1), "a rule change starts tomorrow");
+    for (const implementedDate of [daysAgo(0), daysAgo(30)]) {
+      await owner.refused("PUT", `/attendance-policy/${idOf(current)}`, { implementedDate, rules: { lateGraceMinutes: 0 } }, /tomorrow/i);
+    }
+  });
+
+  it("replaces a policy from tomorrow only", async () => {
+    const stranger = await newTenant();
+    await stranger.ok("POST", "/attendance-policy", { name: "First", implementedDate: daysAgo(30), rules: {} });
+    for (const implementedDate of [daysAgo(0), daysAgo(5)]) {
+      await stranger.refused("POST", "/attendance-policy", { name: "Second", implementedDate, rules: {} }, /tomorrow/i);
+    }
+    await stranger.ok("POST", "/attendance-policy", { name: "Second", implementedDate: daysAgo(-1), rules: {} });
+  });
+
+  it("edits a version that has not started in place and a rename without a new version", async () => {
     const current = await owner.ok("GET", "/attendance-policy/current");
     const again = await owner.ok("PUT", `/attendance-policy/${idOf(current)}`, { rules: { lateGraceMinutes: 5 } });
     assert.equal(idOf(again), idOf(current));

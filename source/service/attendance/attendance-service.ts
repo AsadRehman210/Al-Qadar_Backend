@@ -157,15 +157,17 @@ const computeFields = async (
 
   // The policy that was in effect on that date, for the group the employee was
   // in then; a group without rules of its own uses the default ones.
-  const policyFor = async (groupId: string | null) => {
-    const of = { adminId: scope.adminId, merchantId: scope.merchantId, groupId };
-    return (
-      (await AttendancePolicyModel.findOne({ ...of, implementedDate: { $lte: day } }).sort({ implementedDate: -1 }).lean()) ||
-      (await AttendancePolicyModel.findOne({ ...of, endDate: null }).lean())
-    );
-  };
+  const of = (groupId: string | null) => ({ adminId: scope.adminId, merchantId: scope.merchantId, groupId });
+  const startedBy = (groupId: string | null) =>
+    AttendancePolicyModel.findOne({ ...of(groupId), implementedDate: { $lte: day } }).sort({ implementedDate: -1 }).lean();
+  const first = (groupId: string | null) => AttendancePolicyModel.findOne(of(groupId)).sort({ implementedDate: 1 }).lean();
   const groupId = groupOn(employee, day);
-  const policy = (groupId ? await policyFor(groupId) : null) || (await policyFor(null));
+  // Before a group's own rules began, the default ones were in force.
+  const policy =
+    (groupId ? await startedBy(groupId) : null) ||
+    (await startedBy(null)) ||
+    (groupId ? await first(groupId) : null) ||
+    (await first(null));
 
   const workedMinutes = checkIn && checkOut ? durationMinutesWrapping(checkIn, checkOut) : 0;
   let status: AttendanceStatus = byTimes;

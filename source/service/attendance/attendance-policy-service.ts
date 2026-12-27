@@ -24,7 +24,7 @@ interface CreateAttendancePolicyInput {
 
 const groupKey = (groupId: unknown): string | null => (groupId && groupId !== "default" ? String(groupId) : null);
 
-type AttendancePolicyErrorCode = "success" | "not_found" | "is_historical" | "invalid_implemented_date" | "invalid_rules";
+type AttendancePolicyErrorCode = "success" | "not_found" | "is_historical" | "invalid_implemented_date" | "starts_tomorrow" | "invalid_rules";
 
 /**
  * Salary calculation days must be 1–31 and every numeric rule 0 or more —
@@ -127,6 +127,15 @@ const create = async (
     groupId,
     endDate: null,
   });
+  // Replacing rules that people are already under starts tomorrow at the
+  // soonest; so does a group's first policy when it takes over from the default.
+  // Only rules where there were none may start today or earlier.
+  const replacing =
+    current ||
+    (groupId && (await AttendancePolicyModel.exists({ adminId: scope.adminId, merchantId: scope.merchantId, groupId: null })));
+  if (replacing && dateKey(toCalendarDate(data.implementedDate as string)) <= (await tenantToday({ ...scope }))) {
+    return { errorCode: "starts_tomorrow", result: null };
+  }
   if (current) {
     // New implementedDate must be strictly after the current policy's own
     // start, or `dayBefore` lands before it — an inverted endDate <
@@ -209,37 +218,44 @@ const update = async (
   if (!changed.length) return { errorCode: "success", result: mapDbToDto(stored) };
   if (changes.rules) changes.rules = next.rules;
 
-  if (changed.some((c) => AFFECTS_SALARY.has(c.field))) {
-    const started = dateKey(toCalendarDate(stored.implementedDate as Date));
-    const asked = dateKey(toCalendarDate(next.implementedDate as Date));
-    if (asked < started) return { errorCode: "invalid_implemented_date", result: null };
-    // An unchanged start date means "from today"; a later one is taken as given.
-    const effective = asked > started ? asked : await tenantToday(filter);
-    // A version that only begins today has no earlier day to protect.
-    if (effective > started) {
-      await AttendancePolicyModel.updateOne(
-        { _id: id, ...filter },
-        { $set: { endDate: moment.utc(effective).subtract(1, "day").toDate() } }
-      );
-      const version = await AttendancePolicyModel.create({
-        name: next.name,
-        implementedDate: toCalendarDate(effective),
-        endDate: null,
-        groupId: stored.groupId ?? null,
-        salaryCalculationDays: next.salaryCalculationDays ?? 30,
-        notes: next.notes || null,
-        rules: next.rules || {},
-        changeLog: [await logEntry(diff(stored, { ...next, implementedDate: effective }))],
-        adminId: stored.adminId,
-        merchantId: stored.merchantId,
-      });
-      return { errorCode: "success", result: mapDbToDto(version) };
-    }
+  // Nothing an edit does may reach today or an earlier day: rules change from
+  // tomorrow at the soonest, and a start date can only be moved while the
+  // version has not started yet.
+  const today = await tenantToday(filter);
+  const tomorrow = moment.utc(today).add(1, "day").format("YYYY-MM-DD");
+  const started = dateKey(toCalendarDate(stored.implementedDate as Date));
+  const asked = dateKey(toCalendarDate(next.implementedDate as Date));
+  if (asked !== started && asked <= today) return { errorCode: "starts_tomorrow", result: null };
+  const hasStarted = started <= today;
+
+  if (hasStarted && changed.some((c) => AFFECTS_SALARY.has(c.field))) {
+    const effective = asked > today ? asked : tomorrow;
+    await AttendancePolicyModel.updateOne(
+      { _id: id, ...filter },
+      { $set: { endDate: moment.utc(effective).subtract(1, "day").toDate() } }
+    );
+    const version = await AttendancePolicyModel.create({
+      name: next.name,
+      implementedDate: toCalendarDate(effective),
+      endDate: null,
+      groupId: stored.groupId ?? null,
+      salaryCalculationDays: next.salaryCalculationDays ?? 30,
+      notes: next.notes || null,
+      rules: next.rules || {},
+      changeLog: [await logEntry(diff(stored, { ...next, implementedDate: effective }))],
+      adminId: stored.adminId,
+      merchantId: stored.merchantId,
+    });
+    return { errorCode: "success", result: mapDbToDto(version) };
   }
 
   // Moving the current policy's start date must keep the history chain
   // intact: still strictly after the previous policy's own start, and the
   // previous policy's endDate follows it to the day before.
+  if (hasStarted) delete changes.implementedDate;
+  const logged = hasStarted ? changed.filter((c) => c.field !== "implementedDate") : changed;
+  if (!logged.length) return { errorCode: "success", result: mapDbToDto(stored) };
+
   if (changes.implementedDate) {
     const newStart = moment(changes.implementedDate as string);
     if (!newStart.isValid()) return { errorCode: "invalid_implemented_date", result: null };
@@ -262,7 +278,7 @@ const update = async (
 
   const updated = await AttendancePolicyModel.findOneAndUpdate(
     { _id: id, ...filter },
-    { $set: changes, $push: { changeLog: await logEntry(changed) } },
+    { $set: changes, $push: { changeLog: await logEntry(logged) } },
     { returnDocument: "after" }
   ).lean();
 

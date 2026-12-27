@@ -855,6 +855,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["Month", "مہینہ", "الشهر"],
   ["Year", "سال", "السنة"],
   ["Implemented date", "نفاذ کی تاریخ", "تاريخ التنفيذ"],
+  ["A change can only start from tomorrow or later.", "تبدیلی صرف کل یا اس کے بعد سے شروع ہو سکتی ہے۔", "لا يمكن أن يبدأ التغيير إلا من الغد أو بعده."],
   ["Otp", "OTP", "رمز التحقق"],
   ["First name", "پہلا نام", "الاسم الأول"],
   ["Designation", "عہدہ", "المسمى الوظيفي"],

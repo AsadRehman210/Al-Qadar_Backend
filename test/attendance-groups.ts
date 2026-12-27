@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
+import mongoose from "mongoose";
 import { before, describe, it } from "node:test";
 import { Client, idOf, newTenant } from "./helpers/api";
 import { newEmployee } from "./helpers/books";
+import { DB_ADDRESS } from "./helpers/server";
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const week = (start: string, end: string) => DAYS.map((day) => ({ day, isWorking: true, start, end }));
 const today = () => new Date().toISOString().slice(0, 10);
+const tomorrow = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
+// What waiting a day would do: the API never lets rules start today.
+const startNow = async (policyId: string) => {
+  const db = await mongoose.createConnection(DB_ADDRESS).asPromise();
+  await db.collection("attendance_policy").updateOne({ _id: new mongoose.Types.ObjectId(policyId) }, { $set: { implementedDate: new Date(today()) } });
+  await db.close();
+};
 
 describe("attendance groups", () => {
   let owner: Client;
@@ -37,7 +47,11 @@ describe("attendance groups", () => {
   });
 
   it("uses the group's own rules for its members only", async () => {
-    await owner.ok("POST", "/attendance-policy", { name: "Factory rules", implementedDate: today(), groupId: factory, rules: { lateGraceMinutes: 5 } });
+    const rules = { name: "Factory rules", groupId: factory, rules: { lateGraceMinutes: 5, deductionPerMinute: 10 } };
+    await owner.refused("POST", "/attendance-policy", { ...rules, implementedDate: today() }, /tomorrow/i);
+    const made = await owner.ok("POST", "/attendance-policy", { ...rules, implementedDate: tomorrow() });
+    assert.equal((await mark(worker, "07:40")).lateMinutes, 10, "the default rules hold until the group's own begin");
+    await startNow(idOf(made));
     assert.equal((await mark(worker, "07:40")).lateMinutes, 35);
     const current = await owner.ok("GET", "/attendance-policy/current");
     assert.equal(current.name, "Office", "a group's policy does not replace the default");
@@ -61,8 +75,6 @@ describe("attendance groups", () => {
 
   it("deducts salary by each employee's own group rules", async () => {
     const month = today().slice(0, 7);
-    const factoryRules = await owner.ok("GET", `/attendance-policy/current?groupId=${factory}`);
-    await owner.ok("PUT", `/attendance-policy/${factoryRules.id}`, { rules: { lateGraceMinutes: 0, deductionPerMinute: 10 } });
     await owner.ok("PUT", `/employee/${clerk}`, { weekly_schedule: week("06:00", "14:00") });
     for (const employeeId of [worker, clerk]) {
       await owner.ok("POST", "/salary", { employeeId, basic_salary: 30000, effective_from: `${month}-01` });
@@ -70,7 +82,7 @@ describe("attendance groups", () => {
     }
     const run = await owner.ok("POST", "/payroll-run", { month, employeeIds: [worker, clerk] });
     const lineOf = (id: string) => run.employees.find((l: any) => String(l.employeeId) === id);
-    assert.equal(lineOf(worker).lateDeduction, 500, "50 minutes at the factory rate");
+    assert.equal(lineOf(worker).lateDeduction, 450, "45 minutes at the factory rate");
     assert.equal(lineOf(clerk).lateDeduction, 0, "the default rules fine nothing");
   });
 

@@ -16,6 +16,9 @@ const create = async (req: Request, res: Response): Promise<Response> => {
     const scope = resolveTenantScope(user, req.body);
     const result = await attendancePolicyService.create(req.body, scope, user.id);
 
+    if (result.errorCode === "starts_tomorrow") {
+      return res.json(error("A change can only start from tomorrow or later.", Enums.ErrorCode.failed));
+    }
     if (result.errorCode === "invalid_implemented_date") {
       return res.json(error(Messages.MSG_POLICY_INVALID_IMPLEMENTED_DATE, Enums.ErrorCode.failed));
     }
@@ -86,6 +89,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     }
     if (result.errorCode === "is_historical") {
       return res.json(error(Messages.MSG_POLICY_IS_HISTORICAL, Enums.ErrorCode.failed));
+    }
+    if (result.errorCode === "starts_tomorrow") {
+      return res.json(error("A change can only start from tomorrow or later.", Enums.ErrorCode.failed));
     }
     if (result.errorCode === "invalid_implemented_date") {
       return res.json(error(Messages.MSG_POLICY_INVALID_IMPLEMENTED_DATE, Enums.ErrorCode.failed));

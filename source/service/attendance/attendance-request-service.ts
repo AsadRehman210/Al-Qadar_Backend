@@ -44,9 +44,13 @@ const checkDay = async (employeeId: string, date: Date, checkIn: string | null, 
 
 /** How many working days back an employee may still ask (their group's rule). */
 const backDaysFor = async (employee: Parameters<typeof groupOn>[0], scope: TenantScope): Promise<number> => {
-  const policyFor = (groupId: string | null) => AttendancePolicyModel.findOne({ ...tenant(scope), groupId, endDate: null }).lean();
+  // The version in force today; an edit waiting to start does not count yet.
+  const startedBy = (groupId: string | null) =>
+    AttendancePolicyModel.findOne({ ...tenant(scope), groupId, implementedDate: { $lte: todayCalendarDate() } })
+      .sort({ implementedDate: -1 })
+      .lean();
   const groupId = groupOn(employee, todayCalendarDate());
-  const policy = (groupId ? await policyFor(groupId) : null) || (await policyFor(null));
+  const policy = (groupId ? await startedBy(groupId) : null) || (await startedBy(null));
   return policy?.rules?.requestBackDays ?? DEFAULT_BACK_DAYS;
 };
 

@@ -19,15 +19,18 @@ import { AbsenceCount,LineOverride,inTenant,numOrUndef,r2 } from "./payroll-run-
 export const getPolicyForMonth = async (month: string, scope: TenantScope, groupId?: unknown) => {
   const [y, m] = month.split("-").map(Number);
   const monthEnd = new Date(Date.UTC(y, m || 1, 1));
-  const policyFor = async (group: unknown) => {
-    const of = { ...inTenant(scope), groupId: group as null };
-    return (
-      (await AttendancePolicyModel.findOne({ ...of, implementedDate: { $lt: monthEnd } })
-        .sort({ implementedDate: -1 })
-        .lean()) || (await AttendancePolicyModel.findOne({ ...of, endDate: null }).lean())
-    );
-  };
-  return (groupId ? await policyFor(groupId) : null) || (await policyFor(null));
+  const startedBy = (group: unknown) =>
+    AttendancePolicyModel.findOne({ ...inTenant(scope), groupId: group as null, implementedDate: { $lt: monthEnd, $lte: todayCalendarDate() } })
+      .sort({ implementedDate: -1 })
+      .lean();
+  const first = (group: unknown) =>
+    AttendancePolicyModel.findOne({ ...inTenant(scope), groupId: group as null }).sort({ implementedDate: 1 }).lean();
+  return (
+    (groupId ? await startedBy(groupId) : null) ||
+    (await startedBy(null)) ||
+    (groupId ? await first(groupId) : null) ||
+    (await first(null))
+  );
 };
 
 /**
@@ -68,13 +71,14 @@ export const policyPicker = (
 ): ((day: Date) => PolicyDoc) => {
   const ofGroup = (list: typeof all, group: string) => list.filter((p) => String(p.groupId || "") === group);
   return (day: Date) => {
-    let group = groupOn(employee, day);
-    // A group without rules of its own uses the default ones.
-    if (group && !ofGroup(all, group).length && !ofGroup(open, group).length) group = "";
-    const versions = ofGroup(all, group);
-    let picked: PolicyDoc = versions.length ? versions[0] : ofGroup(open, group)[0] || null;
+    const group = groupOn(employee, day);
     const t = toCalendarDate(day).getTime();
-    for (const p of versions) if (p.implementedDate && toCalendarDate(p.implementedDate).getTime() <= t) picked = p;
+    const startedBy = (g: string) =>
+      ofGroup(all, g).filter((v) => v.implementedDate && toCalendarDate(v.implementedDate).getTime() <= t).pop();
+    const first = (g: string) => ofGroup(all, g)[0] || ofGroup(open, g)[0];
+    // Before a group's own rules began, the default ones were in force.
+    const picked: PolicyDoc =
+      (group ? startedBy(group) : undefined) || startedBy("") || (group ? first(group) : undefined) || first("") || null;
     return picked;
   };
 };
