@@ -592,6 +592,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["No eligible employees were found for this target.", "اس ہدف کے لیے کوئی اہل ملازم نہیں ملا۔", "لا يوجد موظفون مؤهلون لهذا الاستهداف."],
   ["This action is not valid for the request's current status.", "درخواست کی موجودہ حالت میں یہ عمل ممکن نہیں۔", "الإجراء غير صالح لحالة الطلب الحالية."],
   ["Unknown request type.", "درخواست کی نامعلوم قسم۔", "نوع طلب غير معروف."],
+  ["This employee still has company assets assigned. Return them before deleting.", "اس ملازم کے پاس ابھی کمپنی کے اثاثے ہیں۔ حذف کرنے سے پہلے واپس لیں۔", "لا تزال أصول الشركة مع الموظف. استرجعها قبل الحذف."],
   ["This employee already has an active exit in progress.", "اس ملازم کا ایگزٹ پہلے سے جاری ہے۔", "لدى الموظف إجراء خروج قائم."],
   ["Enter the PF amount to cut (0 to pay the full PF).", "کاٹنے والی PF رقم درج کریں (پوری ادائیگی کے لیے 0)۔", "أدخل مبلغ الادخار المخصوم (0 لدفعه كاملاً)."],
   ["PF to cut can't be more than the employee's PF balance.", "کاٹنے والا PF ملازم کے PF بیلنس سے زیادہ نہیں ہو سکتا۔", "لا يتجاوز الخصم رصيد ادخار الموظف."],

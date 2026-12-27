@@ -18,6 +18,7 @@ import { SalaryModel } from "../../model/salary/salary-model";
 import { LoanModel } from "../../model/loan/loan-model";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
 import { ExitModel } from "../../model/offboarding/exit-model";
+import { AssetModel } from "../../model/asset/asset-model";
 import mongoose from "mongoose";
 import { employeeDto } from "../../utility/dtos/employee/employee-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/employee/employee-mapper";
@@ -587,7 +588,7 @@ const update = async (
 const deleteByID = async (
   id: string,
   filter: Record<string, unknown>
-): Promise<{ errorCode: "success" | "not_found" | "has_open_loan" | "in_open_payroll" | "has_active_exit" }> => {
+): Promise<{ errorCode: "success" | "not_found" | "has_open_loan" | "in_open_payroll" | "has_active_exit" | "has_assets" }> => {
   const employee = await EmployeeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
   if (!employee) return { errorCode: "not_found" };
   const tenant = { adminId: employee.adminId, merchantId: employee.merchantId };
@@ -599,6 +600,9 @@ const deleteByID = async (
   }
   if (await ExitModel.exists({ employeeId: id, ...tenant, status: { $in: ["Notice Period", "Clearance", "Settlement"] }, isDeleted: { $ne: true } })) {
     return { errorCode: "has_active_exit" };
+  }
+  if (await AssetModel.exists({ assignedToId: employee._id, ...tenant, status: { $nin: ["Disposed", "Voided"] }, isDeleted: { $ne: true } })) {
+    return { errorCode: "has_assets" };
   }
   const result = await EmployeeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },

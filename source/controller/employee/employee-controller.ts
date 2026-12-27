@@ -42,6 +42,8 @@ const errorMessageFor = (errorCode: string): { message: string; code: Enums.Erro
       return { message: Messages.MSG_EMPLOYEE_IN_OPEN_PAYROLL, code: Enums.ErrorCode.failed };
     case "has_active_exit":
       return { message: Messages.MSG_EMPLOYEE_HAS_ACTIVE_EXIT, code: Enums.ErrorCode.failed };
+    case "has_assets":
+      return { message: Messages.MSG_EMPLOYEE_HAS_ASSETS, code: Enums.ErrorCode.failed };
     default:
       return { message: Messages.MSG_NO_RECORD, code: Enums.ErrorCode.not_exist };
   }

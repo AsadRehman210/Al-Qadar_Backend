@@ -27,6 +27,15 @@ describe("assets", () => {
     await assertBalanced(owner);
   });
 
+  it("keeps an employee who still holds an asset from being deleted", async () => {
+    const employeeId = await newEmployee(owner);
+    const asset = await owner.ok("POST", "/asset", { name: "Phone", categoryId, acquisitionType: "opening", purchaseDate: today(), purchaseCost: 500, currentValue: 500, usefulLifeYears: 3 });
+    await owner.ok("POST", `/asset/${idOf(asset)}/assign`, { employeeId, assignedDate: today() });
+    await owner.refused("DELETE", `/employee/${employeeId}`, undefined, /company assets assigned/);
+    await owner.ok("POST", `/asset/${idOf(asset)}/return`, { returnDate: today() });
+    await owner.ok("DELETE", `/employee/${employeeId}`);
+  });
+
   it("refuses a negative cost", async () => {
     const reply = await owner.send("POST", "/asset", { name: "Desk", categoryId, acquisitionType: "opening", purchaseDate: today(), purchaseCost: -1 });
     assert.equal(reply.success, false);

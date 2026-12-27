@@ -149,6 +149,7 @@ export const Messages = {
     MSG_NO_ELIGIBLE_EMPLOYEES:"No eligible employees were found for this target.",
     MSG_INVALID_REQUEST_STATUS:"This action is not valid for the request's current status.",
     MSG_INVALID_REQUEST_TYPE:"Unknown request type.",
+    MSG_EMPLOYEE_HAS_ASSETS:"This employee still has company assets assigned. Return them before deleting.",
     MSG_ACTIVE_EXIT_EXISTS:"This employee already has an active exit in progress.",
     MSG_EXIT_PF_CUT_REQUIRED:"Enter the PF amount to cut (0 to pay the full PF).",
     MSG_EXIT_PF_CUT_EXCEEDS:"PF to cut can't be more than the employee's PF balance.",
