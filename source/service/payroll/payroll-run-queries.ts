@@ -104,7 +104,7 @@ export const getByEmployee = async (
     // Reversed runs are undone (the month is usually run again) — listing
     // them showed the same month twice.
     status: { $in: REAL_RUN_STATUSES },
-  } as any).sort({ month: -1 }).lean();
+  } as any).sort({ month: -1, _id: -1 }).lean();
 
   const history: payrollEmployeeHistoryDto[] = [];
   for (const run of runs) {
