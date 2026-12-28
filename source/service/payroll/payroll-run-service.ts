@@ -30,7 +30,7 @@ import { PFAccountModel } from "../../model/provident-fund/pf-account-model";
 import { toCalendarDate,todayCalendarDate } from "../../utility/helper/date-only";
 import { postMultiLineJournal as postReversal } from "../finance/journal-service";
 import { get,getAll,getAllEmployeesHistory,getByEmployee,getPeriodReport,getSummary } from "./payroll-run-queries";
-import { LineOverride,findRun,inTenant,numOrUndef,r2 } from "./payroll-run-shared";
+import { LineOverride,findRun,inTenant,numOrUndef,outstandingAdvance,r2 } from "./payroll-run-shared";
 import { computeLine,countAbsence,getPolicyForMonth,loadPolicyPicker } from "./payroll-run-calculation";
 export { type AbsenceCount, type FlattenedPayrollLine, type PayrollLineFilter, type PayrollRunListOptions } from "./payroll-run-shared";
 
@@ -39,6 +39,8 @@ interface CreateRunInput {
   employeeIds: string[];
   overrides?: Record<string, LineOverride>;
   notes?: string;
+  payType?: "full" | "half";
+  deductPast?: boolean;
 }
 
 type RunErrorCode =
@@ -53,7 +55,9 @@ type RunErrorCode =
   | "maker_checker"
   | "invalid_month"
   | "invalid_override"
-  | "settled_exit";
+  | "settled_exit"
+  | "half_month_over"
+  | "advance_recovered";
 
 interface RunResult {
   errorCode: RunErrorCode;
@@ -134,7 +138,8 @@ const sumTotals = (lines: IPayrollLine[]) => ({
 const hasOverlappingRun = async (
   month: string,
   employeeIds: string[],
-  scope: TenantScope
+  scope: TenantScope,
+  payType: "full" | "half"
 ): Promise<boolean> => {
   const existing = await PayrollRunModel.findOne({
     adminId: scope.adminId,
@@ -142,6 +147,8 @@ const hasOverlappingRun = async (
     month,
     status: { $nin: ["Cancelled", "Reversed"] },
     "employees.employeeId": { $in: employeeIds.map((id) => new mongoose.Types.ObjectId(id)) },
+    // A PAID half run is what the month's full run settles against.
+    ...(payType === "full" ? { $nor: [{ payType: "half", status: "Paid" }] } : {}),
   }).select("_id").lean();
   return Boolean(existing);
 };
@@ -152,7 +159,12 @@ const create = async (data: CreateRunInput, scope: TenantScope, createdBy: strin
   if (data.overrides && (typeof data.overrides !== "object" || !Object.values(data.overrides).every(validOverride))) {
     return { errorCode: "invalid_override", result: null };
   }
-  if (await hasOverlappingRun(data.month, data.employeeIds, scope)) {
+  const payType = data.payType === "half" ? "half" : "full";
+  const deductPast = data.deductPast !== false;
+  if (payType === "half" && data.month !== todayCalendarDate().toISOString().slice(0, 7)) {
+    return { errorCode: "half_month_over", result: null };
+  }
+  if (await hasOverlappingRun(data.month, data.employeeIds, scope, payType)) {
     return { errorCode: "duplicate_run", result: null };
   }
 
@@ -160,7 +172,7 @@ const create = async (data: CreateRunInput, scope: TenantScope, createdBy: strin
   const skippedIds: string[] = [];
   for (const id of data.employeeIds) {
     if (!mongoose.Types.ObjectId.isValid(id)) continue;
-    const line = await computeLine(new mongoose.Types.ObjectId(id), data.month, scope, data.overrides?.[id]);
+    const line = await computeLine(new mongoose.Types.ObjectId(id), data.month, scope, data.overrides?.[id], { payType, deductPast });
     // Unknown ids and people not employed during the month get no line
     // (previously a zero line was written for them).
     if (line) lines.push(line);
@@ -183,6 +195,8 @@ const create = async (data: CreateRunInput, scope: TenantScope, createdBy: strin
     runNumber,
     month: data.month,
     status: "Draft",
+    payType,
+    deductPast,
     employees: lines,
     ...sumTotals(lines),
     notes: data.notes || null,
@@ -217,7 +231,7 @@ const recomputeLine = async (
     arrears: numOrUndef(override.arrears) ?? (current.arrears || 0),
     overtimeHours: numOrUndef(override.overtimeHours) ?? (current.overtimeOverride ?? undefined),
   };
-  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, merged);
+  const newLine = await computeLine(new mongoose.Types.ObjectId(employeeId), run.month || "", scope, merged, { payType: run.payType, deductPast: run.deductPast });
   if (!newLine) return { errorCode: "no_employees", result: null };
   const negative = await negativeNetNames([newLine]);
   if (negative.length) return { errorCode: "negative_net_pay", result: null, negativeEmployees: negative };
@@ -316,6 +330,9 @@ const buildPayrollJournalLines = (lines: IPayrollLine[], paidInstallments: PaidI
     { code: "1200", credit: principal },
     { code: "4200", credit: interest },
     { code: "2160", credit: otherWithheld + loanUnapplied },
+    // Half salary paid ahead sits in 1210 until the full run takes it back.
+    { code: "1210", debit: sumBy(lines, (l) => l.advanceGiven || 0) },
+    { code: "1210", credit: sumBy(lines, (l) => l.advanceRecovered || 0) },
   ];
 };
 
@@ -347,6 +364,16 @@ const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: 
     const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
     if (new Date().toISOString().slice(0, 10) < lastDay) {
       throw new Error(`VALIDATION:This month isn't over yet. Payroll for ${before.month} can be paid from ${lastDay} — or confirm "pay early" to disburse before the month ends.`);
+    }
+  }
+  // Another run paid since this one was calculated may have taken the same
+  // advance back, or paid a new one.
+  if (before.payType !== "half") {
+    const scope = { adminId: before.adminId ? String(before.adminId) : null, merchantId: before.merchantId ? String(before.merchantId) : null };
+    for (const line of before.employees || []) {
+      if (Math.abs((await outstandingAdvance(line.employeeId, scope)) - (line.advanceRecovered || 0)) > 0.005) {
+        throw new Error("VALIDATION:Salary advances changed since this run was calculated. Cancel it and create it again.");
+      }
     }
   }
   const priorStatus = before.status;
@@ -391,7 +418,7 @@ const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: 
     // monthly = every run, yearly = December run), in the same journal so a
     // reversal mirrors it.
     const interest = await creditInterestForPayroll(
-      (run.employees || []).filter((l) => l.employeeId).map((l) => String(l.employeeId)),
+      (run.payType === "half" ? [] : run.employees || []).filter((l) => l.employeeId).map((l) => String(l.employeeId)),
       run.month || "",
       tenant,
       actorId,
@@ -433,7 +460,7 @@ const markAsPaid = async (id: string, filter: Record<string, unknown>, actorId: 
   // the Employee Detail page's Provident Fund tab actually reflects this
   // run, using the amounts already computed on the line (never a fresh
   // policy-rate calculation).
-  for (const line of run.employees || []) {
+  for (const line of run.payType === "half" ? [] : run.employees || []) {
     if (!line.employeeId) continue;
     await postContributionFromPayroll(
       String(line.employeeId),
@@ -474,6 +501,15 @@ const reverse = async (
 
   const tenant = { adminId: before.adminId ? String(before.adminId) : null, merchantId: before.merchantId ? String(before.merchantId) : null };
   const month = before.month || "";
+
+  // An advance already taken back can't be un-paid underneath that run.
+  if (before.payType === "half") {
+    for (const line of before.employees || []) {
+      if ((await outstandingAdvance(line.employeeId, tenant)) < (line.advanceGiven || 0) - 0.005) {
+        return { errorCode: "advance_recovered", result: null };
+      }
+    }
+  }
 
   // PF this run credited must still be in the accounts.
   const pfRows = await PFContributionModel.find({

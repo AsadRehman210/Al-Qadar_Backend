@@ -33,6 +33,11 @@ export interface payrollLineDto {
   lateDeduction?: number | null;
   uncollectedDeduction?: number | null;
   otherDeductions?: number | null;
+  advanceGiven?: number | null;
+  advanceRecovered?: number | null;
+  countedUntil?: Date | null;
+  carriedDeduction?: number | null;
+  carriedDays?: number | null;
   totalDeductions?: number | null;
   netPay?: number | null;
   employerCost?: number | null;
@@ -65,6 +70,8 @@ export interface payrollRunDto {
   runNumber?: string | null;
   month?: string | null;
   monthInProgress?: boolean;
+  payType?: string;
+  deductPast?: boolean;
   status?: string | null;
   employees?: payrollLineDto[];
   totalGross?: number | null;

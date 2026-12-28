@@ -73,7 +73,9 @@ const payrollLocked = async (employeeId: unknown, date: Date, scope: { adminId?:
       isDeleted: { $ne: true },
       month: toCalendarDate(date).toISOString().slice(0, 7),
       status: { $in: LOCKING_RUN_STATUSES },
-      "employees.employeeId": employeeId,
+      payType: { $ne: "half" },
+      // Days after an early payment are still open: next month charges them.
+      employees: { $elemMatch: { employeeId, $or: [{ countedUntil: null }, { countedUntil: { $gte: toCalendarDate(date) } }] } },
     } as any)
   );
 

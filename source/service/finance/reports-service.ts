@@ -288,7 +288,7 @@ const CASH_FLOW_CATEGORIES: { label: string; test: (source: string) => boolean }
 const categoryForCounterpart = (code: string, type: string): string => {
   if (code === "1100") return "Customer Collections";
   if (code === "2000") return "Supplier Payments";
-  if (["5000", "5100", "2150", "2160"].includes(code)) return "Payroll & Salaries";
+  if (["5000", "5100", "1210", "2150", "2160"].includes(code)) return "Payroll & Salaries";
   if (code === "1200") return "Employee Loans";
   if (code === "2100") return "Provident Fund";
   if (code === "1500" || code === "1510") return "Fixed Assets";

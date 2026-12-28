@@ -11,7 +11,7 @@ import { invalid } from "./input-guard";
  * unpaid, so it gets paid a second time. They only take entries from their
  * own module.
  */
-export const CONTROL_ACCOUNT_CODES = new Set(["1100", "1200", "1300", "1500", "1510", "2000", "2100"]);
+export const CONTROL_ACCOUNT_CODES = new Set(["1100", "1200", "1210", "1300", "1500", "1510", "2000", "2100"]);
 
 interface TenantLike {
   adminId?: string | mongoose.Types.ObjectId | null;

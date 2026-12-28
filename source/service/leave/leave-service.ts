@@ -265,7 +265,8 @@ const assertPayrollOpen = async (employeeId: unknown, fromDate: Date, toDate: Da
     isDeleted: { $ne: true },
     month: { $in: monthsBetween(fromDate, toDate) },
     status: { $in: ["Approved", "Processing", "Paid"] },
-    "employees.employeeId": employeeId,
+    payType: { $ne: "half" },
+    employees: { $elemMatch: { employeeId, $or: [{ countedUntil: null }, { countedUntil: { $gte: fromDate } }] } },
   } as any)
     .select("runNumber month status")
     .lean();

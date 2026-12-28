@@ -33,6 +33,10 @@ const errorMessageFor = (errorCode: string, negativeEmployees?: string[]): { mes
       };
     case "duplicate_run":
       return { message: Messages.MSG_PAYROLL_DUPLICATE_RUN, code: Enums.ErrorCode.failed };
+    case "half_month_over":
+      return { message: "Half salary can only be paid for the current month.", code: Enums.ErrorCode.failed };
+    case "advance_recovered":
+      return { message: "This advance was already taken back by a later salary. Reverse that payment first.", code: Enums.ErrorCode.failed };
     case "maker_checker":
       return { message: Messages.MSG_MAKER_CHECKER, code: Enums.ErrorCode.failed };
     case "invalid_status":

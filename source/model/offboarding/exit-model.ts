@@ -42,6 +42,7 @@ export interface ISettlement {
   loanUnrecovered?: number | null;
   grossSettlement?: number | null;
   netSettlement?: number | null;
+  advanceRecovered?: number | null;
   status?: string | null;
   processedOn?: Date | null;
 }
@@ -121,6 +122,7 @@ const settlementSchema = new Schema<ISettlement>(
     pfExitInterest: { type: Number, default: 0 },
     pfNoticeDeducted: { type: Number, default: 0 },
     loanRecovered: { type: Number, default: 0 },
+    advanceRecovered: { type: Number, default: 0 },
     loanUnrecovered: { type: Number, default: 0 },
     grossSettlement: { type: Number, default: 0 },
     netSettlement: { type: Number, default: 0 },

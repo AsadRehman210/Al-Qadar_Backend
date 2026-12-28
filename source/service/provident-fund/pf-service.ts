@@ -153,6 +153,7 @@ const postContribution = async (
     merchantId: scope.merchantId,
     isDeleted: { $ne: true },
     status: { $nin: ["Cancelled", "Reversed"] },
+    payType: { $ne: "half" },
     "employees.employeeId": data.employeeId,
   });
   if (coveredByPayroll) {

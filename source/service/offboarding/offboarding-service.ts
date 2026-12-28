@@ -12,6 +12,7 @@ import { getPolicyForMonth, loadPolicyPicker, countAbsence } from "../payroll/pa
 import { payInstallmentsOnExit, revertPayrollInstallments, splitInstallment, PaidInstallmentRef } from "../loan/loan-service";
 import type { PfExitPreview } from "../provident-fund/pf-service";
 import { postMultiLineJournal } from "../finance/journal-service";
+import { outstandingAdvance } from "../payroll/payroll-run-shared";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { lookupActorName } from "../../utility/helper/audit";
 import { exitDto } from "../../utility/dtos/offboarding/exit-dto";
@@ -319,6 +320,7 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
       merchantId: scope.merchantId,
       isDeleted: { $ne: true },
       status: { $nin: ["Cancelled", "Reversed"] },
+      payType: { $ne: "half" },
       "employees.employeeId": exit.employeeId,
     })
   );
@@ -372,6 +374,9 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
 
   const grossSettlement = r2(pendingSalaryAmount + leaveEncashmentAmount + pf.vestedPayout);
 
+  // A half salary not yet taken back comes out of the settlement first.
+  const advanceRecovered = Math.min(grossSettlement, await outstandingAdvance(exit.employeeId, scope));
+
   const loans = await LoanModel.find({ employeeId, ...inTenant(scope), status: "Ongoing" }).sort({ _id: 1 }).lean();
   const unpaid: PaidInstallmentRef[] = [];
   for (const loan of loans) {
@@ -384,7 +389,7 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
   let loanRecovered = 0;
   for (const inst of unpaid) {
     const amount = r2(inst.principal + inst.interest);
-    if (r2(loanRecovered + amount) > grossSettlement) break;
+    if (r2(loanRecovered + amount) > grossSettlement - advanceRecovered) break;
     loanRecovered = r2(loanRecovered + amount);
     installments.push(inst);
   }
@@ -410,7 +415,8 @@ const buildSettlement = async (exit: IExitModel, scope: TenantScope): Promise<Se
       pfNoticeDeducted,
       payrollAlreadyRun,
       grossSettlement,
-      netSettlement: r2(grossSettlement - loanRecovered),
+      advanceRecovered,
+      netSettlement: r2(grossSettlement - advanceRecovered - loanRecovered),
       status: "Preview",
       processedOn: null,
     },
@@ -511,6 +517,7 @@ const markSettlementProcessed = async (
         { code: "4300", credit: plan.pf.noticeDeducted },
         { code: "1200", credit: principal },
         { code: "4200", credit: interest },
+        { code: "1210", credit: s.advanceRecovered || 0 },
         { code: "1010", credit: s.netSettlement || 0 },
       ],
     });

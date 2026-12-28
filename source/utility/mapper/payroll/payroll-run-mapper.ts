@@ -49,6 +49,11 @@ const mapLine = (line: IPayrollLine): payrollLineDto => ({
   lateDeduction: line.lateDeduction ?? 0,
   uncollectedDeduction: line.uncollectedDeduction ?? 0,
   otherDeductions: line.otherDeductions ?? 0,
+  advanceGiven: line.advanceGiven ?? 0,
+  advanceRecovered: line.advanceRecovered ?? 0,
+  countedUntil: line.countedUntil || null,
+  carriedDeduction: line.carriedDeduction ?? 0,
+  carriedDays: line.carriedDays ?? 0,
   totalDeductions: line.totalDeductions ?? 0,
   netPay: line.netPay ?? 0,
   employerCost: employerCostOf(line),
@@ -69,6 +74,8 @@ const mapDbToDto = (dbModel: IPayrollRunModel): payrollRunDto => ({
   // The month isn't over yet: absences were counted only up to the day the
   // lines were computed — the rest of the month is assumed worked.
   monthInProgress: Boolean(dbModel.month) && String(dbModel.month) >= new Date().toISOString().slice(0, 7),
+  payType: dbModel.payType || "full",
+  deductPast: dbModel.deductPast !== false,
   status: dbModel.status || null,
   employees: (dbModel.employees || []).map(mapLine),
   totalGross: dbModel.totalGross ?? 0,

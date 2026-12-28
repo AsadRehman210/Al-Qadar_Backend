@@ -67,6 +67,16 @@ export interface IPayrollLine {
   lateDeduction?: number | null;
   /** Absence / late charges beyond what the pay could cover. */
   uncollectedDeduction?: number | null;
+  /** Half run: salary paid ahead. The later full run takes it back. */
+  advanceGiven?: number | null;
+  advanceRecovered?: number | null;
+  /** Set when attendance was counted only up to this day (month still
+   *  running); the days after it are charged in the next month's run. */
+  countedUntil?: Date | null;
+  /** Previous month's days after countedUntil, charged in this line
+   *  (already inside attendanceDeduction / lateDeduction). */
+  carriedDeduction?: number | null;
+  carriedDays?: number | null;
   loanInstallments?: IPayrollLoanInstallment[];
   otherDeductions?: number | null;
   totalDeductions?: number | null;
@@ -123,6 +133,11 @@ const payrollLineSchema = new Schema<IPayrollLine>(
     lateMinutes: { type: Number, default: 0 },
     lateDeduction: { type: Number, default: 0 },
     uncollectedDeduction: { type: Number, default: 0 },
+    advanceGiven: { type: Number, default: 0 },
+    advanceRecovered: { type: Number, default: 0 },
+    countedUntil: { type: Date, default: null },
+    carriedDeduction: { type: Number, default: 0 },
+    carriedDays: { type: Number, default: 0 },
     loanInstallments: {
       type: [new Schema({ loanId: { type: Schema.Types.ObjectId, ref: "Loan" }, installmentNo: Number, amount: Number }, { _id: false })],
       default: [],
@@ -141,6 +156,10 @@ export interface IPayrollRunModel extends Document {
   runNumber?: string | null;
   month?: string | null;
   status?: PayrollRunStatus | null;
+  /** "half" = salary advance for a month still running. */
+  payType?: "full" | "half" | null;
+  /** false = absences / late so far are forgiven. */
+  deductPast?: boolean | null;
   employees?: IPayrollLine[];
   totalGross?: number | null;
   totalDeductions?: number | null;
@@ -172,6 +191,8 @@ const payrollRunSchema: Schema<IPayrollRunModel> = new Schema(
       enum: ["Draft", "Pending Approval", "Approved", "Processing", "Paid", "Cancelled", "Reversed"],
       default: "Draft",
     },
+    payType: { type: String, enum: ["full", "half"], default: "full" },
+    deductPast: { type: Boolean, default: true },
     employees: { type: [payrollLineSchema], default: [] },
     totalGross: { type: Number, default: 0 },
     totalDeductions: { type: Number, default: 0 },

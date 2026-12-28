@@ -67,3 +67,64 @@ describe("payroll", () => {
     await assertBalanced(owner);
   });
 });
+
+describe("half salary paid ahead", () => {
+  let owner: Client;
+  let employeeId: string;
+  let halfRun: string;
+  const month = today().slice(0, 7);
+  const lastMonthDay = () => {
+    const d = new Date(`${month}-01T00:00:00Z`);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+  };
+
+  before(async () => {
+    owner = await newTenant({ cash: 100000, bank: 100000 });
+    const department = await owner.ok("POST", "/department", { name: "Operations", code: "OPS" });
+    const designation = await owner.ok("POST", "/designation", { title: "Clerk", departmentId: idOf(department) });
+    employeeId = idOf(
+      await owner.ok("POST", "/employee", {
+        first_name: "Early",
+        departmentId: idOf(department),
+        designationId: idOf(designation),
+        joining_date: `${Number(today().slice(0, 4)) - 1}-01-01`,
+      })
+    );
+    await owner.ok("POST", "/salary", { employeeId, basic_salary: 3000, effective_from: `${month}-01` });
+  });
+
+  const run = (body: Record<string, unknown>) => ({ month, employeeIds: [employeeId], ...body });
+  const pay = async (id: string) => {
+    for (const step of ["submit", "approve", "process"]) await owner.ok("PATCH", `/payroll-run/${id}/${step}`, {});
+    await owner.ok("PATCH", `/payroll-run/${id}/mark-paid`, { payEarly: true });
+  };
+
+  it("pays half with nothing deducted and books it as an advance", async () => {
+    const created = await owner.ok("POST", "/payroll-run", run({ payType: "half" }));
+    halfRun = idOf(created);
+    assert.equal(created.employees[0].netPay, 1500);
+    assert.equal(created.employees[0].totalDeductions, 0);
+    const blocked = await owner.send("POST", "/payroll-run", run({}));
+    assert.equal(blocked.success, false, "the advance must be paid or cancelled first");
+    await pay(halfRun);
+    assert.equal(await accountBalance(owner, "1210"), 1500);
+    await assertBalanced(owner);
+  });
+
+  it("pays only the rest later, without deducting the days still to come", async () => {
+    const created = await owner.ok("POST", "/payroll-run", run({ deductPast: false }));
+    const line = created.employees[0];
+    assert.equal(line.advanceRecovered, 1500);
+    assert.equal(line.attendanceDeduction, 0);
+    assert.equal(line.netPay, 1500);
+    if (today() < lastMonthDay()) assert.ok(line.countedUntil < today());
+    await pay(idOf(created));
+    assert.equal(await accountBalance(owner, "1210"), 0);
+    await assertBalanced(owner);
+  });
+
+  it("does not un-pay an advance already taken back", async () => {
+    const reply = await owner.send("PATCH", `/payroll-run/${halfRun}/reverse`, { reason: "Mistake" });
+    assert.equal(reply.success, false);
+  });
+});

@@ -144,7 +144,7 @@ const payrollReminder = async (scope: TenantScope, now: Date): Promise<AlertDraf
   const t = tenantMatch(scope);
   const employees = await EmployeeModel.countDocuments({ ...t, status: { $in: ["active", "probation"] } });
   if (!employees) return null;
-  const runs = await PayrollRunModel.find({ ...t, month, status: { $nin: ["Cancelled", "Reversed"] } }).select("status").lean();
+  const runs = await PayrollRunModel.find({ ...t, month, payType: { $ne: "half" }, status: { $nin: ["Cancelled", "Reversed"] } }).select("status").lean();
   if (runs.some((r) => r.status === "Paid")) return null;
   const line = runs.length
     ? `Payroll for ${month} is ${runs.map((r) => r.status).join(", ")} — not paid yet.`
