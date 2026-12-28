@@ -65,3 +65,20 @@ describe("attendance status is derived", () => {
     await owner.refused("POST", "/attendance-policy", { name: "Bad", implementedDate: today(), rules: { halfDayBelowHours: 2, absentBelowHours: 6 } }, /hour limits/);
   });
 });
+
+describe("days nothing was recorded for", () => {
+  it("are listed as absent, except marked days and today", async () => {
+    const owner = await newTenant();
+    const worker = await newEmployee(owner);
+    const weekly_schedule = DAYS.map((day) => ({ day, isWorking: true, start: "09:00", end: "17:00" }));
+    await owner.ok("PUT", `/employee/${worker}`, { weekly_schedule });
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const dayBefore = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    await owner.ok("POST", "/attendance", { employeeId: worker, date: yesterday, checkIn: "09:00", checkOut: "17:00" });
+    const days = await owner.ok("GET", `/attendance/unmarked/${worker}?year=${dayBefore.slice(0, 4)}`);
+    const weekAgo = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10);
+    assert.ok(days.filter((d: string) => d >= weekAgo).length >= 3, "the past week's working days");
+    assert.ok(!days.includes(yesterday));
+    assert.ok(!days.includes(today()));
+  });
+});

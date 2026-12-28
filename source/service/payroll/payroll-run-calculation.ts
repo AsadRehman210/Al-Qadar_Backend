@@ -101,7 +101,9 @@ export const countAbsence = async (
   from: Date,
   until: Date,
   scope: TenantScope,
-  policyOn: (day: Date) => PolicyDoc
+  policyOn: (day: Date) => PolicyDoc,
+  /** Collects the days counted absent only because nothing was recorded. */
+  unmarked?: string[]
 ): Promise<AbsenceCount> => {
   const out: AbsenceCount = { absentDays: 0, unpaidLeaveDays: 0, halfDays: 0, deductionFactor: 0 };
   if (from > until) return out;
@@ -115,6 +117,7 @@ export const countAbsence = async (
     const rec = byDay.get(dateKey(day));
     if (!rec) {
       if (!policy?.rules?.alwaysPresent) {
+        unmarked?.push(dateKey(day));
         out.absentDays += 1;
         out.deductionFactor += perDay;
       }
