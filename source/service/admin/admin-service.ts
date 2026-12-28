@@ -1,3 +1,4 @@
+import { logAccountEvent } from "../account/account-event-service";
 import { getTenantCurrency } from "../account/account-service";
 import { validCurrency } from "../../utility/helper/input-guard";
 import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
@@ -256,7 +257,7 @@ const update = async (id: string, data: UpdateAdminInput): Promise<AdminResult> 
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
 
-const setStatus = async (id: string, status: Enums.AccountStatus): Promise<AdminResult> => {
+const setStatus = async (id: string, status: Enums.AccountStatus, reason: string): Promise<AdminResult> => {
   const admin = await findAdmin(id);
   if (!admin) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -264,17 +265,21 @@ const setStatus = async (id: string, status: Enums.AccountStatus): Promise<Admin
   admin.status = status;
   admin.manuallyDeactivated = status !== Enums.AccountStatus.active;
   await admin.save();
+  await logAccountEvent(admin._id, status === Enums.AccountStatus.active ? "activated" : "deactivated", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
 
-const activateAdmin = (id: string): Promise<AdminResult> => setStatus(id, Enums.AccountStatus.active);
-const deactivateAdmin = (id: string): Promise<AdminResult> => setStatus(id, Enums.AccountStatus.inactive);
+const activateAdmin = (id: string, reason: string): Promise<AdminResult> =>
+  setStatus(id, Enums.AccountStatus.active, reason);
+
+const deactivateAdmin = (id: string, reason: string): Promise<AdminResult> =>
+  setStatus(id, Enums.AccountStatus.inactive, reason);
 
 // Only a Super Admin ever reaches this (enforced at the route level) — an
 // Admin locked out by 3 failed attempts has no self-service or peer-unlock
 // path, matching the requested hierarchy.
 type UnlockResult = { errorCode: Enums.ErrorCode; result: accountDto | null };
-const unlockAdmin = async (id: string): Promise<UnlockResult> => {
+const unlockAdmin = async (id: string, reason: string): Promise<UnlockResult> => {
   const admin = await findAdmin(id);
   if (!admin) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -285,13 +290,14 @@ const unlockAdmin = async (id: string): Promise<UnlockResult> => {
   admin.lock_until = null;
   admin.failed_attempts = 0;
   await admin.save();
+  await logAccountEvent(admin._id, "unlocked", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
 
 // Super Admin only (route-enforced). Clears the one-time opening-stock
 // import lock so the Admin can run the Excel import again. Does not touch
 // login lock_until — that is a separate unlock path.
-const unlockOpeningStockAdmin = async (id: string): Promise<UnlockResult> => {
+const unlockOpeningStockAdmin = async (id: string, reason: string): Promise<UnlockResult> => {
   const admin = await findAdmin(id);
   if (!admin) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -302,6 +308,7 @@ const unlockOpeningStockAdmin = async (id: string): Promise<UnlockResult> => {
   admin.openingStockImported = false;
   admin.openingStockImportedAt = null;
   await admin.save();
+  await logAccountEvent(admin._id, "stock_unlocked", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(admin) };
 };
 
@@ -368,6 +375,7 @@ const recordPayment = async (
   // Super Admin deactivated on purpose (that needs an explicit activate).
   if (admin.status !== Enums.AccountStatus.active && !admin.manuallyDeactivated) {
     admin.status = Enums.AccountStatus.active;
+    await logAccountEvent(admin._id, "activated", { system: true });
   }
   await admin.save();
 

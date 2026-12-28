@@ -108,6 +108,7 @@ export const Messages = {
     MSG_ADMIN_NOT_EXIST:"Admin does not exist.",
     MSG_MERCHANT_NOT_EXIST:"Merchant does not exist.",
     MSG_ACCOUNT_NOT_LOCKED:"This account is not locked.",
+    MSG_REASON_REQUIRED:"Please give a reason (3 to 300 characters).",
     MSG_ACCOUNT_UNLOCKED:"Account unlocked successfully.",
     MSG_OTP_INVALID_OR_EXPIRED:"Invalid or expired OTP.",
     MSG_OTP_SENT:"An OTP has been sent to your email.",

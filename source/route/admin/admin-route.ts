@@ -15,6 +15,7 @@ import {
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { logoUpload } from "../../../middleware/multer";
+import { accountHistory } from "../../controller/account/account-history";
 import { AccountRole } from "../../utility/helper/constants/enum";
 
 const adminRoute = Router();
@@ -26,6 +27,7 @@ adminRoute.get("/", verifyToken, requireRole(AccountRole.super_admin), getAllAdm
 adminRoute.get("/summary", verifyToken, requireRole(AccountRole.super_admin), getAdminSummary);
 adminRoute.get("/:id", verifyToken, requireRole(AccountRole.super_admin), getAdmin);
 adminRoute.put("/:id", verifyToken, requireRole(AccountRole.super_admin), logoUpload, updateAdmin);
+adminRoute.get("/:id/history", verifyToken, requireRole(AccountRole.super_admin), accountHistory("admin"));
 adminRoute.patch("/:id/activate", verifyToken, requireRole(AccountRole.super_admin), activate);
 adminRoute.patch("/:id/deactivate", verifyToken, requireRole(AccountRole.super_admin), deactivate);
 adminRoute.patch("/:id/unlock", verifyToken, requireRole(AccountRole.super_admin), unlock);

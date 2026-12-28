@@ -17,6 +17,7 @@ import {
 import { verifyToken } from "../../../middleware/auth";
 import { requireRole } from "../../../middleware/role";
 import { logoUpload } from "../../../middleware/multer";
+import { accountHistory } from "../../controller/account/account-history";
 import { AccountRole } from "../../utility/helper/constants/enum";
 
 const merchantRoute = Router();
@@ -41,6 +42,7 @@ merchantRoute.put("/:id", verifyToken, requireRole(AccountRole.super_admin, Acco
 // an Admin does not get to re-parent or (de)activate a Merchant, even its own.
 merchantRoute.patch("/:id/link-admin", verifyToken, requireRole(AccountRole.super_admin), linkAdmin);
 merchantRoute.patch("/:id/unlink-admin", verifyToken, requireRole(AccountRole.super_admin), unlinkAdmin);
+merchantRoute.get("/:id/history", verifyToken, requireRole(AccountRole.super_admin, AccountRole.admin), accountHistory("merchant"));
 merchantRoute.patch("/:id/activate", verifyToken, requireRole(AccountRole.super_admin), activate);
 merchantRoute.patch("/:id/deactivate", verifyToken, requireRole(AccountRole.super_admin), deactivate);
 

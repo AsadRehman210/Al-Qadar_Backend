@@ -1,3 +1,4 @@
+import { reasonOf } from "../account/account-history";
 import mongoose from "mongoose";
 import { AccountModel } from "../../model/account/account-model";
 import { Request, Response } from "express";
@@ -131,7 +132,9 @@ const updateAdmin = async (req: Request, res: Response): Promise<Response> => {
 
 const activate = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const result = await activateAdmin(req.params.id);
+    const reason = reasonOf(req);
+    if (!reason) return res.json(error(Messages.MSG_REASON_REQUIRED, Enums.ErrorCode.failed));
+    const result = await activateAdmin(req.params.id, reason);
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
@@ -143,7 +146,9 @@ const activate = async (req: Request, res: Response): Promise<Response> => {
 
 const deactivate = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const result = await deactivateAdmin(req.params.id);
+    const reason = reasonOf(req);
+    if (!reason) return res.json(error(Messages.MSG_REASON_REQUIRED, Enums.ErrorCode.failed));
+    const result = await deactivateAdmin(req.params.id, reason);
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
@@ -155,7 +160,9 @@ const deactivate = async (req: Request, res: Response): Promise<Response> => {
 
 const unlock = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const result = await unlockAdmin(req.params.id);
+    const reason = reasonOf(req);
+    if (!reason) return res.json(error(Messages.MSG_REASON_REQUIRED, Enums.ErrorCode.failed));
+    const result = await unlockAdmin(req.params.id, reason);
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }
@@ -170,7 +177,9 @@ const unlock = async (req: Request, res: Response): Promise<Response> => {
 
 const unlockOpeningStock = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const result = await unlockOpeningStockAdmin(req.params.id);
+    const reason = reasonOf(req);
+    if (!reason) return res.json(error(Messages.MSG_REASON_REQUIRED, Enums.ErrorCode.failed));
+    const result = await unlockOpeningStockAdmin(req.params.id, reason);
     if (result.errorCode === Enums.ErrorCode.not_exist) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }

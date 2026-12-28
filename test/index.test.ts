@@ -23,3 +23,4 @@ import "./attendance-requests";
 import "./attendance-review";
 import "./attendance-import";
 import "./attendance-devices";
+import "./account-history";

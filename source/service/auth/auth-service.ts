@@ -1,3 +1,4 @@
+import { logAccountEvent } from "../account/account-event-service";
 import { log } from "../../utility/helper/logger";
 import { ensurePlatformBooks } from "../finance/chart-of-account-service";
 import crypto from "crypto";
@@ -149,6 +150,7 @@ const login = async (
     if (attempts >= MAX_FAILED_ATTEMPTS) {
       account.failed_attempts = 0;
       account.lock_until = new Date(Date.now() + LOCK_DURATION_MS);
+      await logAccountEvent(account._id, "locked", { system: true, lockedUntil: account.lock_until });
     } else {
       account.failed_attempts = attempts;
     }

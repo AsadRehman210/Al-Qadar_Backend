@@ -1,3 +1,4 @@
+import { logAccountEvent } from "../account/account-event-service";
 import { getTenantCurrency } from "../account/account-service";
 import { validCurrency } from "../../utility/helper/input-guard";
 import { ensureDefaultBankAccounts } from "../finance/bank-account-service";
@@ -325,7 +326,7 @@ const unlinkFromAdmin = async (merchantId: string): Promise<MerchantResult> => {
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
 
-const setStatus = async (merchantId: string, status: Enums.AccountStatus): Promise<MerchantResult> => {
+const setStatus = async (merchantId: string, status: Enums.AccountStatus, reason: string): Promise<MerchantResult> => {
   const merchant = await findMerchant(merchantId);
   if (!merchant) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -337,21 +338,22 @@ const setStatus = async (merchantId: string, status: Enums.AccountStatus): Promi
   merchant.status = status;
   merchant.manuallyDeactivated = status !== Enums.AccountStatus.active;
   await merchant.save();
+  await logAccountEvent(merchant._id, status === Enums.AccountStatus.active ? "activated" : "deactivated", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
 
-const activateMerchant = (merchantId: string): Promise<MerchantResult> =>
-  setStatus(merchantId, Enums.AccountStatus.active);
+const activateMerchant = (merchantId: string, reason: string): Promise<MerchantResult> =>
+  setStatus(merchantId, Enums.AccountStatus.active, reason);
 
-const deactivateMerchant = (merchantId: string): Promise<MerchantResult> =>
-  setStatus(merchantId, Enums.AccountStatus.inactive);
+const deactivateMerchant = (merchantId: string, reason: string): Promise<MerchantResult> =>
+  setStatus(merchantId, Enums.AccountStatus.inactive, reason);
 
 // A Merchant with no parent Admin (adminId null, a direct Super Admin
 // merchant) can only ever be unlocked by the Super Admin. A Merchant that
 // does have a parent Admin can be unlocked by that Admin OR the Super Admin —
 // the same ownership check as update/recordPayment, just phrased as "not
 // this Admin's merchant" instead of the inverse.
-const unlockMerchant = async (merchantId: string, unlocker: Creator): Promise<MerchantResult> => {
+const unlockMerchant = async (merchantId: string, unlocker: Creator, reason: string): Promise<MerchantResult> => {
   const merchant = await findMerchant(merchantId);
   if (!merchant) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -371,13 +373,14 @@ const unlockMerchant = async (merchantId: string, unlocker: Creator): Promise<Me
   merchant.lock_until = null;
   merchant.failed_attempts = 0;
   await merchant.save();
+  await logAccountEvent(merchant._id, "unlocked", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
 
 // Same parent hierarchy as login unlock: Super Admin always; a Merchant's
 // own Admin only. The Merchant cannot unlock itself. Independent of
 // lock_until — this only clears the one-time opening-stock import flag.
-const unlockOpeningStockMerchant = async (merchantId: string, unlocker: Creator): Promise<MerchantResult> => {
+const unlockOpeningStockMerchant = async (merchantId: string, unlocker: Creator, reason: string): Promise<MerchantResult> => {
   const merchant = await findMerchant(merchantId);
   if (!merchant) {
     return { errorCode: Enums.ErrorCode.not_exist, result: null };
@@ -397,6 +400,7 @@ const unlockOpeningStockMerchant = async (merchantId: string, unlocker: Creator)
   merchant.openingStockImported = false;
   merchant.openingStockImportedAt = null;
   await merchant.save();
+  await logAccountEvent(merchant._id, "stock_unlocked", { reason });
   return { errorCode: Enums.ErrorCode.success, result: mapDbToDto(merchant) };
 };
 
@@ -545,6 +549,7 @@ const recordPayment = async (
   // Super Admin deactivated on purpose (that needs an explicit activate).
   if (merchant.status !== Enums.AccountStatus.active && !merchant.manuallyDeactivated) {
     merchant.status = Enums.AccountStatus.active;
+    await logAccountEvent(merchant._id, "activated", { system: true });
   }
   await merchant.save();
 

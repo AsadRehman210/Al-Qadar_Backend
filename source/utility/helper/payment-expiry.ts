@@ -1,3 +1,4 @@
+import { logAccountEvent } from "../../service/account/account-event-service";
 import { AccountModel, IAccountModel } from "../../model/account/account-model";
 import { AccountRole, AccountStatus } from "./constants/enum";
 
@@ -35,6 +36,10 @@ export const syncExpiredStatus = async (account: IAccountModel): Promise<boolean
   if (isPaymentExpired(account) && account.status === AccountStatus.active) {
     account.status = AccountStatus.inactive;
     await account.save();
+    await logAccountEvent(account._id, "expired", {
+      system: true,
+      at: account.portalExpiryDate ? new Date(endOfDayUTC(account.portalExpiryDate)) : new Date(),
+    });
     return true;
   }
   return false;

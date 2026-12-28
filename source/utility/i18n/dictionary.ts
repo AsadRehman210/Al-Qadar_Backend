@@ -551,6 +551,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["Admin does not exist.", "ایڈمن موجود نہیں۔", "المسؤول غير موجود."],
   ["Merchant does not exist.", "مرچنٹ موجود نہیں۔", "التاجر غير موجود."],
   ["This account is not locked.", "یہ اکاؤنٹ مقفل نہیں۔", "هذا الحساب غير مقفل."],
+  ["Please give a reason (3 to 300 characters).", "براہ کرم وجہ لکھیں (3 سے 300 حروف)۔", "يرجى ذكر السبب (من 3 إلى 300 حرف)."],
   ["Account unlocked successfully.", "اکاؤنٹ کامیابی سے کھل گیا۔", "تم فتح الحساب بنجاح."],
   ["Invalid or expired OTP.", "OTP غلط ہے یا میعاد ختم۔", "رمز التحقق غير صالح أو منتهٍ."],
   ["An OTP has been sent to your email.", "OTP آپ کی ای میل پر بھیج دیا گیا۔", "أُرسل رمز التحقق إلى بريدك."],

@@ -1,3 +1,4 @@
+import { logAccountEvent } from "../account/account-event-service";
 import { transactional } from "../../utility/helper/transaction";
 import { AccountModel } from "../../model/account/account-model";
 import { ProductModel } from "../../model/inventory/product-model";
@@ -538,6 +539,7 @@ const importRows = async (
   account.openingStockImported = true;
   account.openingStockImportedAt = importedAt;
   await account.save();
+  await logAccountEvent(account._id, "stock_imported", { at: importedAt });
 
   return {
     errorCode: "success",
