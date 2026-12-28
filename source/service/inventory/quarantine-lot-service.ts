@@ -1,3 +1,7 @@
+import { createJournalEntry } from "../finance/journal-service";
+import { ensureCostOfGoodsSold, ensureInventoryLossExpense } from "../../utility/helper/finance-accounts";
+import { toDateOnly } from "../../utility/helper/date-only";
+import { transactional } from "../../utility/helper/transaction";
 import { getTenantCurrency } from "../account/account-service";
 import { nextCode } from "../../utility/helper/sequence";
 import { QuarantineLotModel } from "../../model/inventory/quarantine-lot-model";
@@ -226,8 +230,32 @@ const dispose = async (
     { returnDocument: "after" }
   );
   if (!lot) return { errorCode: "insufficient", result: null };
+  // The cost went to cost of goods sold when the goods were sold, and a
+  // quarantined return leaves it there. Thrown away, it is a loss.
+  const value = Math.round(left * (Number(lot.costPrice) || 0) * 100) / 100;
+  if (value > 0) {
+    const scope: TenantScope = {
+      adminId: lot.adminId ? String(lot.adminId) : null,
+      merchantId: lot.merchantId ? String(lot.merchantId) : null,
+    };
+    const loss = await ensureInventoryLossExpense(scope, actor);
+    const cogs = await ensureCostOfGoodsSold(scope, actor);
+    await createJournalEntry({
+      tenant: scope,
+      createdBy: actor,
+      date: toDateOnly(new Date()),
+      memo: `Not-for-sale ${lot.lotNumber} — disposed`,
+      lines: [
+        { accountId: String(loss._id), debit: value, credit: 0 },
+        { accountId: String(cogs._id), debit: 0, credit: value },
+      ],
+    });
+  }
   await populateAll(lot);
   return { errorCode: "success", result: mapDbToDto(lot) };
 };
 
-export { addLots, getAll, get, consume, restore, dispose };
+// The write-off and its journal commit together or not at all.
+const disposeTx = transactional(dispose);
+
+export { addLots, getAll, get, consume, restore, disposeTx as dispose };

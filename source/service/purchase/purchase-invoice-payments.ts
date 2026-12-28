@@ -7,7 +7,7 @@ import { mapDbToDto } from "../../utility/mapper/purchase/purchase-invoice-mappe
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsPayable } from "../../utility/helper/finance-accounts";
 import { toDateOnly } from "../../utility/helper/date-only";
-import { PurchaseInvoiceResult,getDebitedAmounts,populateAll } from "./purchase-invoice-shared";
+import { PurchaseInvoiceResult,getDebitedAmounts,populateAll,storeReturnStatus } from "./purchase-invoice-shared";
 
 const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
   // A named bank account pays from its own ledger account instead of 1010.
@@ -146,6 +146,7 @@ export const addRefund = async (
   ];
 
   await invoice.save();
+  await storeReturnStatus(id);
   await populateAll(invoice);
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };

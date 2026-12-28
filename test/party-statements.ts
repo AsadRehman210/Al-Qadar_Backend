@@ -57,4 +57,15 @@ describe("customer and supplier statements", () => {
     assert.equal((await owner.ok("GET", `${base}/debit-credit-balance`)).totalPaid, 120);
     await owner.refused("DELETE", base, undefined, /asset purchases/);
   });
+
+  it("shows an asset's input VAT under its own supplier only", async () => {
+    const make = (name: string, phone: string) => owner.ok("POST", "/purchase/supplier", { name, phone, address: "Road 5" });
+    const [mine, other] = [idOf(await make("Taxed vendor", "+923399999994")), idOf(await make("Other vendor", "+923399999995"))];
+    const categoryId = idOf(await owner.ok("POST", "/asset-category", { code: "TX", name: "Taxed assets" }));
+    const purchase = await owner.ok("POST", "/asset-purchase", { supplierId: mine, date: today(), taxPercent: 15, lines: [{ name: "Scanner", categoryId, qty: 1, price: 200 }] });
+    await owner.ok("POST", `/asset-purchase/${idOf(purchase)}/post`);
+    const report = (supplierId: string) => owner.send("GET", `/purchase/purchase-invoice/recoverable-tax-report?supplierId=${supplierId}`);
+    assert.equal((await report(mine)).result.totalTaxAmount, 30);
+    assert.equal((await report(other)).result?.totalTaxAmount || 0, 0);
+  });
 });

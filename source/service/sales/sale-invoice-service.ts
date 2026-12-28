@@ -235,9 +235,27 @@ const findStockShortages = async (
   const variants = await VariantModel.find({ _id: { $in: variantIds } }).select("variantName sku").lean();
   const variantById = new Map(variants.map((v) => [String(v._id), v]));
 
+  // Expired stock stays on the shelf until it is written off or returned, but
+  // none of it can be sold — with or without a batch picked on the line.
+  const today = toDateOnly(new Date());
+  const expiredBatches = await StockBatchModel.find({
+    adminId: scope.adminId,
+    merchantId: scope.merchantId,
+    warehouseId,
+    variantId: { $in: variantIds },
+    remainingQty: { $gt: 0 },
+    expiryDate: { $ne: null, $lt: today },
+  } as any).lean();
+  const expiredFree = await getAvailableByBatch(scope, expiredBatches, excludeInvoiceId);
+  const expiredByVariant = new Map<string, number>();
+  for (const b of expiredBatches) {
+    const key = String(b.variantId);
+    expiredByVariant.set(key, (expiredByVariant.get(key) || 0) + (expiredFree.get(String(b._id)) || 0));
+  }
+
   const shortages: StockShortage[] = [];
   for (const [variantId, requested] of requestedByVariant) {
-    const available = availableMap.get(variantId) || 0;
+    const available = Math.max(0, Math.round(((availableMap.get(variantId) || 0) - (expiredByVariant.get(variantId) || 0)) * 1000) / 1000);
     if (requested > available) {
       const variant = variantById.get(variantId);
       shortages.push({
@@ -269,7 +287,9 @@ const findStockShortages = async (
       // Missing / wrong-warehouse batch is the same as 0 left — otherwise a
       // stale or mistyped batchId would skip the check and oversell.
       const sameWarehouse = batch && String(batch.warehouseId) === String(warehouseId);
-      const available = batch && sameWarehouse ? batchAvailable.get(batchId) || 0 : 0;
+      // A batch can expire between the invoice and its delivery.
+      const expired = Boolean(batch?.expiryDate && new Date(batch.expiryDate) < today);
+      const available = batch && sameWarehouse && !expired ? batchAvailable.get(batchId) || 0 : 0;
       if (requested > available) {
         const variantId = batch?.variantId ? String(batch.variantId) : "";
         const variant = variantById.get(variantId);

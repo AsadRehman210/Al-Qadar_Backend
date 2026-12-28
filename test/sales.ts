@@ -80,3 +80,20 @@ describe("sales", () => {
     await assertBalanced(owner);
   });
 });
+
+describe("expired stock", () => {
+  it("can't be sold, even when the line picks no batch", async () => {
+    const owner = await newTenant();
+    const shop = await newShop(owner);
+    const past = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+    const line = (qty: number, expiryDate?: string) => ({ products: [{ variantId: shop.variantId, qty, price: 40, ...(expiryDate ? { expiryDate } : {}) }] });
+    await purchase(owner, shop, 5, 40, line(5, past));
+    await owner.refused("POST", "/sales/sale-invoice", saleBody(shop, 1), /stock|available/i);
+
+    await purchase(owner, shop, 3);
+    await owner.refused("POST", "/sales/sale-invoice", saleBody(shop, 4), /stock|available/i);
+    const invoice = await owner.ok("POST", "/sales/sale-invoice", saleBody(shop, 3));
+    await owner.ok("PATCH", `/sales/sale-invoice/${idOf(invoice)}/delivery-status`, { status: "Delivered" });
+    assert.equal((await stockOf(owner, shop)).onHand, 5);
+  });
+});

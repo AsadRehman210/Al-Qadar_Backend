@@ -103,7 +103,8 @@ export const getRecoverableTaxReport = async (
   ];
 
   // Input VAT on business expenses and asset purchases goes to the same VAT
-  // Receivable account, so it belongs here too. Neither has a supplier filter.
+  // Receivable account, so it belongs here too. An expense has no supplier, so
+  // one supplier's view leaves expenses out; asset purchases have one.
   if (!options.supplierId) {
     const expenseQuery: Record<string, unknown> = {
       ...filter,
@@ -125,10 +126,13 @@ export const getRecoverableTaxReport = async (
         source: "expense",
       } as purchaseInvoiceDto);
     }
+  }
 
+  {
     const assetSearch = await buildRefSearch(options.search, ["purchaseNumber"], filter, supplierRef);
     const assets = await AssetPurchaseModel.find({
       ...filter,
+      ...supplierFilter,
       ...assetSearch,
       posted: true,
       taxRecoverable: { $ne: false },

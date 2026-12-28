@@ -2,7 +2,7 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
 export type DeliveryStatus = "Pending" | "InTransit" | "Delivered" | "Cancelled";
-export type SalePaymentStatus = "Pending" | "Partial" | "Paid";
+export type SalePaymentStatus = "Pending" | "Partial" | "Paid" | "Returned";
 
 export interface ISaleLine {
   variantId: mongoose.Types.ObjectId;
@@ -129,7 +129,7 @@ const saleInvoiceSchema: Schema<ISaleInvoiceModel> = new Schema(
     // re-derived from deliveryStatus alone, since status can be edited back
     // and forth.
     stockApplied: { type: Boolean, default: false },
-    paymentStatus: { type: String, enum: ["Pending", "Partial", "Paid"], default: "Pending" },
+    paymentStatus: { type: String, enum: ["Pending", "Partial", "Paid", "Returned"], default: "Pending" },
     paymentHistory: { type: [paymentEntrySchema], default: [] },
     refundHistory: { type: [paymentEntrySchema], default: [] },
     notes: { type: String, default: null },

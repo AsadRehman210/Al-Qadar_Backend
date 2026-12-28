@@ -1,3 +1,4 @@
+import { SaleInvoiceModel } from "../../model/sales/sale-invoice-model";
 import { CreditNoteModel } from "../../model/sales/credit-note-model";
 import { saleInvoiceDto } from "../../utility/dtos/sales/sale-invoice-dto";
 
@@ -40,6 +41,18 @@ export const getCreditedAmounts = async (invoiceIds: string[], asOf: Date | null
 // float imprecision.
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+// The list filters read the stored status, so it has to follow returns and refunds.
+export const storeReturnStatus = async (invoiceId: string): Promise<void> => {
+  const invoice = await SaleInvoiceModel.findById(invoiceId).lean();
+  if (!invoice) return;
+  const credited = (await getCreditedAmounts([invoiceId])).get(invoiceId) || 0;
+  const { paymentStatus } = applyReturnFigures(
+    { paymentHistory: invoice.paymentHistory, refundHistory: invoice.refundHistory, total: invoice.total, deliveryStatus: invoice.deliveryStatus } as any,
+    credited
+  );
+  await SaleInvoiceModel.updateOne({ _id: invoiceId }, { $set: { paymentStatus } });
+};
+
 export const applyReturnFigures = (dto: saleInvoiceDto, creditedAmount: number): saleInvoiceDto => {
   const paidAmount = (dto.paymentHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
   const refundedAmount = (dto.refundHistory || []).reduce((sum, p) => sum + (p.amount || 0), 0);
@@ -60,6 +73,8 @@ export const applyReturnFigures = (dto: saleInvoiceDto, creditedAmount: number):
   if (paidAmount === 0) dto.paymentStatus = "Pending";
   else if (dto.balanceDue > 0 || dto.refundDue > 0) dto.paymentStatus = "Partial";
   else dto.paymentStatus = "Paid";
+  // Everything billed came back and no money is owed either way.
+  if (creditedAmount > 0 && netTotal <= 0.005 && dto.balanceDue === 0 && dto.refundDue === 0) dto.paymentStatus = "Returned";
   return dto;
 };
 

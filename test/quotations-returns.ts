@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { Client, idOf, newTenant, today } from "./helpers/api";
+import { Client, idOf, newTenant, today, rowsOf } from "./helpers/api";
 import { accountBalance, assertBalanced, newShop, purchase, sale, Shop, stockOf } from "./helpers/books";
 
 describe("quotations", () => {
@@ -88,5 +88,34 @@ describe("credit and debit notes", () => {
     assert.equal((await stockOf(owner, shop)).onHand, 5);
     assert.equal(await accountBalance(owner, "2000"), -368); // 460 owed less 80 + VAT returned
     await assertBalanced(owner);
+  });
+});
+
+describe("fully returned bills and discarded returns", () => {
+  it("shows Returned, and books a disposed lot as a loss", async () => {
+    const owner = await newTenant();
+    const shop = await newShop(owner);
+    const invoiceId = idOf(await purchase(owner, shop, 10));
+    const saleId = idOf(await sale(owner, shop, 4));
+    await owner.ok("PATCH", `/sales/sale-invoice/${saleId}/delivery-status`, { status: "Delivered" });
+    const apply = async (path: string, note: unknown) => {
+      const id = idOf(await owner.ok("POST", path, note));
+      for (const status of ["Approved", "Applied"]) await owner.ok("PATCH", `${path}/${id}/status`, { status });
+    };
+
+    await apply("/sales/credit-note", { customerId: shop.customerId, originalInvoiceId: saleId, warehouseId: shop.warehouseId, date: today(), reason: "Expired", taxPercent: 15, products: [{ variantId: shop.variantId, qty: 4, price: 100 }] });
+    assert.equal((await owner.ok("GET", `/sales/sale-invoice/${saleId}`)).paymentStatus, "Returned");
+    assert.equal(rowsOf(await owner.ok("GET", "/sales/sale-invoice?paymentStatus=Returned")).length, 1);
+
+    const lot = rowsOf(await owner.ok("GET", "/inventory/quarantine-lot"))[0];
+    const [cogs, loss] = [await accountBalance(owner, "5300"), await accountBalance(owner, "5310")];
+    await owner.ok("POST", `/inventory/quarantine-lot/${idOf(lot)}/dispose`, { reason: "Unusable" });
+    assert.equal(await accountBalance(owner, "5310"), loss + 160);
+    assert.equal(await accountBalance(owner, "5300"), cogs - 160);
+    await assertBalanced(owner);
+
+    await apply("/purchase/debit-note", { supplierId: shop.supplierId, originalInvoiceId: invoiceId, warehouseId: shop.warehouseId, date: today(), reason: "Wrong entry", taxPercent: 15, products: [{ variantId: shop.variantId, qty: 10, price: 40 }] });
+    assert.equal((await owner.ok("GET", `/purchase/purchase-invoice/${invoiceId}`)).paymentStatus, "Returned");
+    assert.equal(rowsOf(await owner.ok("GET", "/purchase/purchase-invoice?paymentStatus=Returned")).length, 1);
   });
 });

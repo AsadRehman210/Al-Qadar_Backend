@@ -7,7 +7,7 @@ import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { createJournalEntry } from "../finance/journal-service";
 import { ensureAccountsReceivable } from "../../utility/helper/finance-accounts";
 import { toDateOnly } from "../../utility/helper/date-only";
-import { SaleInvoiceResult,getCreditedAmounts,populateAll } from "./sale-invoice-shared";
+import { SaleInvoiceResult,getCreditedAmounts,populateAll,storeReturnStatus } from "./sale-invoice-shared";
 
 const getCashOrBankAccount = async (scope: TenantScope, method: string | undefined, bankAccountId?: string | null) => {
   // A named bank account posts to its own ledger account — previously every
@@ -147,6 +147,7 @@ export const addRefund = async (
   ];
 
   await invoice.save();
+  await storeReturnStatus(id);
   await populateAll(invoice);
   return { errorCode: "success", result: mapDbToDto(invoice) };
 };

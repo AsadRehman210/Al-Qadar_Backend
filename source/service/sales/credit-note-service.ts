@@ -1,3 +1,4 @@
+import { storeReturnStatus } from "../sales/sale-invoice-shared";
 import { blockedByMakerChecker } from "../account/account-service";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
@@ -561,6 +562,7 @@ const updateStatus = async (
 
   cn.status = status as any;
   await cn.save();
+  if (status === "Applied" && cn.originalInvoiceId) await storeReturnStatus(String(cn.originalInvoiceId));
   await populateAll(cn);
   return { errorCode: "success", result: mapDbToDto(cn) };
 };

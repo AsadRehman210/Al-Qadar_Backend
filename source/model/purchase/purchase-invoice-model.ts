@@ -2,7 +2,7 @@ import mongoose, { Document, Schema, Model, model } from "mongoose";
 import { auditPlugin } from "../../utility/helper/audit";
 
 export type PurchaseStatus = "Draft" | "Ordered" | "Transit" | "Received" | "Cancelled";
-export type PurchasePaymentStatus = "Pending" | "Partial" | "Cleared";
+export type PurchasePaymentStatus = "Pending" | "Partial" | "Cleared" | "Returned";
 
 export interface IPurchaseLine {
   variantId: mongoose.Types.ObjectId;
@@ -123,7 +123,7 @@ const purchaseInvoiceSchema: Schema<IPurchaseInvoiceModel> = new Schema(
     status: { type: String, enum: ["Draft", "Ordered", "Transit", "Received", "Cancelled"], default: "Draft" },
     // Guards the receive-stock effect so it only ever fires once.
     stockApplied: { type: Boolean, default: false },
-    paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared"], default: "Pending" },
+    paymentStatus: { type: String, enum: ["Pending", "Partial", "Cleared", "Returned"], default: "Pending" },
     paymentHistory: { type: [paymentEntrySchema], default: [] },
     refundHistory: { type: [paymentEntrySchema], default: [] },
     notes: { type: String, default: null },
