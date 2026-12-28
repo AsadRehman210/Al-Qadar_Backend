@@ -1,3 +1,5 @@
+import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
+import { assetPaidTotal, assetPurchaseHistory, assetPurchaseOwedBySupplier } from "../asset/asset-purchase-payable";
 import { transactional } from "../../utility/helper/transaction";
 import { positiveMoney, nonNegativeMoney, validEmail, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
@@ -168,12 +170,13 @@ const getAll = async (
     invoicesBySupplier.get(key)!.push(inv);
   }
   const debitedByInvoice = await loadAppliedDebits(invoices);
+  const assetOwed = await assetPurchaseOwedBySupplier(supplierIds.map(String));
 
   const result = data.map((s) => {
     const supplierInvoices = invoicesBySupplier.get(String(s._id)) || [];
     return mapDbToDto(
       s,
-      balanceFor(s.openingBalance || 0, supplierInvoices, debitedByInvoice, s.openingPaymentHistory),
+      balanceFor(s.openingBalance || 0, supplierInvoices, debitedByInvoice, s.openingPaymentHistory) + (assetOwed.get(String(s._id)) || 0),
       supplierInvoices.length > 0
     );
   });
@@ -188,7 +191,8 @@ const get = async (id: string, filter: Record<string, unknown>): Promise<supplie
   const debitedByInvoice = await loadAppliedDebits(invoices);
   return mapDbToDto(
     data,
-    balanceFor(data.openingBalance || 0, invoices, debitedByInvoice, data.openingPaymentHistory),
+    balanceFor(data.openingBalance || 0, invoices, debitedByInvoice, data.openingPaymentHistory) +
+      ((await assetPurchaseOwedBySupplier([id])).get(id) || 0),
     invoices.length > 0
   );
 };
@@ -263,7 +267,20 @@ const getPayments = async (
   const fromDate = options.fromDate ? new Date(options.fromDate) : null;
   const toDate = options.toDate ? new Date(options.toDate) : null;
 
+  const needle = (options.invoiceNumber || "").trim().toLowerCase();
+  const assetPayments = (await assetPurchaseHistory([supplierId]))
+    .filter((p) => !needle || p.label.toLowerCase().includes(needle))
+    .flatMap((p) =>
+      p.payments.map((pay) => ({
+        ...pay,
+        invoiceId: p.id as string | null,
+        invoiceNumber: p.label,
+        source: "asset" as const,
+      }))
+    );
+
   let allPayments = [
+    ...assetPayments,
     ...invoices.flatMap((inv) =>
       (inv.paymentHistory || []).map((p) => ({
         invoiceId: String(inv._id),
@@ -407,6 +424,19 @@ const getLedger = async (
     }))
   );
 
+  // Assets bought from this supplier on credit are part of what is owed.
+  const assetEntries = (await assetPurchaseHistory([supplierId])).flatMap((p) => [
+    { id: `asset-${p.id}`, date: p.date, type: "Invoice" as const, reference: p.label, debit: p.total, credit: 0 },
+    ...p.payments.map((pay, idx) => ({
+      id: `asset-pay-${p.id}-${idx}`,
+      date: pay.date,
+      type: "Payment" as const,
+      reference: pay.reference || p.label,
+      debit: 0,
+      credit: pay.amount,
+    })),
+  ]);
+
   const openingBalance = Number(supplier.openingBalance) || 0;
   let runningBalance = openingBalance;
   const entries: LedgerEntry[] = [
@@ -415,6 +445,7 @@ const getLedger = async (
     ...openingPaymentEntries,
     ...debitNoteEntries,
     ...refundEntries,
+    ...assetEntries,
   ]
     .sort(compareLedgerEntries)
     .map((e) => {
@@ -435,7 +466,10 @@ const getBalance = async (supplierId: string, filter: Record<string, unknown>): 
   if (!supplier) return null;
   const invoices = await PurchaseInvoiceModel.find({ supplierId }).select("total paymentHistory refundHistory stockApplied").lean();
   const debitedByInvoice = await loadAppliedDebits(invoices);
-  return balanceFor(supplier.openingBalance || 0, invoices, debitedByInvoice, supplier.openingPaymentHistory);
+  return (
+    balanceFor(supplier.openingBalance || 0, invoices, debitedByInvoice, supplier.openingPaymentHistory) +
+    ((await assetPurchaseOwedBySupplier([supplierId])).get(supplierId) || 0)
+  );
 };
 
 export interface DebitCreditSummary {
@@ -464,8 +498,10 @@ const getDebitCreditSummary = async (
     openingBalance,
     openingBalancePaid,
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
-    totalPaid: invoicePaid + openingBalancePaid,
-    balanceDue: balanceFor(openingBalance, invoices, debitedByInvoice, supplier.openingPaymentHistory),
+    totalPaid: invoicePaid + openingBalancePaid + assetPaidTotal(await assetPurchaseHistory([supplierId])),
+    balanceDue:
+      balanceFor(openingBalance, invoices, debitedByInvoice, supplier.openingPaymentHistory) +
+      ((await assetPurchaseOwedBySupplier([supplierId])).get(supplierId) || 0),
   };
 };
 
@@ -622,10 +658,11 @@ const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<
   const inUse =
     (await PurchaseInvoiceModel.exists({ supplierId: id })) ||
     (await DebitNoteModel.exists({ supplierId: id })) ||
+    (await AssetPurchaseModel.exists({ supplierId: id })) ||
     Number(deleted.openingBalance) > 0 ||
     (deleted.openingPaymentHistory || []).length > 0;
   if (inUse) {
-    invalid("This supplier has invoices, notes or an opening balance and can't be deleted.");
+    invalid("This supplier has invoices, notes, asset purchases or an opening balance and can't be deleted.");
   }
   await SupplierModel.deleteOne({ _id: id });
   return { errorCode: "success", result: mapDbToDto(deleted) };

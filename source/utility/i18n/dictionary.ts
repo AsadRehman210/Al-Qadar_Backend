@@ -370,7 +370,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["This purchase invoice is cancelled — no payment can be recorded against it.", "یہ خریداری انوائس منسوخ ہے — ادائیگی درج نہیں ہو سکتی۔", "فاتورة الشراء ملغاة — لا يمكن تسجيل دفعة عليها."],
   ["Refund date", "رقم واپسی کی تاریخ", "تاريخ الاسترداد"],
   ["This purchase invoice has payments or refunds recorded and can't be deleted.", "اس خریداری انوائس پر ادائیگیاں یا واپسیاں درج ہیں، حذف نہیں ہو سکتی۔", "على فاتورة الشراء مدفوعات أو مبالغ مستردة ولا يمكن حذفها."],
-  ["This supplier has invoices, notes or an opening balance and can't be deleted.", "اس سپلائر کی انوائسز، نوٹس یا ابتدائی بیلنس ہے، حذف نہیں ہو سکتا۔", "لدى المورد فواتير أو إشعارات أو رصيد افتتاحي ولا يمكن حذفه."],
+  ["This supplier has invoices, notes, asset purchases or an opening balance and can't be deleted.", "اس سپلائر کی انوائسز، نوٹس، اثاثہ خریداری یا ابتدائی بیلنس ہے، حذف نہیں ہو سکتا۔", "لدى المورد فواتير أو إشعارات أو مشتريات أصول أو رصيد افتتاحي ولا يمكن حذفه."],
   ["Candidate name must be 2 to 100 characters.", "امیدوار کا نام 2 تا 100 حروف ہو۔", "اسم المرشح من 2 إلى 100 حرف."],
   ["Email is too long.", "ای میل بہت لمبی ہے۔", "البريد الإلكتروني طويل جداً."],
   ["Phone number is not valid.", "فون نمبر درست نہیں۔", "رقم الهاتف غير صالح."],

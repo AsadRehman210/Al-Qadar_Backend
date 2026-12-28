@@ -36,4 +36,25 @@ describe("customer and supplier statements", () => {
       assert.equal(payment.reference, null);
     }
   });
+
+  it("puts an asset bought on credit, and its payments, on the supplier's statement", async () => {
+    const supplier = await owner.ok("POST", "/purchase/supplier", { name: "Asset vendor", phone: "+923399999993", address: "Road 4" });
+    const categoryId = idOf(await owner.ok("POST", "/asset-category", { code: "PU", name: "Bought assets" }));
+    const purchase = await owner.ok("POST", "/asset-purchase", { supplierId: idOf(supplier), date: today(), lines: [{ name: "Printer", categoryId, qty: 1, price: 300 }] });
+    const base = `/purchase/supplier/${idOf(supplier)}`;
+    assert.equal((await owner.ok("GET", `${base}/balance`)).balance, 0, "a draft is not a debt");
+
+    await owner.ok("POST", `/asset-purchase/${idOf(purchase)}/post`);
+    await owner.ok("POST", `/asset-purchase/${idOf(purchase)}/payments`, { date: today(), amount: 120, method: "Cash" });
+
+    const balance = (await owner.ok("GET", `${base}/balance`)).balance;
+    assert.equal(balance, 180);
+    assert.equal((await owner.ok("GET", base)).currentBalance, 180);
+    const ledger = rowsOf(await owner.ok("GET", `${base}/ledger`));
+    assert.equal(ledger.length, 2);
+    assert.equal(ledger[ledger.length - 1].runningBalance, balance);
+    assert.deepEqual(rowsOf(await owner.ok("GET", `${base}/payments`)).map((p: any) => p.amount), [120]);
+    assert.equal((await owner.ok("GET", `${base}/debit-credit-balance`)).totalPaid, 120);
+    await owner.refused("DELETE", base, undefined, /asset purchases/);
+  });
 });
