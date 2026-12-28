@@ -277,14 +277,14 @@ const getPayments = async (
     ),
     ...(options.invoiceNumber
       ? []
-      : (supplier.openingPaymentHistory || []).map((p, idx) => ({
+      : (supplier.openingPaymentHistory || []).map((p) => ({
           invoiceId: null as string | null,
           invoiceNumber: "Opening balance",
           source: "opening" as const,
           date: p.date,
           amount: p.amount,
           method: p.method,
-          reference: p.reference || `ob-${idx}`,
+          reference: p.reference || null,
         }))),
   ];
 

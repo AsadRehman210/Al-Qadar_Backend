@@ -12,6 +12,7 @@ import "./payroll";
 import "./quotations-returns";
 import "./warehouse";
 import "./assets-leave-access";
+import "./party-statements";
 import "./validation";
 import "./attendance";
 import "./attendance-groups";

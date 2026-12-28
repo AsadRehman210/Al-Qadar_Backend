@@ -1,6 +1,6 @@
 import { transactional } from "../../utility/helper/transaction";
 import { AssetModel } from "../../model/asset/asset-model";
-import { assetSaleOwedByCustomer } from "../asset/asset-sale-receivable";
+import { assetSaleHistory, assetSaleOwedByCustomer } from "../asset/asset-sale-receivable";
 import { positiveMoney, nonNegativeMoney, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
@@ -295,8 +295,20 @@ const getPayments = async (
   const invoices = await SaleInvoiceModel.find(invoiceQuery).select("invoiceNumber paymentHistory").lean();
   const fromDate = options.fromDate ? new Date(options.fromDate) : null;
   const toDate = options.toDate ? new Date(options.toDate) : null;
+  const needle = (options.invoiceNumber || "").trim().toLowerCase();
+  const assetReceipts = (await assetSaleHistory(customerId))
+    .filter((sale) => !needle || sale.label.toLowerCase().includes(needle))
+    .flatMap((sale) =>
+      sale.receipts.map((r: { date: Date | null; amount: number; method: string | null; reference: string | null }) => ({
+        ...r,
+        invoiceId: sale.id as string | null,
+        invoiceNumber: sale.label,
+        source: "asset" as const,
+      }))
+    );
 
   let allPayments = [
+    ...assetReceipts,
     ...invoices.flatMap((inv) =>
       (inv.paymentHistory || []).map((p) => ({
         invoiceId: String(inv._id),
@@ -310,14 +322,14 @@ const getPayments = async (
     ),
     ...(options.invoiceNumber
       ? []
-      : (customer.openingPaymentHistory || []).map((p, idx) => ({
+      : (customer.openingPaymentHistory || []).map((p) => ({
           invoiceId: null as string | null,
           invoiceNumber: "Opening balance",
           source: "opening" as const,
           date: p.date,
           amount: p.amount,
           method: p.method,
-          reference: p.reference || `ob-${idx}`,
+          reference: p.reference || null,
         }))),
   ];
 
@@ -445,6 +457,20 @@ const getLedger = async (
     }))
   );
 
+  // Assets sold to this customer on credit are part of what they owe.
+  const assetSales = await assetSaleHistory(customerId);
+  const assetEntries = assetSales.flatMap((sale) => [
+    { id: `asset-${sale.id}`, date: sale.date, type: "Invoice" as const, reference: sale.label, debit: sale.total, credit: 0 },
+    ...sale.receipts.map((r: { date: Date | null; amount: number; reference: string | null }, idx: number) => ({
+      id: `asset-pay-${sale.id}-${idx}`,
+      date: r.date,
+      type: "Payment" as const,
+      reference: r.reference || sale.label,
+      debit: 0,
+      credit: r.amount,
+    })),
+  ]);
+
   const openingBalance = Number(customer.openingBalance) || 0;
   let runningBalance = openingBalance;
   const entries: LedgerEntry[] = [
@@ -453,6 +479,7 @@ const getLedger = async (
     ...openingPaymentEntries,
     ...creditNoteEntries,
     ...refundEntries,
+    ...assetEntries,
   ]
     .sort(compareLedgerEntries)
     .map((e) => {
@@ -507,11 +534,15 @@ const getDebitCreditSummary = async (
   );
   const creditedByInvoice = await loadAppliedCredits(invoices);
   const totalCredited = [...creditedByInvoice.values()].reduce((sum, n) => sum + n, 0);
+  const assetPaid = (await assetSaleHistory(customerId)).reduce(
+    (sum, sale) => sum + sale.receipts.reduce((s: number, r: { amount: number }) => s + r.amount, 0),
+    0
+  );
   return {
     openingBalance,
     openingBalancePaid,
     remainingOpeningBalance: Math.max(0, openingBalance - openingBalancePaid),
-    totalPaid: invoicePaid + openingBalancePaid,
+    totalPaid: invoicePaid + openingBalancePaid + assetPaid,
     totalCredited,
     balanceDue:
       balanceFor(openingBalance, invoices, creditedByInvoice, customer.openingPaymentHistory) +

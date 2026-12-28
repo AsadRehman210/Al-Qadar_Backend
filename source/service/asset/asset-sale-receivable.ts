@@ -34,6 +34,28 @@ export const assetSaleOwedByCustomer = async (customerIds: string[]): Promise<Ma
   return map;
 };
 
+/** One customer's credit sales of assets and what was received for them, for their statement. */
+export const assetSaleHistory = async (customerId: string) => {
+  const assets = await AssetModel.find({ "disposal.customerId": customerId, status: "Disposed", "disposal.receivable": { $gt: 0 } })
+    .select("assetTag disposal")
+    .lean();
+  return assets.map((a) => {
+    const disposal = a.disposal as any;
+    return {
+      id: String(a._id),
+      label: `Asset sale ${a.assetTag}`,
+      date: (disposal.date || null) as Date | null,
+      total: round2(Number(disposal.receivable) || 0),
+      receipts: (disposal.receipts || []).map((r: any) => ({
+        date: (r.date || null) as Date | null,
+        amount: Number(r.amount) || 0,
+        method: (r.method || null) as string | null,
+        reference: (r.reference || null) as string | null,
+      })),
+    };
+  });
+};
+
 /** Open asset-sale receivables as rows for the Receivables list / aging. */
 export const listOpenAssetSaleReceivables = async (
   filter: Record<string, unknown>,
