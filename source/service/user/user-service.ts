@@ -263,6 +263,22 @@ const setStatus = async (
   return { errorCode: "updated", result: mapDbToDto(updated) };
 };
 
+// Only lifts the wrong-password lock; status and password stay as they are.
+const unlock = async (
+  id: string,
+  filter: Record<string, unknown>
+): Promise<{ errorCode: "updated" | "not_found" | "not_locked"; result: UserResult["result"] }> => {
+  if (!mongoose.isValidObjectId(id)) return { errorCode: "not_found", result: null };
+  const user = await userModel.findOne({ _id: id, ...filter, ...NOT_DELETED });
+  if (!user) return { errorCode: "not_found", result: null };
+  if (!user.lock_until || user.lock_until.getTime() <= Date.now()) return { errorCode: "not_locked", result: null };
+  user.failed_attempts = 0;
+  user.lock_until = null;
+  await user.save();
+  await user.populate(ROLE_POPULATE);
+  return { errorCode: "updated", result: mapDbToDto(user.toObject()) };
+};
+
 const deleteByID = async (
   id: string,
   filter: Record<string, unknown>
@@ -276,4 +292,4 @@ const deleteByID = async (
   return { errorCode: deleted ? "success" : "not_found" };
 };
 
-export { create, getAll, get, update, setStatus, deleteByID };
+export { create, getAll, get, update, setStatus, unlock, deleteByID };

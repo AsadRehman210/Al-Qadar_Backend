@@ -160,7 +160,26 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
   }
 };
 
+const unlock = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const user = req.user as RequestUser;
+    // Nobody lifts their own lock.
+    if (user.isSubUser && user.sub && String(user.sub) === String(req.params.id).toLowerCase()) {
+      return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (!(await canManageUser(user, req.params.id))) {
+      return res.json(error(ESCALATION_MESSAGE, Enums.ErrorCode.no_access));
+    }
+    const result = await userService.unlock(req.params.id, buildOwnerScopeFilter(user));
+    if (result.errorCode === "not_found") return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    if (result.errorCode === "not_locked") return res.json(error(Messages.MSG_ACCOUNT_NOT_LOCKED, Enums.ErrorCode.failed));
+    return res.json(success(Messages.MSG_ACCOUNT_UNLOCKED, Enums.ErrorCode.updated, result.result));
+  } catch (err) {
+    return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));
+  }
+};
+
 const activate = changeStatus("active");
 const deactivate = changeStatus("inactive");
 
-export { create, getAll, get, update, activate, deactivate, deleteByID };
+export { create, getAll, get, update, activate, deactivate, unlock, deleteByID };

@@ -5,7 +5,7 @@ import {
   get,
   update,
   activate,
-  deactivate,
+  deactivate, unlock,
   deleteByID,
 } from "../../controller/user/user-controller";
 import { verifyToken } from "../../../middleware/auth";
@@ -25,6 +25,7 @@ userRoute
   .put("/:id", verifyToken, canManage, requirePermission(PERMISSIONS.user.edit), update)
   .patch("/:id/activate", verifyToken, canManage, requirePermission(PERMISSIONS.user.edit), activate)
   .patch("/:id/deactivate", verifyToken, canManage, requirePermission(PERMISSIONS.user.edit), deactivate)
+  .patch("/:id/unlock", verifyToken, canManage, requirePermission(PERMISSIONS.user.edit), unlock)
   .delete("/:id", verifyToken, canManage, requirePermission(PERMISSIONS.user.delete), deleteByID);
 
 export default userRoute;
