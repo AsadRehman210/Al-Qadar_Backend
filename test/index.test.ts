@@ -26,3 +26,4 @@ import "./attendance-devices";
 import "./account-history";
 import "./account-lock";
 import "./leave-types";
+import "./exit-notice";

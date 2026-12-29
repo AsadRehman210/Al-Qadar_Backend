@@ -153,6 +153,7 @@ const exitSchema: Schema<IExitModel> = new Schema(
     },
     reason: { type: String, default: null },
     notes: { type: String, default: null },
+    noticePeriodDays: { type: Number, default: null },
     resignationDate: { type: Date, required: false },
     lastWorkingDay: { type: Date, required: true },
     noticeServed: { type: Boolean, default: true },
