@@ -1,4 +1,4 @@
-import { positive, notBeforeYear2000, cleanText } from "../../utility/helper/input-guard";
+import { notBeforeYear2000, cleanText, positiveMoney, invalid } from "../../utility/helper/input-guard";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { nextCode } from "../../utility/helper/sequence";
@@ -89,7 +89,8 @@ const apply = async (data: CreateExpenseInput, scope: TenantScope, createdBy: st
   if (!(data.amount > 0)) {
     return { errorCode: "invalid_amount", result: null };
   }
-  positive(data.amount, "Amount"); // also caps at 999,999,999
+  positiveMoney(data.amount, "Amount"); // also caps at 999,999,999
+  if (data.paymentMethod && !["Cash", "Bank", "Card", "Online"].includes(data.paymentMethod)) invalid("Payment method must be Cash, Bank, Card or Online.");
   if (!EXPENSE_TYPE_IDS.includes(String(data.expenseType))) {
     return { errorCode: "invalid_type", result: null };
   }

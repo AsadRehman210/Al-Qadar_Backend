@@ -28,3 +28,8 @@ import "./account-lock";
 import "./leave-types";
 import "./exit-notice";
 import "./own-data-and-files";
+import "./hr-masters";
+import "./hr-applications";
+import "./hr-pay";
+import "./hr-talent";
+import "./hr-policy-limits";

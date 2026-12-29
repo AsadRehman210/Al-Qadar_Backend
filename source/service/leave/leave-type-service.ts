@@ -1,3 +1,4 @@
+import { invalid, cleanText } from "../../utility/helper/input-guard";
 import { LeaveTypeModel } from "../../model/leave/leave-type-model";
 import { leaveTypeDto } from "../../utility/dtos/leave/leave-type-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/leave/leave-type-mapper";
@@ -45,11 +46,21 @@ const valuesInvalid = (v: { daysPerYear?: unknown; carryForward?: unknown; minNo
   return false;
 };
 
+/** findOneAndUpdate skips the schema, so create and update are both checked here. */
+const validateInput = (data: Partial<CreateLeaveTypeInput>, partial: boolean): void => {
+  if (!partial || data.name !== undefined) data.name = cleanText(data.name, "Leave type name", { max: 100, required: true });
+  const days: [unknown, string][] = [[data.daysPerYear, "Days per year"], [data.carryForward, "Carry forward"], [data.minNoticeDays, "Notice days"], [data.maxDaysAtOnce, "Maximum days at once"]];
+  for (const [value, label] of days) if (value !== undefined && value !== null && value !== "" && Number(value) > 366) invalid(`${label} cannot be more than 366.`);
+  if (data.status && !["Active", "Inactive"].includes(data.status)) invalid('Status must be "Active" or "Inactive".');
+  if (data.applicableGender && !["all", "male", "female"].includes(data.applicableGender)) invalid("Applicable gender must be all, male or female.");
+};
+
 const create = async (
   data: CreateLeaveTypeInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<LeaveTypeResult> => {
+  validateInput(data, false);
   if (valuesInvalid(data)) return { errorCode: "invalid_values", result: null };
   if (await nameTaken(String(data.name || ""), scope)) return { errorCode: "duplicate_name", result: null };
   const leaveType = await LeaveTypeModel.create({
@@ -106,6 +117,7 @@ const update = async (
 ): Promise<LeaveTypeResult> => {
   const current = await LeaveTypeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).lean();
   if (!current) return { errorCode: "not_found", result: null };
+  validateInput(data, true);
   const merged = {
     daysPerYear: data.daysPerYear ?? current.daysPerYear,
     carryForward: data.carryForward ?? current.carryForward,

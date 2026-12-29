@@ -1,3 +1,4 @@
+import { invalid, cleanText, positiveMoney, positiveQty, percent } from "../../utility/helper/input-guard";
 import { buildSearchCondition } from "../../utility/helper/list-query";
 import { SpecialPaymentTypeModel } from "../../model/payroll/special-payment-type-model";
 import { specialPaymentTypeDto } from "../../utility/dtos/payroll/special-payment-type-dto";
@@ -24,7 +25,30 @@ interface TypeResult {
 const cleanIcon = (icon: unknown): string | null =>
   typeof icon === "string" && /^[^\p{L}\p{N}\s]{1,8}$/u.test(icon.trim()) ? icon.trim() : null;
 
+/** findOneAndUpdate skips the schema, so create and update are both checked here. */
+const validateType = (data: Partial<CreateTypeInput>, partial: boolean): void => {
+  if (!partial || data.name !== undefined) data.name = cleanText(data.name, "Name", { max: 100, required: true });
+  cleanText(data.description, "Description", { max: 500 });
+  if (data.amountMode && !["fixed", "pct_basic", "pct_gross"].includes(String(data.amountMode))) invalid("Amount type is not valid.");
+  if (data.taxMode && !["none", "fixed_pct", "salary_pct"].includes(String(data.taxMode))) invalid("Tax type is not valid.");
+  // A money amount has 2 decimals; a percentage of salary may have 3 (8.333%).
+  if (!partial || data.amountValue !== undefined) (!data.amountMode || data.amountMode === "fixed" ? positiveMoney : positiveQty)(data.amountValue, "Amount");
+  percent(data.taxPercent, "Tax %");
+};
+
+const assertUniqueName = async (name: string, owner: Record<string, unknown>, excludeId?: string): Promise<void> => {
+  const clash = await SpecialPaymentTypeModel.exists({
+    ...owner,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    isDeleted: { $ne: true },
+    name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+  });
+  if (clash) invalid("A special payment type with this name already exists.");
+};
+
 const create = async (data: CreateTypeInput, scope: TenantScope, createdBy: string): Promise<TypeResult> => {
+  validateType(data, false);
+  await assertUniqueName(data.name, { adminId: scope.adminId, merchantId: scope.merchantId });
   const type = await SpecialPaymentTypeModel.create({
     name: data.name,
     description: data.description || null,
@@ -63,6 +87,12 @@ const update = async (
   data: Partial<CreateTypeInput>,
   filter: Record<string, unknown>
 ): Promise<TypeResult> => {
+  validateType(data, true);
+  const current = await SpecialPaymentTypeModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).select("name adminId merchantId").lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  if (data.name && data.name.toLowerCase() !== String(current.name).toLowerCase()) {
+    await assertUniqueName(data.name, { adminId: current.adminId, merchantId: current.merchantId }, id);
+  }
   const updated = await SpecialPaymentTypeModel.findOneAndUpdate(
     { _id: id, ...filter, isDeleted: { $ne: true } },
     {

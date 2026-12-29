@@ -1,3 +1,5 @@
+import { todayCalendarDate } from "../../utility/helper/date-only";
+import { invalid, positiveMoney, cleanText } from "../../utility/helper/input-guard";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -127,6 +129,8 @@ const postContribution = async (
   scope: TenantScope,
   actorId: string
 ): Promise<PFResult<pfContributionDto>> => {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(data.month))) invalid("Month is not valid.");
+  if (data.month > todayCalendarDate().toISOString().slice(0, 7)) invalid("A contribution cannot be posted for a future month.");
   if (!(await employeeExists(data.employeeId, scope))) {
     return { errorCode: "invalid_employee", result: null };
   }
@@ -536,6 +540,9 @@ const applyWithdrawal = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<PFResult<pfWithdrawalDto>> => {
+  positiveMoney(data.amount, "Withdrawal amount");
+  if (!["Partial", "Full"].includes(String(data.type))) invalid("Withdrawal type must be Partial or Full.");
+  cleanText((data as { reason?: unknown }).reason, "Reason", { max: 1000 });
   if (!(await employeeExists(data.employeeId, scope))) {
     return { errorCode: "invalid_employee", result: null };
   }

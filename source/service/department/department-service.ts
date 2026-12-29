@@ -61,6 +61,7 @@ const checkText = (value: unknown, label: string, max: number): void => {
 // enum validator, so everything is checked here). `partial` = update.
 const validateInput = (data: Partial<CreateDepartmentInput>, partial: boolean): void => {
   if (!partial || data.name !== undefined) {
+    if (data.name !== undefined && typeof data.name !== "string") invalid("Department name must be text.");
     const name = String(data.name ?? "").trim();
     if (name.length < 2 || name.length > 100) invalid("Department name must be 2 to 100 characters.");
     data.name = name;

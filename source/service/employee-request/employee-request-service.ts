@@ -1,3 +1,4 @@
+import { invalid, cleanText, nonNegative } from "../../utility/helper/input-guard";
 import { blockedByMakerChecker } from "../account/account-service";
 import { attachApproverNames } from "../../utility/helper/approver-names";
 import { nextCode } from "../../utility/helper/sequence";
@@ -44,9 +45,33 @@ const findRequest = async (id: string, filter: Record<string, unknown>): Promise
   return EmployeeRequestModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } });
 };
 
+// The ids the portals offer (admin/merchant Requests/requestsCatalog).
+const REQUEST_TYPES = [
+  "regularization", "overtime", "document", "resignation", "probation", "promotion", "short_leave", "shift_change",
+  "travel", "asset_request", "profile_update", "training", "grievance", "disciplinary", "helpdesk",
+];
+const NUMBER_FIELDS = ["hours", "noticePeriodDays", "advanceAmount", "quantity", "cost"];
+const DATE_FIELDS = ["date", "lastWorkingDate", "effectiveDate", "travelFrom", "travelTo"];
+
+const validateRequest = (data: CreateRequestInput): void => {
+  if (!REQUEST_TYPES.includes(String(data.type))) invalid("This request type is not available.");
+  cleanText(data.summary, "Summary", { max: 500 });
+  if (data.details === undefined || data.details === null) return;
+  if (typeof data.details !== "object" || Array.isArray(data.details)) invalid("Request details are not valid.");
+  for (const [key, value] of Object.entries(data.details)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "string" && value.length > 2000) invalid("Each detail can be at most 2000 characters.");
+    if (NUMBER_FIELDS.includes(key)) nonNegative(value, key.replace(/([A-Z])/g, " $1").toLowerCase().replace(/^./, (c) => c.toUpperCase()));
+    if (DATE_FIELDS.includes(key) && Number.isNaN(new Date(value as string).getTime())) invalid("Please enter a valid date.");
+  }
+  const { travelFrom, travelTo } = data.details as { travelFrom?: string; travelTo?: string };
+  if (travelFrom && travelTo && new Date(travelTo) < new Date(travelFrom)) invalid("Travel end date cannot be before the start date.");
+};
+
 const apply = async (data: CreateRequestInput, scope: TenantScope, createdBy: string): Promise<RequestResult> => {
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
+  validateRequest(data);
 
   const requestNumber = await generateRequestNumber(scope);
   // No manager on file -> the manager step can never be taken by anyone

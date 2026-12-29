@@ -1,3 +1,4 @@
+import { invalid, cleanText } from "../../utility/helper/input-guard";
 import { toCalendarDate } from "../../utility/helper/date-only";
 import { HolidayModel } from "../../model/holiday/holiday-model";
 import { holidayDto } from "../../utility/dtos/holiday/holiday-dto";
@@ -24,19 +25,37 @@ interface HolidayResult {
   result: holidayDto | null;
 }
 
+const HOLIDAY_TYPES = ["Public", "Company", "Optional"];
+
+/** findOneAndUpdate skips the schema, so create and update are both checked here. */
+const validateInput = (data: Partial<CreateHolidayInput>, partial: boolean): void => {
+  if (!partial || data.name !== undefined) data.name = cleanText(data.name, "Holiday name", { max: 100, required: true });
+  if (!partial || data.date !== undefined) {
+    const day = toCalendarDate(data.date as string);
+    if (!data.date || Number.isNaN(day.getTime())) invalid("Holiday date is not a valid date.");
+    if (day.getUTCFullYear() < 2000 || day.getUTCFullYear() > 2100) invalid("Holiday date must be between 2000 and 2100.");
+  }
+  if (data.type && !HOLIDAY_TYPES.includes(String(data.type))) invalid("Holiday type must be Public, Company or Optional.");
+};
+
+/** The same holiday (name and date) is entered once per company. */
+const sameHoliday = (name: string, date: Date, owner: Record<string, unknown>, excludeId?: string) =>
+  HolidayModel.exists({
+    ...owner,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    isDeleted: { $ne: true },
+    date,
+    name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+  });
+
 const create = async (
   data: CreateHolidayInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<HolidayResult> => {
+  validateInput(data, false);
   const date = toCalendarDate(data.date);
-  const clash = await HolidayModel.exists({
-    adminId: scope.adminId,
-    merchantId: scope.merchantId,
-    isDeleted: { $ne: true },
-    date,
-    name: new RegExp(`^${String(data.name).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
-  });
+  const clash = await sameHoliday(data.name, date, { adminId: scope.adminId, merchantId: scope.merchantId });
   if (clash) return { errorCode: "duplicate", result: null };
   const holiday = await HolidayModel.create({
     name: data.name,
@@ -108,6 +127,16 @@ const update = async (
   data: Partial<CreateHolidayInput>,
   filter: Record<string, unknown>
 ): Promise<HolidayResult> => {
+  validateInput(data, true);
+  const current = await HolidayModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } }).select("name date adminId merchantId").lean();
+  if (!current) return { errorCode: "not_found", result: null };
+  const clash = await sameHoliday(
+    String(data.name ?? current.name),
+    data.date ? toCalendarDate(data.date) : (current.date as Date),
+    { adminId: current.adminId, merchantId: current.merchantId },
+    id
+  );
+  if (clash) return { errorCode: "duplicate", result: null };
   const updatePayload: Record<string, unknown> = stripProtected(data);
   // Same calendar-date storage as create (new Date() could shift it a day).
   if (data.date) updatePayload.date = toCalendarDate(data.date);

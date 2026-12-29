@@ -10,7 +10,7 @@ import { loanDto } from "../../utility/dtos/loan/loan-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/loan/loan-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
-import { invalid, positive } from "../../utility/helper/input-guard";
+import { invalid, positiveMoney, cleanText } from "../../utility/helper/input-guard";
 import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
 import { getHrSettings, LoanInterestMethod } from "../account/account-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
@@ -103,7 +103,9 @@ const apply = async (data: CreateLoanInput, scope: TenantScope, createdBy: strin
   if (!(data.loanAmount > 0) || !Number.isInteger(data.numberOfInstallments) || data.numberOfInstallments <= 0) {
     return { errorCode: "invalid_amount", result: null }
   }
-  positive(data.loanAmount, "Loan amount"); // also caps at 999,999,999
+  positiveMoney(data.loanAmount, "Loan amount"); // also caps at 999,999,999
+  if (!["Advance Salary", "EMI Loan"].includes(data.loanType)) invalid("Loan type must be Advance Salary or EMI Loan.");
+  cleanText((data as { reason?: unknown }).reason, "Reason", { max: 1000 });
   if (data.numberOfInstallments > 600) invalid("Number of installments cannot exceed 600.");
   if (
     data.interestPercent !== undefined &&

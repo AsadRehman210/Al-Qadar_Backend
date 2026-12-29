@@ -1,3 +1,4 @@
+import { invalid, positiveMoney, notBeforeYear2000, MAX_AMOUNT } from "../../utility/helper/input-guard";
 import moment from "moment";
 import { transactional } from "../../utility/helper/transaction";
 import { toCalendarDate } from "../../utility/helper/date-only";
@@ -115,6 +116,14 @@ const hasNegative = (obj?: object | null): boolean =>
 /** Shared guards for create/update: percentages within 0–100, no negative component. */
 const invalidSalaryInput = (data: Partial<CreateSalaryInput>): SalaryErrorCode | null => {
   if (percentOutOfRange(data.tax_percentage) || percentOutOfRange(data.pf_percentage)) return "invalid_percentage";
+  // A word in an amount box used to be saved and counted as nothing.
+  for (const group of [data.allowances, data.deductions]) {
+    for (const value of Object.values(group || {})) {
+      if (value === null || value === undefined || value === "" || typeof value === "object") continue;
+      if (!Number.isFinite(Number(value))) invalid("Allowances and deductions must be numbers.");
+      if (Number(value) > MAX_AMOUNT) invalid("Allowances and deductions cannot exceed 999,999,999.");
+    }
+  }
   if (hasNegative(data.allowances) || hasNegative(data.deductions)) return "negative_component";
   return null;
 };
@@ -132,6 +141,8 @@ const create = async (
   }
   const badInput = invalidSalaryInput(data);
   if (badInput) return { errorCode: badInput, result: null };
+  positiveMoney(data.basic_salary, "Basic salary");
+  notBeforeYear2000(toCalendarDate(data.effective_from).toISOString(), "Effective from date");
 
   data.deductions = deriveDeductions(data.basic_salary, data.allowances, data.deductions, data.tax_percentage, data.pf_percentage);
   const { gross_salary, net_salary } = computeTotals(data.basic_salary, data.allowances, data.deductions);
@@ -208,6 +219,7 @@ const update = async (
   if (data.basic_salary !== undefined && !(Number(data.basic_salary) > 0)) {
     return { errorCode: "invalid_amount", result: null };
   }
+  if (data.basic_salary !== undefined) positiveMoney(data.basic_salary, "Basic salary");
   const badInput = invalidSalaryInput(data);
   if (badInput) return { errorCode: badInput, result: null };
   const existing = await SalaryModel.findOne({ _id: id, ...filter })

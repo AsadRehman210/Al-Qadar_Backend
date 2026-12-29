@@ -6,7 +6,7 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { pickAllowed } from "../../utility/helper/pick";
 import { AttendanceGroupModel } from "../../model/attendance/attendance-group-model";
-import { notFound } from "../../utility/helper/input-guard";
+import { notFound, cleanText } from "../../utility/helper/input-guard";
 import { currentActor, lookupActorName } from "../../utility/helper/audit";
 import { tenantToday } from "../../utility/helper/tenant-books";
 import { dateKey } from "./work-calendar";
@@ -43,7 +43,7 @@ const invalidPolicyNumbers = (data: Partial<CreateAttendancePolicyInput>): boole
     return !Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > max;
   };
   if (rules.deductionMode && !(DEDUCTION_MODES as readonly unknown[]).includes(rules.deductionMode)) return true;
-  if (["lateGraceMinutes", "earlyGraceMinutes", "deductionPerMinute"].some((k) => badNumber(k, Infinity))) return true;
+  if (["lateGraceMinutes", "earlyGraceMinutes"].some((k) => badNumber(k, 1440)) || badNumber("deductionPerMinute", 999_999_999)) return true;
   if (badNumber("halfDayBelowHours", 24) || badNumber("absentBelowHours", 24)) return true;
   if (badNumber("requestBackDays", 31) || !Number.isInteger(Number(rules.requestBackDays || 0))) return true;
   const half = Number(rules.halfDayBelowHours || 0);
@@ -112,6 +112,8 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AttendancePolicyResult> => {
+  cleanText(data.name, "Policy name", { max: 100 });
+  cleanText(data.notes, "Notes", { max: 1000 });
   if (invalidPolicyNumbers(data)) return { errorCode: "invalid_rules", result: null };
   if (!moment(data.implementedDate).isValid()) return { errorCode: "invalid_implemented_date", result: null };
   const groupId = groupKey(data.groupId);
@@ -193,6 +195,8 @@ const update = async (
   data: Partial<CreateAttendancePolicyInput>,
   filter: Record<string, unknown>
 ): Promise<AttendancePolicyResult> => {
+  cleanText(data.name, "Policy name", { max: 100 });
+  cleanText(data.notes, "Notes", { max: 1000 });
   if (invalidPolicyNumbers(data)) return { errorCode: "invalid_rules", result: null };
   const existing = await AttendancePolicyModel.findOne({ _id: id, ...filter })
     .select("endDate implementedDate adminId merchantId")

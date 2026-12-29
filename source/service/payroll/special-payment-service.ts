@@ -1,3 +1,4 @@
+import { cleanText } from "../../utility/helper/input-guard";
 import { inTransaction, transactional } from "../../utility/helper/transaction";
 import mongoose from "mongoose";
 import { SpecialPaymentModel, ISpecialPaymentModel } from "../../model/payroll/special-payment-model";
@@ -106,6 +107,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<SpResult> => {
+  data.title = cleanText(data.title, "Title", { max: 150, required: true });
   const type = await SpecialPaymentTypeModel.findOne({ _id: data.typeId, ...inTenant(scope) }).lean();
   if (!type) return { errorCode: "invalid_type", result: null };
   const period = parsePeriod(data.period);

@@ -1,3 +1,4 @@
+import { invalid, cleanText } from "../../utility/helper/input-guard";
 import { AnnouncementModel } from "../../model/announcement/announcement-model";
 import { announcementDto } from "../../utility/dtos/announcement/announcement-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/announcement/announcement-mapper";
@@ -21,9 +22,12 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<announcementDto> => {
+  const title = cleanText(data.title, "Title", { max: 150, required: true });
+  const body = cleanText(data.body, "Message", { max: 5000, required: true });
+  if (data.category && !["General", "Policy", "Event", "Urgent"].includes(data.category)) invalid("Category must be General, Policy, Event or Urgent.");
   const announcement = await AnnouncementModel.create({
-    title: data.title,
-    body: data.body,
+    title,
+    body,
     category: data.category || "General",
     pinned: data.pinned ?? false,
     adminId: scope.adminId,

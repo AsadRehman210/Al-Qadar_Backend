@@ -13,7 +13,7 @@ import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { workingDaysBetween } from "../attendance/work-calendar";
 import { PayrollRunModel } from "../../model/payroll/payroll-run-model";
-import { invalid } from "../../utility/helper/input-guard";
+import { invalid, cleanText } from "../../utility/helper/input-guard";
 
 export interface LeaveListOptions {
   search?: string;
@@ -304,6 +304,8 @@ const clearLeaveAttendance = async (leaveId: unknown): Promise<void> => {
 };
 
 const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: string): Promise<LeaveResult> => {
+  if (data.halfDay && !["full", "first_half", "second_half"].includes(data.halfDay)) invalid("Half day must be full, first half or second half.");
+  cleanText((data as { reason?: unknown }).reason, "Reason", { max: 1000 });
   const employee = await EmployeeModel.findOne({ _id: data.employeeId, ...inTenant(scope) }).lean();
   if (!employee) return { errorCode: "invalid_employee", result: null };
   if (INACTIVE_EMPLOYEE_STATUSES.includes(String(employee.status || ""))) {

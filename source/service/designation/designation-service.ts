@@ -1,3 +1,4 @@
+import { invalid, cleanText, nonNegative } from "../../utility/helper/input-guard";
 import { DesignationModel } from "../../model/designation/designation-model";
 import { DepartmentModel } from "../../model/department/department-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
@@ -61,11 +62,33 @@ const salaryRangeInvalid = (min: unknown, max: unknown): boolean => {
   return has(min) && has(max) && Number(min) > Number(max);
 };
 
+/** findOneAndUpdate skips the schema, so create and update are both checked here. */
+const validateInput = (data: Partial<CreateDesignationInput>, partial: boolean): void => {
+  if (!partial || data.title !== undefined) data.title = cleanText(data.title, "Title", { max: 100, required: true });
+  const input = data as Record<string, unknown>;
+  nonNegative(input.minSalary, "Minimum salary");
+  nonNegative(input.maxSalary, "Maximum salary");
+  if (input.status && !["Active", "Inactive"].includes(String(input.status))) invalid('Status must be "Active" or "Inactive".');
+};
+
+/** One title per department: two "Cashier" rows cannot be told apart in a dropdown. */
+const assertUniqueTitle = async (title: string, departmentId: any, owner: Record<string, unknown>, excludeId?: string): Promise<void> => {
+  const clash = await DesignationModel.exists({
+    ...owner,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    departmentId,
+    isDeleted: { $ne: true },
+    title: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+  });
+  if (clash) invalid("A designation with this title already exists in this department.");
+};
+
 const create = async (
   data: CreateDesignationInput,
   scope: TenantScope,
   createdBy: string
 ): Promise<DesignationResult> => {
+  validateInput(data, false);
   if (!(await departmentExists(data.departmentId, scope))) {
     return { errorCode: "invalid_department", result: null };
   }
@@ -76,6 +99,7 @@ const create = async (
     return { errorCode: "invalid_salary_range", result: null };
   }
   if (typeof data.code === "string" && !data.code.trim()) delete (data as { code?: string }).code;
+  await assertUniqueTitle(data.title, data.departmentId, { adminId: scope.adminId, merchantId: scope.merchantId });
 
   if (data.code) {
     const existing = await DesignationModel.findOne({
@@ -150,11 +174,12 @@ const update = async (
   filter: Record<string, unknown>,
   scope: TenantScope
 ): Promise<DesignationResult> => {
+  validateInput(data, true);
   if (data.departmentId && !(await departmentExists(data.departmentId, scope))) {
     return { errorCode: "invalid_department", result: null };
   }
   const current = await DesignationModel.findOne({ _id: id, ...filter, isDeleted: { $ne: true } })
-    .select("departmentId minSalary maxSalary")
+    .select("title departmentId minSalary maxSalary adminId merchantId")
     .lean();
   if (!current) return { errorCode: "not_found", result: null };
   if (data.departmentId && String(data.departmentId) !== String(current.departmentId) && (await departmentIsInactive(data.departmentId, scope))) {
@@ -167,6 +192,12 @@ const update = async (
     )
   ) {
     return { errorCode: "invalid_salary_range", result: null };
+  }
+  // Only a rename or a move is checked, so older doubles can still be edited.
+  const nextTitle = String(data.title ?? current.title);
+  const nextDepartment = data.departmentId ?? current.departmentId;
+  if (nextTitle.toLowerCase() !== String(current.title).toLowerCase() || String(nextDepartment) !== String(current.departmentId)) {
+    await assertUniqueTitle(nextTitle, nextDepartment, { adminId: current.adminId, merchantId: current.merchantId }, id);
   }
   if (data.code !== undefined) {
     const code = typeof data.code === "string" ? data.code.trim() : data.code;

@@ -87,6 +87,9 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await holidayService.update(req.params.id, req.body, filter);
 
+    if (result.errorCode === "duplicate") {
+      return res.json(error(Messages.MSG_HOLIDAY_DUPLICATE, Enums.ErrorCode.duplicate_entry));
+    }
     if (result.errorCode === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
     }

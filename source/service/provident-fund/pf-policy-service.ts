@@ -1,3 +1,4 @@
+import { invalid, percent, nonNegative } from "../../utility/helper/input-guard";
 import { PFPolicyModel, IPFPolicyHistoryEntry } from "../../model/provident-fund/pf-policy-model";
 import { pfPolicyDto } from "../../utility/dtos/provident-fund/pf-policy-dto";
 import { mapDbToDto } from "../../utility/mapper/provident-fund/pf-policy-mapper";
@@ -34,6 +35,15 @@ const upsertPolicy = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<pfPolicyDto> => {
+  percent(data.employeeRate, "Employee rate");
+  percent(data.employerRate, "Employer rate");
+  percent(data.interestRate, "Interest rate");
+  nonNegative(data.employerContributionMultiplier, "Employer contribution multiplier");
+  nonNegative(data.minServiceMonths, "Minimum service months");
+  nonNegative(data.vestingYears, "Vesting years");
+  if (Number(data.employerContributionMultiplier ?? 1) > 10) invalid("Employer contribution multiplier cannot be more than 10.");
+  if (Number(data.minServiceMonths ?? 0) > 600) invalid("Minimum service months cannot be more than 600.");
+  if (Number(data.vestingYears ?? 0) > 50) invalid("Vesting years cannot be more than 50.");
   const existing = await PFPolicyModel.findOne({ adminId: scope.adminId, merchantId: scope.merchantId }).lean();
 
   const newValues = {

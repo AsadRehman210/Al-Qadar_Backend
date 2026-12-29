@@ -1,3 +1,4 @@
+import { MAX_AMOUNT, cleanText } from "../../utility/helper/input-guard";
 import { inTransaction,transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
 import mongoose from "mongoose";
@@ -92,6 +93,9 @@ const validMonth = (month: unknown): boolean =>
 const validOverride = (o: unknown): boolean => {
   if (o === undefined || o === null) return true;
   if (typeof o !== "object") return false;
+  const typed = o as Record<string, unknown>;
+  if (Number(typed.bonus) > MAX_AMOUNT || Number(typed.arrears) > MAX_AMOUNT) return false;
+  if (Number(typed.overtimeHours) > 744) return false; // every hour of a 31-day month
   return (["bonus", "arrears", "overtimeHours"] as const).every((k) => {
     const v = (o as Record<string, unknown>)[k];
     return v === undefined || v === null || (typeof v === "number" ? Number.isFinite(v) && v >= 0 : v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0);
@@ -154,6 +158,7 @@ const hasOverlappingRun = async (
 };
 
 const create = async (data: CreateRunInput, scope: TenantScope, createdBy: string): Promise<RunResult> => {
+  cleanText((data as { notes?: unknown }).notes, "Notes", { max: 1000 });
   if (!data.employeeIds?.length) return { errorCode: "no_employees", result: null };
   if (!validMonth(data.month)) return { errorCode: "invalid_month", result: null };
   if (data.overrides && (typeof data.overrides !== "object" || !Object.values(data.overrides).every(validOverride))) {
