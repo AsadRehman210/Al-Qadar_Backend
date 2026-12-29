@@ -1,4 +1,5 @@
 import { logAccountEvent } from "../account/account-event-service";
+import { isSelfServicePermission } from "../../utility/helper/own-data";
 import { log } from "../../utility/helper/logger";
 import { ensurePlatformBooks } from "../finance/chart-of-account-service";
 import crypto from "crypto";
@@ -116,7 +117,10 @@ const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?
   dto.is_default_user = false;
   dto.is_super_admin = false;
   // Same rule as verifyToken: an inactive Role grants no permissions.
-  dto.permissions = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
+  const granted = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
+  // The portals build their menu from this list; a self-service login must not
+  // be offered pages it is refused on (salary, PF, appraisals...).
+  dto.permissions = role?.ownDataOnly ? granted.filter(isSelfServicePermission) : granted;
   dto.roleName = role?.role_name || null;
   dto.ownDataOnly = Boolean(role?.ownDataOnly);
   dto.employeeId = (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : null;

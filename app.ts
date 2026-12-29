@@ -137,9 +137,9 @@ app.get("/", (req: Request, res: Response) => {
 const responseHandler = interceptor((req: Request, res: Response) => {
 
   return {
-    isInterceptable: (_body: any) => {
-      return true;
-    },
+    // JSON only: the interceptor reads the body as UTF-8 text, which destroys
+    // any binary reply (photos, scanned documents).
+    isInterceptable: (_body: any) => /json/i.test(String(res.getHeader("Content-Type") || "")),
     
     intercept: (body: any, send:any) => {
       try {

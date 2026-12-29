@@ -48,12 +48,35 @@ describe("employee self-service and private files", () => {
     staff = client(staffToken);
   });
 
+  it("gives a file back byte for byte", async () => {
+    // Every byte value, so anything that treats the file as text shows up.
+    const content = Buffer.concat([PDF, Buffer.from(Array.from({ length: 300 * 1024 }, (_, i) => i % 256))]);
+    const saved = await upload(ownerToken, content, "scan.pdf");
+    const back = Buffer.from(await (await open(ownerToken, saved.result.url)).arrayBuffer());
+    assert.equal(back.length, content.length);
+    assert.ok(back.equals(content));
+  });
+
   it("lists and totals only its own records, whatever is asked for", async () => {
     for (const query of ["", `?employeeId=${other}`, "?departmentId=000000000000000000000000"]) {
       const rows = rowsOf(await staff.ok("GET", `/leave${query}`));
       assert.deepEqual(rows.map((r: any) => String(r.employeeId)), [me], query);
     }
     assert.equal((await staff.ok("GET", "/leave/summary")).total, 1);
+  });
+
+  it("cannot approve its own claim or mark its own attendance", async () => {
+    const employeeId = await newEmployee(owner);
+    const self = client(await subUser(["expense.view", "expense.create", "attendance.view", "attendance.create"], true, employeeId));
+    const claim = (await self.ok("POST", "/expense", { expenseType: "travel_transportation", expenseDate: `${year - 1}-03-02`, amount: 100, appliedVia: "hr" })) as any;
+    assert.match(claim.approvalStatus, /^Pending/);
+    await self.refused("POST", "/attendance", { date: `${year - 1}-03-02`, status: "Present" }, /own records/i);
+  });
+
+  it("is only offered the pages it can use", async () => {
+    const token = await subUser(["leave.view", "salary.view", "provident-fund.view", "performance.view"], true, await newEmployee(owner));
+    const reply = (await client(token).ok("GET", "/auth/me")) as any;
+    assert.deepEqual(reply.account.permissions, ["leave.view"]);
   });
 
   it("cannot read or file anything for someone else", async () => {

@@ -59,7 +59,9 @@ export const ownAccess = async (req: Request, path: string, me: string, actorId:
   if (!model) return "deny";
 
   if (method === "POST") {
-    if (second) return "deny";
+    // Attendance is never self-marked: an employee corrects it through an
+    // attendance request, which is approved.
+    if (second || root === "attendance") return "deny";
     if (req.body?.employeeId && String(req.body.employeeId) !== me) return "deny";
     if (!(await ownFiles(req.body, actorId))) return "deny";
     req.body = { ...req.body, employeeId: me };
