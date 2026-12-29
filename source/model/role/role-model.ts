@@ -10,6 +10,7 @@ export interface IRoleModel extends Document {
   role_name?: string | null;
   description?: string | null;
   permissions?: string[];
+  ownDataOnly?: boolean;
   status?: "active" | "inactive" | null;
   action_type?: number | null;
   adminId?: mongoose.Types.ObjectId | null;
@@ -24,6 +25,8 @@ const roleSchema: Schema<IRoleModel> = new Schema(
     role_name: { type: String, required: true },
     description: { type: String, required: false, default: null },
     permissions: { type: [String], default: [] },
+    // Employee self-service: only the linked employee's own records.
+    ownDataOnly: { type: Boolean, default: false },
     status: { type: String, enum: ["active", "inactive"], default: "active" },
     action_type: { type: Number, required: false },
     adminId: { type: Schema.Types.ObjectId, ref: "Account", default: null },

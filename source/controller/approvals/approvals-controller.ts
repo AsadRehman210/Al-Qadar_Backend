@@ -4,6 +4,7 @@ import { success, error } from "../../utility/helper/common";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { ownEmployeeId } from "../../utility/helper/own-data";
 import { errorText } from "../../utility/helper/error-text";
 
 // GET /approvals/pending?bucket=manager|hr&page=&limit=
@@ -11,7 +12,9 @@ const getPending = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const bucket = req.query.bucket === "manager" ? "manager" : "hr";
+    // A self-service login only ever decides on its own reports, never as HR.
+    const own = ownEmployeeId(user);
+    const bucket = own || req.query.bucket === "manager" ? "manager" : "hr";
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const selfEmployeeId = user.isSubUser && user.employeeId ? String(user.employeeId) : null;
@@ -20,7 +23,7 @@ const getPending = async (req: Request, res: Response): Promise<Response> => {
       success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, {
         result: data.result,
         total_records: data.totalCount,
-        counts: data.counts,
+        counts: own ? { ...data.counts, hr: 0 } : data.counts,
         page,
         limit,
       })

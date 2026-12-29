@@ -40,6 +40,7 @@ export interface IEmiInstallment {
 
 export interface ILoanDocument {
   name?: string | null;
+  url?: string | null;
   type?: string | null;
   uploadedAt?: Date | null;
   uploadedBy?: string | null;
@@ -114,6 +115,7 @@ const emiInstallmentSchema = new Schema<IEmiInstallment>(
 const loanDocumentSchema = new Schema<ILoanDocument>(
   {
     name: { type: String, default: null },
+    url: { type: String, default: null },
     type: { type: String, default: null },
     uploadedAt: { type: Date, default: null },
     uploadedBy: { type: String, default: null },

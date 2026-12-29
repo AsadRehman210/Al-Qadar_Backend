@@ -8,6 +8,7 @@ const mapDbToDto = (dbModel: IRoleModel & { userCount?: number }): roleDto => {
     role_name: dbModel.role_name || null,
     permissions: Array.isArray(dbModel.permissions) ? dbModel.permissions : [],
     status: dbModel.status || null,
+    ownDataOnly: Boolean(dbModel.ownDataOnly),
     userCount: typeof dbModel.userCount === "number" ? dbModel.userCount : null,
     adminId: dbModel.adminId ? String(dbModel.adminId) : null,
     merchantId: dbModel.merchantId ? String(dbModel.merchantId) : null,

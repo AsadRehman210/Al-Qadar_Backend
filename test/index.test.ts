@@ -27,3 +27,4 @@ import "./account-history";
 import "./account-lock";
 import "./leave-types";
 import "./exit-notice";
+import "./own-data-and-files";

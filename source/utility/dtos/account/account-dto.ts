@@ -72,5 +72,6 @@ export interface accountDto {
   userId?: string | null;
   // Sub-user session only: the linked Employee (self-service identity).
   employeeId?: string | null;
+  ownDataOnly?: boolean;
   tenant?: tenantDto | null;
 }

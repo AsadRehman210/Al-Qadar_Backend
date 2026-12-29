@@ -108,7 +108,7 @@ const applyOwnerIdentity = (dto: accountDto, account: IAccountModel): accountDto
 };
 
 const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?: string | null; last_name?: string | null; user_name?: string | null; email?: string | null; phone?: string | null; roleId?: unknown }): accountDto => {
-  const role = user.roleId as { permissions?: string[]; role_name?: string | null; status?: string | null } | null;
+  const role = user.roleId as { permissions?: string[]; role_name?: string | null; status?: string | null; ownDataOnly?: boolean } | null;
   dto.userId = String(user._id);
   dto.name = `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.user_name || dto.name;
   dto.email = user.email || null;
@@ -118,6 +118,7 @@ const applySubUserIdentity = (dto: accountDto, user: { _id: unknown; first_name?
   // Same rule as verifyToken: an inactive Role grants no permissions.
   dto.permissions = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
   dto.roleName = role?.role_name || null;
+  dto.ownDataOnly = Boolean(role?.ownDataOnly);
   dto.employeeId = (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : null;
   return dto;
 };
@@ -216,7 +217,7 @@ const loginAsSubUser = async (
 ): Promise<LoginResult> => {
   const user = await userModel.findOne({ email, action_type: { $ne: Enums.ActivityFlag.delete } }).populate({
     path: "roleId",
-    select: "role_name permissions status",
+    select: "role_name permissions status ownDataOnly",
   });
 
   if (!user) {
@@ -314,7 +315,7 @@ const getSession = async (user: RequestUser): Promise<LoginResult> => {
   if (user.isSubUser && user.sub) {
     const subUser = await userModel
       .findOne({ _id: user.sub, action_type: { $ne: Enums.ActivityFlag.delete } })
-      .populate({ path: "roleId", select: "role_name permissions status" });
+      .populate({ path: "roleId", select: "role_name permissions status ownDataOnly" });
     if (!subUser || subUser.status !== "active") {
       return { errorCode: Enums.ErrorCode.de_active, message: Messages.MSG_USER_DEACTIVATED, result: null };
     }

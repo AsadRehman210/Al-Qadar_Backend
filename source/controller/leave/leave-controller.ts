@@ -4,6 +4,7 @@ import { success, error, pagination, missingError } from "../../utility/helper/c
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { ownEmployeeId } from "../../utility/helper/own-data";
 import { errorText } from "../../utility/helper/error-text";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
@@ -89,8 +90,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search: query.search,
       status: query.status,
       leaveTypeId: query.leaveTypeId,
-      departmentId: query.departmentId,
-      employeeId: query.employeeId,
+      departmentId: ownEmployeeId(user) ? undefined : query.departmentId,
+      employeeId: ownEmployeeId(user) ?? query.employeeId,
     });
 
     if (!result.result.length) {
@@ -106,7 +107,8 @@ const getSummary = async (req: Request, res: Response): Promise<Response> => {
   try {
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
-    const result = await leaveService.getSummary(filter);
+    const own = ownEmployeeId(user);
+    const result = await leaveService.getSummary(own ? { ...filter, employeeId: own } : filter);
     return res.json(success(Messages.MSG_DATA_FOUND, Enums.ErrorCode.success, result));
   } catch (err) {
     return res.json(error(Messages.MSG_UNEXPECTED_ERROR, Enums.ErrorCode.exception, errorText(err)));

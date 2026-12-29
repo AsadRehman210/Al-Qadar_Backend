@@ -4,6 +4,7 @@ import { success, error, pagination, missingError } from "../../utility/helper/c
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser } from "../../utility/helper/tenant-scope";
+import { ownEmployeeId } from "../../utility/helper/own-data";
 import { errorText } from "../../utility/helper/error-text";
 
 export const attendanceError = (errorCode: string): { message: string; code: Enums.ErrorCode } | null => {
@@ -90,7 +91,8 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const limit = !query.limit || isNaN(Number(query.limit)) ? 10 : Number(query.limit);
 
     const filter = buildScopeFilter(user, query);
-    const result = await attendanceService.getAll(filter, query, page, limit);
+    const own = ownEmployeeId(user);
+    const result = await attendanceService.getAll(filter, own ? { ...query, employeeId: own, search: undefined } : query, page, limit);
 
     if (!result.result.length) {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));

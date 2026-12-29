@@ -2,8 +2,10 @@ import { Request, Response, NextFunction } from "express";
 import * as jwt from "jsonwebtoken";
 import { error } from "../source/utility/helper/common";
 import * as Enums from "../source/utility/helper/constants/enum";
+import { Messages } from "../source/utility/helper/constants/message";
 import { RequestUser } from "../source/utility/helper/tenant-scope";
 import { permissionForRoute } from "../source/utility/helper/constants/permissions";
+import { ownAccess } from "./own-data";
 import { userModel } from "../source/model/user/user-model";
 
 const config = process.env as any;
@@ -58,21 +60,29 @@ const enforceModulePermissions = async (req: Request, res: Response, next: NextF
 
     // Path relative to the /api mount, without querystring.
     const path = (req.originalUrl.split("?")[0] || "").replace(/^\/api/, "") || "/";
-    const required = permissionForRoute(req.method, path);
-    if (!required) {
-      next();
-      return;
-    }
-
     const subUser = await userModel
       .findOne({ _id: decoded.sub, action_type: { $ne: Enums.ActivityFlag.delete } })
-      .populate({ path: "roleId", select: "permissions status" })
+      .populate({ path: "roleId", select: "permissions status ownDataOnly" })
       .lean();
     const role = (subUser as any)?.roleId;
     // An inactive Role grants nothing (same rule as verifyToken / login).
     const held: string[] = role?.status !== "inactive" && Array.isArray(role?.permissions) ? role.permissions : [];
 
-    if (held.includes(required)) {
+    if (role?.ownDataOnly) {
+      const linked = (subUser as any)?.employeeId ? String((subUser as any).employeeId) : "";
+      const access = await ownAccess(req, path, linked || "000000000000000000000000", String(decoded.sub));
+      if (access === "open") {
+        next();
+        return;
+      }
+      if (access === "deny") {
+        res.json(error(Messages.MSG_OWN_DATA_ONLY, Enums.ErrorCode.no_access));
+        return;
+      }
+    }
+
+    const required = permissionForRoute(req.method, path);
+    if (!required || held.includes(required)) {
       next();
       return;
     }

@@ -47,7 +47,7 @@ export const client = (token: string) => {
     assert.equal(reply.success, false, `${method} ${path} should have been refused`);
     assert.match(`${reply.message} ${reply.error_message || ""}`, reason);
   };
-  return { send, ok, refused };
+  return { token, send, ok, refused };
 };
 
 export type Client = ReturnType<typeof client>;

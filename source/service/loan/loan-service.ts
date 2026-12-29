@@ -33,7 +33,7 @@ interface CreateLoanInput {
   appliedVia: "employee" | "hr";
   guarantor?: { name?: string; contact?: string; address?: string };
   notes?: string;
-  documents?: Array<{ name?: string; type?: string; uploadedAt?: string; uploadedBy?: string; size?: number }>;
+  documents?: Array<{ name?: string; url?: string; type?: string; uploadedAt?: string; uploadedBy?: string; size?: number }>;
 }
 
 type LoanErrorCode =

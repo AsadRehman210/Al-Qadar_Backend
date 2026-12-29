@@ -95,7 +95,7 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
         if (decoded.isSubUser && decoded.sub) {
             const subUser = await userModel
                 .findOne({ _id: decoded.sub, action_type: { $ne: Enums.ActivityFlag.delete } })
-                .populate({ path: 'roleId', select: 'permissions status' });
+                .populate({ path: 'roleId', select: 'permissions status ownDataOnly' });
             if (!subUser || subUser.status !== 'active') {
                 res.json(error(messages.Messages.MSG_USER_DEACTIVATED, Enums.ErrorCode.de_active));
                 return;
@@ -110,6 +110,7 @@ const verifyToken = async (req: any, res: any, next: any): Promise<void> => {
             decoded.permissions = role?.status !== 'inactive' && Array.isArray(role?.permissions) ? role.permissions : [];
             // Re-read live too, so linking/unlinking an employee applies at once.
             decoded.employeeId = subUser.employeeId ? String(subUser.employeeId) : null;
+            decoded.ownDataOnly = Boolean(role?.ownDataOnly);
         }
     } catch (err) {
         res.json(error(messages.Messages.MSG_DB_CONNECTION_ERROR, Enums.ErrorCode.exception, errorText(err)));

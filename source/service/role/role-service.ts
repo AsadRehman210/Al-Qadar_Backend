@@ -18,6 +18,7 @@ interface RoleInput {
   role_name?: string;
   permissions?: string[];
   status?: "active" | "inactive";
+  ownDataOnly?: boolean;
 }
 
 interface RoleResult {
@@ -98,6 +99,7 @@ const create = async (data: RoleInput, scope: RoleScope, createdBy: string): Pro
   const role = await roleModel.create({
     role_name: data.role_name.trim(),
     permissions,
+    ownDataOnly: data.ownDataOnly === true,
     status: data.status || "active",
     action_type: Enums.ActivityFlag.add,
     adminId: scope.adminId,
@@ -186,6 +188,7 @@ const update = async (
 
   const payload: Record<string, unknown> = { action_type: Enums.ActivityFlag.edit };
   if (data.role_name !== undefined) payload.role_name = data.role_name.trim();
+  if (data.ownDataOnly !== undefined) payload.ownDataOnly = data.ownDataOnly === true;
   if (data.permissions !== undefined) {
     const owner = await roleModel.findOne({ _id: id, ...filter, ...NOT_DELETED }).select("adminId merchantId").lean();
     if (!owner) return { errorCode: "not_found", result: null };

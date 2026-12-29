@@ -4,6 +4,7 @@ import { success, error, pagination, missingError } from "../../utility/helper/c
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
+import { ownEmployeeId } from "../../utility/helper/own-data";
 import { errorText } from "../../utility/helper/error-text";
 
 const errorMessageFor = (errorCode: string): { message: string; code: Enums.ErrorCode } => {
@@ -192,7 +193,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       search: query.search,
       status: query.status,
       loanType: query.loanType,
-      employeeId: query.employeeId,
+      employeeId: ownEmployeeId(user) ?? query.employeeId,
     });
 
     if (!result.result.length) {

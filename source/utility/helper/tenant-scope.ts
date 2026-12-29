@@ -22,6 +22,8 @@ export interface RequestUser {
   permissions?: string[];
   // Sub-user session only: the Employee this login is linked to.
   employeeId?: string | null;
+  // Sub-user session only: the role is limited to the linked employee's records.
+  ownDataOnly?: boolean;
 }
 
 /** Who actually clicked save: sub-user User id, otherwise the Account owner. */
