@@ -100,8 +100,11 @@ const deleteByID = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const deleted = await leaveTypeService.deleteByID(req.params.id, filter);
 
-    if (!deleted) {
+    if (deleted === "not_found") {
       return res.json(error(Messages.MSG_NO_RECORD, Enums.ErrorCode.not_exist));
+    }
+    if (deleted === "in_use") {
+      return res.json(error(Messages.MSG_LEAVE_TYPE_IN_USE, Enums.ErrorCode.failed));
     }
     return res.json(success(Messages.MSG_DELETE_SUCCESS, Enums.ErrorCode.success));
   } catch (err) {

@@ -694,6 +694,7 @@ export const DICTIONARY: ReadonlyArray<readonly [string, string, string]> = [
   ["Post the asset purchase before recording a payment.", "ادائیگی درج کرنے سے پہلے اثاثہ خریداری پوسٹ کریں۔", "رحّل شراء الأصل قبل تسجيل دفعة."],
   ["This manager assignment would create a reporting-chain cycle (an employee cannot, directly or indirectly, report to themselves).", "اس منیجر تعیناتی سے رپورٹنگ میں چکر بنے گا (ملازم خود کو رپورٹ نہیں کر سکتا)۔", "هذا التعيين ينشئ حلقة في التسلسل الإداري (لا يمكن أن يتبع الموظف نفسه)."],
   ["This department still has active employees assigned to it and cannot be deleted.", "اس شعبے میں فعال ملازمین ہیں، حذف نہیں ہو سکتا۔", "في القسم موظفون نشطون ولا يمكن حذفه."],
+  ["This leave type has leave recorded against it and cannot be deleted. Set it to Inactive instead.", "اس چھٹی کی قسم پر چھٹیاں درج ہیں، حذف نہیں ہو سکتی۔ اسے غیر فعال کر دیں۔", "توجد إجازات مسجلة على هذا النوع ولا يمكن حذفه. اجعله غير نشط بدلاً من ذلك."],
   ["This designation still has active employees assigned to it and cannot be deleted.", "اس عہدے پر فعال ملازمین ہیں، حذف نہیں ہو سکتا۔", "للمسمى موظفون نشطون ولا يمكن حذفه."],
   ["Loan amount and number of installments must both be greater than zero.", "قرض رقم اور قسطوں کی تعداد صفر سے زیادہ ہو۔", "مبلغ القرض وعدد الأقساط أكبر من صفر."],
   ["Expense amount must be greater than zero.", "خرچ رقم صفر سے زیادہ ہو۔", "مبلغ المصروف أكبر من صفر."],

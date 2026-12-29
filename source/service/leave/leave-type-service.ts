@@ -1,6 +1,7 @@
 import { LeaveTypeModel } from "../../model/leave/leave-type-model";
 import { leaveTypeDto } from "../../utility/dtos/leave/leave-type-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/leave/leave-type-mapper";
+import { LeaveModel } from "../../model/leave/leave-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { pickAllowed } from "../../utility/helper/pick";
 import { buildSearchCondition } from "../../utility/helper/list-query";
@@ -129,13 +130,14 @@ const update = async (
   return { errorCode: "success", result: mapDbToDto(updated) };
 };
 
-const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<boolean> => {
-  const result = await LeaveTypeModel.findOneAndUpdate(
-    { _id: id, ...filter, isDeleted: { $ne: true } },
-    { $set: { isDeleted: true } },
-    { returnDocument: "after" }
-  ).select("_id").lean();
-  return Boolean(result);
+// A type that has leave recorded against it stays: deleting it would drop that
+// leave from balances and settlements. It can be made Inactive instead.
+const deleteByID = async (id: string, filter: Record<string, unknown>): Promise<"deleted" | "not_found" | "in_use"> => {
+  const query = { _id: id, ...filter, isDeleted: { $ne: true } };
+  if (!(await LeaveTypeModel.exists(query))) return "not_found";
+  if (await LeaveModel.exists({ leaveTypeId: id, isDeleted: { $ne: true }, status: { $nin: ["Rejected", "Cancelled"] } })) return "in_use";
+  await LeaveTypeModel.updateOne(query, { $set: { isDeleted: true } });
+  return "deleted";
 };
 
 export { create, getAll, get, update, deleteByID };

@@ -263,6 +263,7 @@ export const Messages = {
     MSG_EMPLOYEE_MANAGER_CYCLE:"This manager assignment would create a reporting-chain cycle (an employee cannot, directly or indirectly, report to themselves).",
     MSG_DEPARTMENT_IN_USE:"This department still has active employees assigned to it and cannot be deleted.",
     MSG_DESIGNATION_IN_USE:"This designation still has active employees assigned to it and cannot be deleted.",
+    MSG_LEAVE_TYPE_IN_USE:"This leave type has leave recorded against it and cannot be deleted. Set it to Inactive instead.",
     MSG_LOAN_INVALID_AMOUNT:"Loan amount and number of installments must both be greater than zero.",
     MSG_EXPENSE_INVALID_AMOUNT:"Expense amount must be greater than zero.",
     MSG_SALARY_INVALID_AMOUNT:"Basic salary must be greater than zero.",
