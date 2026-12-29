@@ -123,7 +123,7 @@ const ENUMS: Record<string, string[]> = {
 };
 const MAX_LEN: Record<string, [string, number]> = {
   employeeCode: ["Employee code", 20],
-  last_name: ["Last name", 50],
+  last_name: ["Last name", 100],
   address: ["Address", 500],
   nationality: ["Nationality", 50],
   national_id: ["National ID", 30],
@@ -145,7 +145,7 @@ const validateEmployeeInput = (data: Partial<CreateEmployeeInput>, partial: bool
   const d = data as Record<string, any>;
   if (!partial || d.first_name !== undefined) {
     const name = String(d.first_name ?? "").trim();
-    if (name.length < 1 || name.length > 50) invalid("First name must be 1 to 50 characters.");
+    if (name.length < 1 || name.length > 100) invalid("First name must be 1 to 100 characters.");
     d.first_name = name;
   }
   for (const [field, [label, max]] of Object.entries(MAX_LEN)) {

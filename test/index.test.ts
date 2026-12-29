@@ -33,3 +33,4 @@ import "./hr-applications";
 import "./hr-pay";
 import "./hr-talent";
 import "./hr-policy-limits";
+import "./hr-attendance";

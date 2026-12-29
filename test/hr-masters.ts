@@ -105,8 +105,9 @@ describe("employees", () => {
   });
   it("boundary: name length, age and joining date", async () => {
     const year = new Date().getFullYear();
-    await owner.ok("POST", "/employee", person({ first_name: long(50) }));
-    await rejects(owner, "POST", "/employee", person({ first_name: long(51) }));
+    await owner.ok("POST", "/employee", person({ first_name: long(100), last_name: long(100) }));
+    await rejects(owner, "POST", "/employee", person({ first_name: long(101) }));
+    await rejects(owner, "POST", "/employee", person({ last_name: long(101) }));
     await owner.ok("POST", "/employee", person({ dob: `${year - 16}-01-01`, joining_date: "2026-01-01" }));
     await rejects(owner, "POST", "/employee", person({ dob: `${year - 14}-12-31` }));
     await rejects(owner, "POST", "/employee", person({ dob: `${year - 101}-01-01` }));

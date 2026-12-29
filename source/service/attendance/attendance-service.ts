@@ -218,6 +218,19 @@ const computeFields = async (
  *    a Night shift or the scheduled hours themselves cross midnight —
  *    otherwise it's a typo that used to turn into ~20 hours of overtime.
  */
+const CLOCK_TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const checkClockTimes = (...times: unknown[]): void => {
+  if (times.some((t) => t && !CLOCK_TIME.test(String(t)))) invalid("Enter times as HH:MM.");
+};
+
+const checkNotes = (notes: unknown): void => {
+  if (String(notes ?? "").length > 1000) invalid("Notes can be up to 1000 characters.");
+};
+
+const checkShift = (shiftType: unknown): void => {
+  if (shiftType && !["Day", "Night", "Flexible"].includes(String(shiftType))) invalid("Choose a shift from the list.");
+};
+
 const validateMark = async (
   employeeId: string,
   date: Date,
@@ -226,6 +239,7 @@ const validateMark = async (
   shiftType: AttendanceShiftType | null | undefined,
   scope: TenantScope
 ): Promise<AttendanceErrorCode> => {
+  checkClockTimes(checkIn, checkOut);
   const employee = await EmployeeModel.findOne({
     _id: employeeId,
     adminId: scope.adminId,
@@ -277,6 +291,8 @@ const markAttendance = async (
   createdBy: string,
   source: MarkSource = null
 ): Promise<AttendanceResult> => {
+  checkNotes(data.notes);
+  checkShift(data.shiftType);
   const dateOnly = toCalendarDate(data.date);
   const check = await validateMark(data.employeeId, dateOnly, data.checkIn, data.checkOut, data.shiftType, scope);
   if (check !== "success") return { errorCode: check, result: null };
@@ -332,6 +348,12 @@ const markAttendanceBulk = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BulkMarkResult> => {
+  checkClockTimes(data.checkIn, data.checkOut, ...Object.values(data.employeeTimes || {}).flatMap((t) => [t?.checkIn, t?.checkOut]));
+  const span = (toCalendarDate(data.endDate).getTime() - toCalendarDate(data.startDate).getTime()) / 86_400_000;
+  if (Number.isNaN(span)) invalid("Choose a date.");
+  if (span < 0) invalid("The end date cannot be before the start date.");
+  if (span > 366) invalid("Choose a range of one year or less.");
+
   const dates: string[] = [];
   let cursor = moment.utc(toCalendarDate(data.startDate));
   const last = moment.utc(toCalendarDate(data.endDate));
@@ -551,6 +573,9 @@ const update = async (
     if (taken) return { errorCode: "already_marked", result: null };
   }
 
+  checkClockTimes(data.checkIn, data.checkOut);
+  checkNotes(data.notes);
+  checkShift(data.shiftType);
   const employeeId = existing.employeeId ? String(existing.employeeId) : "";
   const checkIn = data.checkIn !== undefined ? data.checkIn : existing.checkIn;
   const checkOut = data.checkOut !== undefined ? data.checkOut : existing.checkOut;

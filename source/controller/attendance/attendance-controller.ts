@@ -121,6 +121,10 @@ const getSummary = async (req: Request, res: Response): Promise<Response> => {
       return res.json(missingError([["month", !month], ["year", !year]]));
     }
 
+    if (!(Number.isInteger(Number(month)) && Number(month) >= 1 && Number(month) <= 12 && /^(19|20)\d\d$/.test(year))) {
+      return res.json(error("Choose a valid month and year.", Enums.ErrorCode.exception));
+    }
+
     const user = req.user as RequestUser;
     const filter = buildScopeFilter(user, req.query as { adminId?: string; merchantId?: string });
     const result = await attendanceService.getSummary(req.params.employeeId, month, year, filter);
