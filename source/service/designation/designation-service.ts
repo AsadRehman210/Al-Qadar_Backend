@@ -65,6 +65,9 @@ const salaryRangeInvalid = (min: unknown, max: unknown): boolean => {
 /** findOneAndUpdate skips the schema, so create and update are both checked here. */
 const validateInput = (data: Partial<CreateDesignationInput>, partial: boolean): void => {
   if (!partial || data.title !== undefined) data.title = cleanText(data.title, "Title", { max: 100, required: true });
+  // The same two the form insists on. On update only what is sent is checked.
+  if ((!partial || data.level !== undefined) && !String(data.level ?? "").trim()) invalid("Please select a level.");
+  if ((!partial || data.grade !== undefined) && !String(data.grade ?? "").trim()) invalid("Please select a grade.");
   const input = data as Record<string, unknown>;
   nonNegative(input.minSalary, "Minimum salary");
   nonNegative(input.maxSalary, "Maximum salary");

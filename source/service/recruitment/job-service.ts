@@ -16,7 +16,12 @@ const JOB_STATUSES = ["Open", "On Hold", "Closed"];
 // Shared by create and update. `current` is the stored job on update: a
 // deadline that is already in the past may stay as it is (editing other
 // fields must not fail), but it can't be moved to another past date.
+// A rich-text field with only tags and spaces in it is still empty.
+const isBlank = (html: unknown): boolean => !String(html ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+
 const validateJobInput = (data: Partial<CreateJobInput>, current?: { deadline?: Date | null; openings?: number | null }): void => {
+  if ((!current || data.description !== undefined) && isBlank(data.description)) invalid("Description is required.");
+  if ((!current || data.requirements !== undefined) && isBlank(data.requirements)) invalid("Requirements are required.");
   if (data.openings !== undefined && data.openings !== null) {
     const n = Number(data.openings);
     if (!Number.isInteger(n) || n < 1 || n > 100) invalid("Number of openings must be a whole number between 1 and 100.");

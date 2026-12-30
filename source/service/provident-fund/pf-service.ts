@@ -15,7 +15,7 @@ import { pfWithdrawalDto } from "../../utility/dtos/provident-fund/pf-withdrawal
 import { mapDbToDto as mapAccountToDto, mapDbListToDtoList as mapAccountListToDtoList } from "../../utility/mapper/provident-fund/pf-account-mapper";
 import { mapDbToDto as mapContributionToDto, mapDbListToDtoList as mapContributionListToDtoList } from "../../utility/mapper/provident-fund/pf-contribution-mapper";
 import { mapDbToDto as mapWithdrawalToDto, mapDbListToDtoList as mapWithdrawalListToDtoList } from "../../utility/mapper/provident-fund/pf-withdrawal-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildEmployeeOwnedSearch, buildExactFilters } from "../../utility/helper/list-query";
 import { TenantScope, toAggregateFilter } from "../../utility/helper/tenant-scope";
 import { postAutoJournal, postMultiLineJournal } from "../finance/journal-service";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
@@ -716,7 +716,7 @@ const getAllAccounts = async (
 ): Promise<{ totalCount: number; result: pfAccountDto[] }> => {
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["pfAccountNo"]),
+    ...(await buildEmployeeOwnedSearch(options.search, ["pfAccountNo"], filter)),
     ...buildExactFilters(options as Record<string, unknown>, { status: "status" }),
   };
   const startIndex = (page - 1) * limit;

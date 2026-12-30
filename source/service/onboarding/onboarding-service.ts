@@ -4,7 +4,7 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { onboardingDto } from "../../utility/dtos/onboarding/onboarding-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/onboarding/onboarding-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildPersonSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { invalid } from "../../utility/helper/input-guard";
 
 export interface OnboardingListOptions {
@@ -150,7 +150,7 @@ const getAll = async (
 
   if (options.search) {
     const matches = await EmployeeModel.find(
-      { ...filter, ...buildSearchCondition(options.search, ["first_name", "last_name", "employeeCode"]) },
+      { ...filter, ...buildPersonSearchCondition(options.search, ["first_name", "last_name", "employeeCode"]) },
       "_id"
     ).lean();
     query.employeeId = { $in: matches.map((e) => e._id) };

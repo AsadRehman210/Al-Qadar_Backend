@@ -8,7 +8,7 @@ import { EmployeeModel } from "../../model/employee/employee-model";
 import { leaveDto } from "../../utility/dtos/leave/leave-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/leave/leave-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildEmployeeOwnedSearch, buildExactFilters } from "../../utility/helper/list-query";
 import { AttendanceModel } from "../../model/attendance/attendance-model";
 import { toCalendarDate, todayCalendarDate } from "../../utility/helper/date-only";
 import { workingDaysBetween } from "../attendance/work-calendar";
@@ -312,6 +312,13 @@ const apply = async (data: ApplyLeaveInput, scope: TenantScope, createdBy: strin
     return { errorCode: "employee_inactive", result: null };
   }
 
+  if (data.handoverToEmployeeId) {
+    if (String(data.handoverToEmployeeId) === String(data.employeeId)) invalid("Work cannot be handed over to the same employee.");
+    const colleague = mongoose.isValidObjectId(data.handoverToEmployeeId)
+      && (await EmployeeModel.exists({ _id: data.handoverToEmployeeId, ...inTenant(scope) }));
+    if (!colleague) invalid("The handover employee was not found.");
+  }
+
   const leaveType = await LeaveTypeModel.findOne({ _id: data.leaveTypeId, ...inTenant(scope) }).lean();
   if (!leaveType || leaveType.status !== "Active") return { errorCode: "invalid_leave_type", result: null };
 
@@ -522,7 +529,7 @@ const getAll = async (
   const query: Record<string, unknown> = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["leaveNumber"]),
+    ...(await buildEmployeeOwnedSearch(options.search, ["leaveNumber"], filter)),
     ...buildExactFilters(options as Record<string, unknown>, {
       status: "status",
       leaveTypeId: "leaveTypeId",

@@ -22,7 +22,7 @@ export const getAll = async (
   const query = {
     ...filter,
     isDeleted: { $ne: true },
-    ...buildSearchCondition(options.search, ["runNumber"]),
+    ...buildSearchCondition(options.search, ["runNumber", "month"]),
     ...buildExactFilters(options as Record<string, unknown>, { status: "status", month: "month" }),
   };
   const data = await PayrollRunModel.find(query).skip(startIndex).limit(limit).sort({ _id: -1 }).lean();

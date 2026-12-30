@@ -22,7 +22,7 @@ import * as employeeService from "../employee/employee-service";
 import * as leaveService from "../leave/leave-service";
 import * as pfService from "../provident-fund/pf-service";
 import * as salaryService from "../salary/salary-service";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildPersonSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { claimTransition, releaseTransition } from "../../utility/helper/state-transition";
 import { invalid } from "../../utility/helper/input-guard";
 
@@ -630,7 +630,7 @@ const getAll = async (
 
   if (options.search) {
     const matches = await EmployeeModel.find(
-      { ...filter, ...buildSearchCondition(options.search, ["first_name", "last_name", "employeeCode"]) },
+      { ...filter, ...buildPersonSearchCondition(options.search, ["first_name", "last_name", "employeeCode"]) },
       "_id"
     ).lean();
     query.employeeId = { $in: matches.map((e) => e._id) };

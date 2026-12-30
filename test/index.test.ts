@@ -8,6 +8,7 @@ after(stopServer);
 import "./sales";
 import "./purchases";
 import "./finance";
+import "./hr-search";
 import "./payroll";
 import "./quotations-returns";
 import "./warehouse";

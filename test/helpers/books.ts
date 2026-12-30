@@ -81,7 +81,7 @@ export const stockOf = async (owner: Client, shop: Shop) => {
 export const newEmployee = async (owner: Client) => {
   const n = ++items;
   const department = await owner.ok("POST", "/department", { name: `Operations ${n}`, code: `OPS-${n}` });
-  const designation = await owner.ok("POST", "/designation", { title: `Clerk ${n}`, departmentId: idOf(department) });
+  const designation = await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: `Clerk ${n}`, departmentId: idOf(department) });
   const employee = await owner.ok("POST", "/employee", {
     first_name: `Staff ${n}`,
     departmentId: idOf(department),

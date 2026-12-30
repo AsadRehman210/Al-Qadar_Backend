@@ -18,7 +18,7 @@ export const listed = async (c: Client, path: string): Promise<any[]> => {
 
 export const staffSetup = async (owner: Client, tag: string) => {
   const departmentId = idOf(await owner.ok("POST", "/department", { name: `${tag} Dept`, departmentCode: `${tag}-D` }));
-  const designationId = idOf(await owner.ok("POST", "/designation", { title: `${tag} Title`, departmentId }));
+  const designationId = idOf(await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: `${tag} Title`, departmentId }));
   const hire = async (first: string, extra: Record<string, unknown> = {}) =>
     idOf(await owner.ok("POST", "/employee", { first_name: first, last_name: tag, departmentId, designationId, joining_date: "2025-01-01", ...extra }));
   return { departmentId, designationId, hire };

@@ -27,7 +27,7 @@ describe("HR talent and exits", () => {
   describe("recruitment", () => {
     let jobId: string;
     let candidate: string;
-    const job = (extra: Record<string, unknown> = {}) => ({ departmentId: setup.departmentId, designationId: setup.designationId, openings: 1, deadline: inDays(30), ...extra });
+    const job = (extra: Record<string, unknown> = {}) => ({ departmentId: setup.departmentId, designationId: setup.designationId, openings: 1, deadline: inDays(30), description: "Keeps records", requirements: "Careful", ...extra });
     const person = (extra: Record<string, unknown> = {}) => ({ jobId, name: "Ahmed Khan", email: "ahmed@autotest.local", ...extra });
     it("positive and integration: post, apply, move, hire once", async () => {
       jobId = idOf(await owner.ok("POST", "/recruitment/job", job()));

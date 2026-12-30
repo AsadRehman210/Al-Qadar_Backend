@@ -11,7 +11,7 @@ import { AttendancePolicyModel } from "../../model/attendance/attendance-policy-
 import { attendanceDto } from "../../utility/dtos/attendance/attendance-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/attendance/attendance-mapper";
 import { TenantScope } from "../../utility/helper/tenant-scope";
-import { buildSearchCondition } from "../../utility/helper/list-query";
+import { buildPersonSearchCondition } from "../../utility/helper/list-query";
 import { tenantToday } from "../../utility/helper/tenant-books";
 import { invalid } from "../../utility/helper/input-guard";
 
@@ -452,7 +452,7 @@ const getAll = async (
   }
   if (listFilters.search) {
     const matches = await EmployeeModel.find(
-      { ...filter, ...buildSearchCondition(listFilters.search, ["first_name", "last_name", "employeeCode"]) },
+      { ...filter, ...buildPersonSearchCondition(listFilters.search, ["first_name", "last_name", "employeeCode"]) },
       "_id"
     ).lean();
     query.employeeId = { $in: matches.map((e) => e._id) };

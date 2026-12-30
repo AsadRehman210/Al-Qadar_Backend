@@ -59,7 +59,7 @@ describe("departments", () => {
 
 describe("designations", () => {
   let id: string;
-  const make = (extra: Record<string, unknown>) => ({ departmentId: base.departmentId, ...extra });
+  const make = (extra: Record<string, unknown>) => ({ departmentId: base.departmentId, level: "Staff", grade: "G-1", ...extra });
   it("positive: create, find, change, delete", async () => {
     id = idOf(await owner.ok("POST", "/designation", make({ title: "Cashier", code: "CSH", minSalary: 1000, maxSalary: 2000 })));
     assert.equal((await listed(owner, "/designation?search=Cashier")).length, 1);
@@ -175,4 +175,28 @@ describe("announcements", () => {
     assert.equal((await listed(stranger, "/announcement")).length, 0);
   });
 });
+});
+
+describe("what the forms insist on, the API insists on too", () => {
+  it("a designation needs a level and a grade", async () => {
+    const owner = await newTenant();
+    const departmentId = idOf(await owner.ok("POST", "/department", { name: "Stores", code: "STR" }));
+    await rejects(owner, "POST", "/designation", { title: "No level", departmentId, grade: "G-1" });
+    await rejects(owner, "POST", "/designation", { title: "No grade", departmentId, level: "Staff" });
+    const id = idOf(await owner.ok("POST", "/designation", { title: "Keeper", departmentId, level: "Staff", grade: "G-1" }));
+    await rejects(owner, "PUT", `/designation/${id}`, { grade: "" });
+    await owner.ok("PUT", `/designation/${id}`, { title: "Store keeper" });
+  });
+
+  it("a job needs a description and requirements", async () => {
+    const owner = await newTenant();
+    const departmentId = idOf(await owner.ok("POST", "/department", { name: "Stores", code: "STR" }));
+    const designationId = idOf(await owner.ok("POST", "/designation", { title: "Keeper", departmentId, level: "Staff", grade: "G-1" }));
+    const job = { departmentId, designationId, openings: 1, description: "Keeps stock", requirements: "Careful" };
+    await rejects(owner, "POST", "/recruitment/job", { ...job, description: undefined });
+    await rejects(owner, "POST", "/recruitment/job", { ...job, requirements: "<p>&nbsp;</p>" });
+    const id = idOf(await owner.ok("POST", "/recruitment/job", job));
+    await rejects(owner, "PUT", `/recruitment/job/${id}`, { description: "" });
+    await owner.ok("PUT", `/recruitment/job/${id}`, { openings: 2 });
+  });
 });

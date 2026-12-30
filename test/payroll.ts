@@ -13,7 +13,7 @@ describe("payroll", () => {
   before(async () => {
     owner = await newTenant({ cash: 100000, bank: 100000 });
     const department = await owner.ok("POST", "/department", { name: "Operations", code: "OPS" });
-    const designation = await owner.ok("POST", "/designation", { title: "Clerk", departmentId: idOf(department) });
+    const designation = await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: "Clerk", departmentId: idOf(department) });
     const employee = await owner.ok("POST", "/employee", {
       first_name: "Test",
       departmentId: idOf(department),
@@ -81,7 +81,7 @@ describe("half salary paid ahead", () => {
   before(async () => {
     owner = await newTenant({ cash: 100000, bank: 100000 });
     const department = await owner.ok("POST", "/department", { name: "Operations", code: "OPS" });
-    const designation = await owner.ok("POST", "/designation", { title: "Clerk", departmentId: idOf(department) });
+    const designation = await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: "Clerk", departmentId: idOf(department) });
     employeeId = idOf(
       await owner.ok("POST", "/employee", {
         first_name: "Early",

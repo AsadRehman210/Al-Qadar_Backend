@@ -13,7 +13,7 @@ let n = 0;
 const employeeOn = async (owner: Client, basic = 30000): Promise<string> => {
   n += 1;
   const department = await owner.ok("POST", "/department", { name: `Late ${n}`, code: `LT-${n}` });
-  const designation = await owner.ok("POST", "/designation", { title: `Late clerk ${n}`, departmentId: idOf(department) });
+  const designation = await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: `Late clerk ${n}`, departmentId: idOf(department) });
   const id = idOf(
     await owner.ok("POST", "/employee", {
       first_name: `Late ${n}`,

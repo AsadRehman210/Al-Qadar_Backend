@@ -42,7 +42,7 @@ describe("attendance machine import", () => {
     const other = await newEmployee(owner);
     // Night hours from the joining date: a later change would only apply from that day.
     const department = await owner.ok("POST", "/department", { name: "Night", code: "NGT" });
-    const designation = await owner.ok("POST", "/designation", { title: "Guard", departmentId: idOf(department) });
+    const designation = await owner.ok("POST", "/designation", { level: "Staff", grade: "G-1", title: "Guard", departmentId: idOf(department) });
     await owner.ok("POST", "/employee", {
       first_name: "Guard",
       departmentId: idOf(department),

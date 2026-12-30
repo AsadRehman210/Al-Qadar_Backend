@@ -24,3 +24,30 @@ describe("leave types", () => {
     await owner.refused("DELETE", `/leave-type/${leaveTypeId}`, undefined, /recorded against it/i);
   });
 });
+
+describe("leave handover", () => {
+  let owner: Client;
+  let other: Client;
+  let employeeId: string;
+  let colleagueId: string;
+  let leaveTypeId: string;
+
+  const day = `${new Date().getFullYear() + 1}-03-08`;
+  const leave = (handoverToEmployeeId: string) =>
+    ({ employeeId, leaveTypeId, fromDate: day, toDate: day, reason: "Family", appliedVia: "hr", handoverToEmployeeId });
+
+  before(async () => {
+    owner = await newTenant();
+    other = await newTenant();
+    employeeId = await newEmployee(owner);
+    colleagueId = await newEmployee(owner);
+    leaveTypeId = idOf(await owner.ok("POST", "/leave-type", { name: "Casual", daysPerYear: 10 }));
+  });
+
+  it("only goes to another employee of the same company", async () => {
+    await owner.refused("POST", "/leave", leave(employeeId), /same employee/i);
+    await owner.refused("POST", "/leave", leave("Bilal Tester"), /handover/i);
+    await owner.refused("POST", "/leave", leave(await newEmployee(other)), /handover employee was not found/i);
+    await owner.ok("POST", "/leave", leave(colleagueId));
+  });
+});
