@@ -3,7 +3,7 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds, assertFundsForChartAccount } from "../finance/bank-funds";
 import { inTransaction, runInTransaction, transactional } from "../../utility/helper/transaction";
 import { nextCode } from "../../utility/helper/sequence";
-import { positiveQty, positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant } from "../../utility/helper/input-guard";
+import { positiveQty, positiveMoney, nonNegativeMoney, nonNegative, invalid, notInFuture, assertInTenant, checkLengths } from "../../utility/helper/input-guard";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { AssetModel } from "../../model/asset/asset-model";
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
@@ -183,6 +183,8 @@ const resolvePaymentIntent = (
 // Checks shared by create and update: a supplier of this company, no
 // future dates, sane tax and line amounts.
 const checkInputs = async (data: Partial<CreateInput>, scope: TenantScope) => {
+  checkLengths(data, { notes: ["Notes", 500] });
+  for (const line of data.lines || []) checkLengths(line, { name: ["Asset name", 100] });
   if (data.supplierId !== undefined) await assertInTenant(SupplierModel, data.supplierId, scope, "Supplier");
   if (data.date) notInFuture(data.date, "Purchase date");
   nonNegativeMoney(data.paidAmount, "Paid amount");

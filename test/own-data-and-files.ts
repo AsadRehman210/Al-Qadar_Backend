@@ -7,6 +7,8 @@ import { baseUrl } from "./helpers/server";
 
 const PDF = Buffer.from("%PDF-1.4\n%%EOF\n");
 const year = new Date().getFullYear() + 1;
+// A day that has already happened, even in early January.
+const recently = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
 
 describe("employee self-service and private files", () => {
   let owner: Client;
@@ -68,9 +70,9 @@ describe("employee self-service and private files", () => {
   it("cannot approve its own claim or mark its own attendance", async () => {
     const employeeId = await newEmployee(owner);
     const self = client(await subUser(["expense.view", "expense.create", "attendance.view", "attendance.create"], true, employeeId));
-    const claim = (await self.ok("POST", "/expense", { expenseType: "travel_transportation", expenseDate: `${year - 1}-03-02`, amount: 100, appliedVia: "hr" })) as any;
+    const claim = (await self.ok("POST", "/expense", { expenseType: "travel_transportation", expenseDate: recently, amount: 100, appliedVia: "hr" })) as any;
     assert.match(claim.approvalStatus, /^Pending/);
-    await self.refused("POST", "/attendance", { date: `${year - 1}-03-02`, status: "Present" }, /own records/i);
+    await self.refused("POST", "/attendance", { date: recently, status: "Present" }, /own records/i);
   });
 
   it("is only offered the pages it can use", async () => {

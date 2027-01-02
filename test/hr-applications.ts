@@ -6,7 +6,10 @@ import { listed, rejects, staffSetup } from "./helpers/hr";
 const long = (n: number) => "x".repeat(n);
 const MISSING = "000000000000000000000000";
 const next = new Date().getFullYear() + 1;
-const day = (md: string) => `${next}-${md}`;
+// Moved so that "03-02" is a Tuesday every year: leave does not count the
+// weekend, so fixed calendar dates would change the number of days.
+const shift = (2 - new Date(`${next}-03-02`).getUTCDay() + 7) % 7;
+const day = (md: string) => new Date(Date.parse(`${next}-${md}`) + shift * 86400000).toISOString().slice(0, 10);
 
 describe("HR applications", () => {
   let owner: Client;

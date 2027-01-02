@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as saleInvoiceService from "../../service/sales/sale-invoice-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
+import { validateDateRange } from "../../utility/helper/input-guard";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -62,8 +63,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
       customerId: query.customerId,
       deliveryStatus: query.deliveryStatus,
       paymentStatus: query.paymentStatus,
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
     });
 
     if (!result.result.length) {
@@ -132,8 +132,7 @@ const getCollectedTaxReport = async (req: Request, res: Response): Promise<Respo
     const result = await saleInvoiceService.getCollectedTaxReport(filter, page, limit, {
       search: query.search,
       customerId: query.customerId,
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
     });
 
     return res.json(

@@ -1,7 +1,7 @@
 import { transactional } from "../../utility/helper/transaction";
 import { AssetModel } from "../../model/asset/asset-model";
 import { assetSaleHistory, assetSaleOwedByCustomer } from "../asset/asset-sale-receivable";
-import { positiveMoney, nonNegativeMoney, validEmail, nonNegative, invalid, optionalPastDate } from "../../utility/helper/input-guard";
+import { positiveMoney, nonNegativeMoney, validEmail, nonNegative, invalid, optionalPastDate, notInFuture, checkPartyText } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { CustomerModel } from "../../model/sales/customer-model";
 import { SaleInvoiceModel, saleDateMatch } from "../../model/sales/sale-invoice-model";
@@ -82,6 +82,7 @@ const create = async (
   createdBy: string
 ): Promise<CustomerResult> => {
   data = clientFields(data);
+  checkPartyText(data, false);
   validEmail(data.email);
   nonNegativeMoney((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   nonNegativeMoney((data as { creditLimit?: unknown }).creditLimit, "Credit limit");
@@ -564,6 +565,7 @@ const update = async (
   validEmail(data.email);
   nonNegativeMoney((data as { creditLimit?: unknown }).creditLimit, "Credit limit");
   nonNegative((data as { creditDays?: unknown }).creditDays, "Credit days");
+  checkPartyText(data, true);
   const customer = await CustomerModel.findOne({ _id: id, ...filter }).lean();
   if (!customer) {
     return { errorCode: "not_found", result: null };
@@ -633,6 +635,7 @@ const addOpeningPayment = async (
   createdBy: string
 ): Promise<CustomerResult> => {
   positiveMoney(data.amount, "Amount");
+  notInFuture(data.date, "Date");
   const customer = await CustomerModel.findOne({ _id: id, ...filter });
   if (!customer) {
     return { errorCode: "not_found", result: null };

@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as journalService from "../../service/finance/journal-service";
 import { success, error, pagination } from "../../utility/helper/common";
+import { validateDateRange } from "../../utility/helper/input-guard";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -33,8 +34,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const result = await journalService.getAll(filter, page, limit, {
       search: query.search,
       status: query.status,
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
     });
 
     if (!result.result.length) {

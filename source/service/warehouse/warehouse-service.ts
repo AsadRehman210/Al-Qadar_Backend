@@ -9,7 +9,9 @@ import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/warehouse/w
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { hasWarehouseStock } from "./stock-level-service";
 import { warehouseInUse } from "../inventory/reference-guard";
-import { invalid, nonNegative } from "../../utility/helper/input-guard";
+import { invalid, nonNegative, checkLengths } from "../../utility/helper/input-guard";
+
+const WAREHOUSE_TEXT: Record<string, [string, number]> = { name: ["Name", 100], unit: ["Unit", 20], location: ["Location", 100], description: ["Description", 500] };
 
 export interface WarehouseListOptions {
   search?: string;
@@ -42,6 +44,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<WarehouseResult> => {
+  checkLengths(data, WAREHOUSE_TEXT);
   nonNegative(data.capacity, "Capacity");
   await assertUniqueName(WarehouseModel, "name", data.name, scope, "warehouse");
   const code = await generateWarehouseCode(scope);
@@ -137,6 +140,7 @@ const update = async (
   data: Partial<CreateWarehouseInput>,
   filter: Record<string, unknown>
 ): Promise<WarehouseResult> => {
+  checkLengths(data, WAREHOUSE_TEXT);
   nonNegative(data.capacity, "Capacity");
   if (data.name !== undefined) {
     const owner = await WarehouseModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();

@@ -1,7 +1,7 @@
 import { nextCode } from "../../utility/helper/sequence";
 import { assertBankFunds } from "./bank-funds";
 import { transactional } from "../../utility/helper/transaction";
-import { notInFuture, notBeforeYear2000, invalid, positiveMoney, nonNegativeMoney } from "../../utility/helper/input-guard";
+import { notInFuture, notBeforeYear2000, invalid, positiveMoney, nonNegativeMoney, checkLengths } from "../../utility/helper/input-guard";
 import { getTenantCurrency } from "../account/account-service";
 import { rollupSums } from "../../utility/helper/ledger-rollup";
 import mongoose from "mongoose";
@@ -42,6 +42,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BankAccountResult> => {
+  checkLengths(data, { name: ["Account name", 100], bankName: ["Bank name", 100], accountNumber: ["Account number", 24], currency: ["Currency", 3] });
   nonNegativeMoney(data.openingBalance, "Opening balance");
   // An opening balance needs 3000 Retained Earnings as its other side — it
   // used to be saved with no journal at all when that account was missing.
@@ -171,6 +172,7 @@ const update = async (
   data: { name?: string; bankName?: string; accountNumber?: string; status?: string },
   filter: Record<string, unknown>
 ): Promise<BankAccountResult> => {
+  checkLengths(data, { name: ["Account name", 100], bankName: ["Bank name", 100], accountNumber: ["Account number", 24], currency: ["Currency", 3] });
   if (data.status && data.status !== "Active") {
     const current = await BankAccountModel.findOne({ _id: id, ...filter }).select("isSystem").lean();
     if (current?.isSystem) {
@@ -234,6 +236,7 @@ const postEntry = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<PostEntryResult> => {
+  checkLengths(input, { description: ["Description", 500], reference: ["Reference", 100] });
   if (!isBankEntryType(input.type)) invalid("Unsupported entry type.");
   positiveMoney(input.amount, "Amount");
   notInFuture(input.date, "Date");

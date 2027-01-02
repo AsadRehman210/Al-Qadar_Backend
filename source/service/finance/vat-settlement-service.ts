@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { getTenantCurrency } from "../account/account-service";
 import { transactional } from "../../utility/helper/transaction";
-import { notInFuture, invalid } from "../../utility/helper/input-guard";
+import { notInFuture, invalid, checkLengths } from "../../utility/helper/input-guard";
 import { VatSettlementModel, IVatSettlementModel } from "../../model/finance/vat-settlement-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
@@ -146,6 +146,7 @@ interface VatSettlementResult {
  * for the next return — nothing is paid.
  */
 const create = async (data: CreateVatSettlementInput, scope: TenantScope, actor: string): Promise<VatSettlementResult> => {
+  checkLengths(data, { reference: ["Reference", 60], notes: ["Notes", 500] });
   if (!data.date) invalid("Payment date is required.");
   notInFuture(data.date, "Payment date");
   const preview = await buildPreview(scope, data.periodTo);

@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { assertInTenant, nonNegative, nonNegativeMoney, invalid } from "../../utility/helper/input-guard";
+import { assertInTenant, nonNegative, nonNegativeMoney, invalid, checkLengths } from "../../utility/helper/input-guard";
 import { variantInUse } from "./reference-guard";
 import { VariantModel } from "../../model/inventory/variant-model";
 import { ProductModel } from "../../model/inventory/product-model";
@@ -10,6 +10,8 @@ import { buildSearchCondition, buildExactFilters } from "../../utility/helper/li
 import { getStockTotalsByVariantIds, getStockByVariant } from "../warehouse/stock-level-service";
 import { getAvailableMapForWarehouse } from "../sales/stock-reservation";
 import { variantsHaveStockHistory, variantIdsWithStockHistory } from "./stock-history-guard";
+
+const VARIANT_TEXT: Record<string, [string, number]> = { sku: ["SKU", 100], variantName: ["Variant name", 100], attrSize: ["Size", 50], attrColor: ["Color", 50], unit: ["Unit", 20] };
 
 const POPULATE_FIELD = "productId";
 const POPULATE_SELECT = "productName productType";
@@ -54,6 +56,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<VariantResult> => {
+  checkLengths(data, VARIANT_TEXT);
   nonNegativeMoney(data.costPrice, "Cost price");
   nonNegativeMoney(data.salePrice, "Sale price");
   nonNegative(data.lowStockQty, "Low stock quantity");
@@ -172,6 +175,7 @@ const update = async (
   data: Partial<CreateVariantInput>,
   filter: Record<string, unknown>
 ): Promise<VariantResult> => {
+  checkLengths(data, VARIANT_TEXT);
   nonNegativeMoney(data.costPrice, "Cost price");
   nonNegativeMoney(data.salePrice, "Sale price");
   nonNegative(data.lowStockQty, "Low stock quantity");

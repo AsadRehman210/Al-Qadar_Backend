@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as supplierService from "../../service/purchase/supplier-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
+import { validateDateRange } from "../../utility/helper/input-guard";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveTenantScope, buildScopeFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -127,8 +128,7 @@ const getInvoices = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
 
     const result = await supplierService.getInvoices(req.params.id, filter, page, limit, {
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
       amount: query.amount !== undefined && query.amount !== "" ? Number(query.amount) : undefined,
       invoiceNumber: query.invoiceNumber,
     });
@@ -159,8 +159,7 @@ const getPayments = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
 
     const result = await supplierService.getPayments(req.params.id, filter, page, limit, {
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
       amount: query.amount !== undefined && query.amount !== "" ? Number(query.amount) : undefined,
       invoiceNumber: query.invoiceNumber,
     });

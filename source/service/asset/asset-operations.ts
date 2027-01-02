@@ -1,5 +1,5 @@
 import { tenantToday } from "../../utility/helper/tenant-books";
-import { nonNegativeMoney,invalid,notInFuture } from "../../utility/helper/input-guard";
+import { nonNegativeMoney,invalid,notInFuture, checkLengths } from "../../utility/helper/input-guard";
 import { AssetModel,AssetStatus } from "../../model/asset/asset-model";
 import { EmployeeModel } from "../../model/employee/employee-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
@@ -288,6 +288,7 @@ export const transferLocation = async (
   filter: Record<string, unknown>,
   actingUserId: string
 ): Promise<AssetResult> => {
+  checkLengths(data, { name: ["Asset name", 100], serialNumber: ["Serial number", 100], location: ["Location", 100], notes: ["Notes", 500] });
   const asset = await AssetModel.findOne({ _id: id, ...filter });
   if (!asset) {
     return { errorCode: "not_found", result: null };

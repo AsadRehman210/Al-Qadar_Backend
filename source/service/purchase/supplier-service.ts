@@ -1,7 +1,7 @@
 import { AssetPurchaseModel } from "../../model/asset/asset-purchase-model";
 import { assetPaidTotal, assetPurchaseHistory, assetPurchaseOwedBySupplier } from "../asset/asset-purchase-payable";
 import { transactional } from "../../utility/helper/transaction";
-import { positiveMoney, nonNegativeMoney, validEmail, invalid, optionalPastDate } from "../../utility/helper/input-guard";
+import { positiveMoney, nonNegativeMoney, validEmail, invalid, optionalPastDate, notInFuture, checkPartyText } from "../../utility/helper/input-guard";
 import { stripProtected } from "../../utility/helper/pick";
 import { SupplierModel } from "../../model/purchase/supplier-model";
 import { PurchaseInvoiceModel, NOT_OPENING_STOCK } from "../../model/purchase/purchase-invoice-model";
@@ -93,6 +93,7 @@ const create = async (
   createdBy: string
 ): Promise<SupplierResult> => {
   data = clientFields(data);
+  checkPartyText(data, false);
   validEmail(data.email);
   nonNegativeMoney((data as { openingBalance?: unknown }).openingBalance, "Opening balance");
   const existing = await findDuplicatePhone(data.phone, scope);
@@ -517,6 +518,7 @@ const update = async (
 ): Promise<SupplierResult> => {
   data = clientFields(data);
   validEmail(data.email);
+  checkPartyText(data, true);
   const supplier = await SupplierModel.findOne({ _id: id, ...filter }).lean();
   if (!supplier) {
     return { errorCode: "not_found", result: null };
@@ -591,6 +593,7 @@ const addOpeningPayment = async (
   createdBy: string
 ): Promise<SupplierResult> => {
   positiveMoney(data.amount, "Amount");
+  notInFuture(data.date, "Date");
   const supplier = await SupplierModel.findOne({ _id: id, ...filter });
   if (!supplier) {
     return { errorCode: "not_found", result: null };

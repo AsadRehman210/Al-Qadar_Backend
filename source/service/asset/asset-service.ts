@@ -1,5 +1,5 @@
 import { transactional } from "../../utility/helper/transaction";
-import { positiveMoney,nonNegativeMoney,invalid,notInFuture } from "../../utility/helper/input-guard";
+import { positiveMoney,nonNegativeMoney,invalid,notInFuture, checkLengths } from "../../utility/helper/input-guard";
 import { AssetModel } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -45,6 +45,7 @@ const update = async (
   data: Partial<CreateAssetInput>,
   filter: Record<string, unknown>
 ): Promise<AssetResult> => {
+  checkLengths(data, { name: ["Asset name", 100], serialNumber: ["Serial number", 100], location: ["Location", 100], notes: ["Notes", 500] });
   const asset = await AssetModel.findOne({ _id: id, ...filter });
   if (!asset) {
     return { errorCode: "not_found", result: null };

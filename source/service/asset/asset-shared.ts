@@ -2,7 +2,7 @@ import { getTenantCurrency } from "../account/account-service";
 import { assertBankFunds,assertFundsForChartAccount } from "../finance/bank-funds";
 import { nextCode } from "../../utility/helper/sequence";
 import { tenantToday } from "../../utility/helper/tenant-books";
-import { nonNegativeMoney,invalid,notInFuture } from "../../utility/helper/input-guard";
+import { nonNegativeMoney,invalid,notInFuture, checkLengths } from "../../utility/helper/input-guard";
 import { AssetModel,AssetStatus,DepreciationMethod,AssetAcquisitionType } from "../../model/asset/asset-model";
 import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model";
 import { AssetCategoryModel } from "../../model/asset/asset-category-model";
@@ -129,6 +129,7 @@ export const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AssetResult> => {
+  checkLengths(data, { name: ["Asset name", 100], serialNumber: ["Serial number", 100], location: ["Location", 100], notes: ["Notes", 500] });
   nonNegativeMoney(data.purchaseCost, "Purchase cost");
   nonNegativeMoney(data.salvageValue, "Salvage value");
   nonNegativeMoney(data.currentValue, "Current value");

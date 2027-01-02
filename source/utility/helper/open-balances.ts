@@ -51,9 +51,12 @@ export const splitOpenInvoices = async (opts: {
   const creditedOids = notes.map((n) => n._id).filter(Boolean) as mongoose.Types.ObjectId[];
 
   const net = opts.cancelledOwesNothing ? { $cond: [{ $eq: ["$status", "Cancelled"] }, 0, "$total"] } : "$total";
+  // aggregate() does not convert the customer / supplier id the screen sends as
+  // text, so a filtered list lost every one of these rows.
+  const match = opts.invoiceModel.find().cast(opts.invoiceModel, { ...toAggregateFilter(opts.query) });
   const [res] = await opts.invoiceModel.aggregate(
     [
-      { $match: { ...toAggregateFilter(opts.query), ...(creditedOids.length ? { _id: { $nin: creditedOids } } : {}) } },
+      { $match: { ...match, ...(creditedOids.length ? { _id: { $nin: creditedOids } } : {}) } },
       {
         $addFields: {
           _paid: { $sum: "$paymentHistory.amount" },

@@ -28,7 +28,7 @@ describe("HR lists search by the employee's full name", () => {
     await owner.ok("POST", "/pf-policy", { employeeRate: 5, employerRate: 5 });
     await owner.ok("POST", "/salary", { employeeId, basic_salary: 5000, pf_percentage: 5, effective_from: `${year - 1}-01-01` });
     await owner.ok("POST", "/pf-contribution", { employeeId, month: `${year - 1}-04` });
-    await owner.ok("POST", "/offboarding", { employeeId, exitType: "Resignation", reason: "Leaving", noticePeriodDays: 30, lastWorkingDay: `${year + 1}-03-01` });
+    await owner.ok("POST", "/offboarding", { employeeId, exitType: "Resignation", reason: "Leaving", noticePeriodDays: 30, lastWorkingDay: new Date(Date.now() + 300 * 86400000).toISOString().slice(0, 10) });
   });
 
   for (const url of ["/leave", "/attendance", "/onboarding", "/offboarding", "/pf-account"]) {

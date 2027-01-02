@@ -269,3 +269,24 @@ export const validCurrency = (value: unknown, label = "Currency"): string => {
 export const notBeforeYear2000 = (value: unknown, label: string): void => {
   if (String(value).slice(0, 10) < "2000-01-01") invalid(`${label} cannot be before 2000-01-01.`);
 };
+
+/**
+ * The name and address of a customer or supplier, held to what their forms
+ * allow. On an edit only the fields that were sent are checked.
+ */
+export const checkPartyText = (data: object, partial: boolean): void => {
+  const d = data as { name?: unknown; address?: unknown };
+  if (!partial || d.name !== undefined) d.name = cleanText(d.name, "Name", { max: 100, required: true });
+  if (d.address !== undefined) d.address = cleanText(d.address, "Address", { max: 250 });
+};
+
+/**
+ * Text held to the length its form allows, for callers that skip the form.
+ * Fields that were not sent are left alone.
+ */
+export const checkLengths = (data: object, limits: Record<string, [label: string, max: number]>): void => {
+  for (const [field, [label, max]] of Object.entries(limits)) {
+    const value = (data as Record<string, unknown>)[field];
+    if (typeof value === "string" && value.trim().length > max) invalid(`${label} must be at most ${max} characters.`);
+  }
+};

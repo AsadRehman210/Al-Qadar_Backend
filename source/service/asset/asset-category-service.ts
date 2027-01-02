@@ -4,8 +4,10 @@ import { TenantScope } from "../../utility/helper/tenant-scope";
 import { assetCategoryDto } from "../../utility/dtos/asset/asset-category-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/asset/asset-category-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
-import { invalid } from "../../utility/helper/input-guard";
+import { invalid, checkLengths } from "../../utility/helper/input-guard";
 import { assertUniqueName } from "../../utility/helper/unique-name";
+
+const ASSET_CATEGORY_TEXT: Record<string, [string, number]> = { code: ["Code", 20], name: ["Name", 100], description: ["Description", 500] };
 
 const checkInputs = (data: Partial<CreateAssetCategoryInput>): void => {
   if (data.code !== undefined && !String(data.code).trim()) invalid("Code is required.");
@@ -38,6 +40,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<AssetCategoryResult> => {
+  checkLengths(data, ASSET_CATEGORY_TEXT);
   checkInputs(data);
   data.code = String(data.code).trim();
   data.name = String(data.name).trim();
@@ -89,6 +92,7 @@ const update = async (
   data: Partial<CreateAssetCategoryInput>,
   filter: Record<string, unknown>
 ): Promise<AssetCategoryResult> => {
+  checkLengths(data, ASSET_CATEGORY_TEXT);
   const existing = await AssetCategoryModel.findOne({ _id: id, ...filter }).select("code adminId merchantId").lean();
   if (!existing) {
     return { errorCode: "not_found", result: null };

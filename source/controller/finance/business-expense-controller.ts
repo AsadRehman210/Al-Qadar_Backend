@@ -2,6 +2,7 @@ import { requireReason } from "../../service/finance/journal-service";
 import { Request, Response } from "express";
 import * as businessExpenseService from "../../service/finance/business-expense-service";
 import { success, error, pagination, missingError } from "../../utility/helper/common";
+import { validateDateRange } from "../../utility/helper/input-guard";
 import { Messages } from "../../utility/helper/constants/message";
 import * as Enums from "../../utility/helper/constants/enum";
 import { resolveBooksScope, buildScopeFilter, buildBooksFilter, RequestUser, resolveActorId } from "../../utility/helper/tenant-scope";
@@ -45,8 +46,7 @@ const getAll = async (req: Request, res: Response): Promise<Response> => {
     const filter = buildScopeFilter(user, query);
     const result = await businessExpenseService.getAll(filter, page, limit, {
       search: query.search,
-      fromDate: query.fromDate,
-      toDate: query.toDate,
+      ...validateDateRange(query.fromDate, query.toDate),
     });
 
     if (!result.result.length) {

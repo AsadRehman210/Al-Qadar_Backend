@@ -35,3 +35,8 @@ import "./hr-pay";
 import "./hr-talent";
 import "./hr-policy-limits";
 import "./hr-attendance";
+import "./ops-lists";
+import "./ops-trade";
+import "./ops-stock";
+import "./ops-assets";
+import "./ops-finance";

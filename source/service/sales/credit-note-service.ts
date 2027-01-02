@@ -11,7 +11,7 @@ import { ChartOfAccountModel } from "../../model/finance/chart-of-account-model"
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { creditNoteDto } from "../../utility/dtos/sales/credit-note-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/sales/credit-note-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
 import { releaseBatch, addStockBatch } from "../inventory/stock-batch-service";
 import { addLots } from "../inventory/quarantine-lot-service";
@@ -108,6 +108,8 @@ interface CreditNoteResult {
 // (the item is back in the warehouse's possession but not resalable).
 const RESTOCK_REASONS = new Set(["Customer return", "Wrong item delivered"]);
 const QUARANTINE_REASONS = new Set(["Damaged goods", "Expired", "Other", "Quality issue"]);
+// "Wrong entry" corrects the bill only: no goods moved.
+const CREDIT_REASONS = new Set([...RESTOCK_REASONS, ...QUARANTINE_REASONS, "Wrong entry"]);
 
 // Shared by create()'s validation and getReturnableLines() so both always
 // agree on exactly how much of a given invoice line is still creditable —
@@ -226,6 +228,9 @@ const create = async (
 ): Promise<CreditNoteResult> => {
   validateLines(data.products);
   notInFuture(data.date, "Date");
+  // The reason decides where the goods go, so an unknown one would pay the
+  // customer back and put the goods nowhere.
+  if (!CREDIT_REASONS.has(String((data as { reason?: unknown }).reason || ""))) invalid("Please choose a reason for the return.");
   await assertInTenant(WarehouseModel, data.warehouseId, scope, "Warehouse");
   const originalInvoice = await SaleInvoiceModel.findOne({
     _id: data.originalInvoiceId,
@@ -310,7 +315,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["cnNumber"]),
+    ...(await buildRefSearch(options.search, ["cnNumber"], filter, [{ model: "CustomerModel", path: "../../model/sales/customer-model", fields: ["name", "phone"], on: ["customerId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { customerId: "customerId", status: "status" }),
   };
 

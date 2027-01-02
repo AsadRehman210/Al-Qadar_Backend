@@ -11,7 +11,7 @@ import { StockBatchModel } from "../../model/inventory/stock-batch-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { debitNoteDto } from "../../utility/dtos/purchase/debit-note-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/purchase/debit-note-mapper";
-import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+import { buildExactFilters, buildRefSearch } from "../../utility/helper/list-query";
 import { adjustStock } from "../warehouse/stock-level-service";
 import { consumeBatch, consumeFefoBatches } from "../inventory/stock-batch-service";
 import { createJournalEntry } from "../finance/journal-service";
@@ -300,7 +300,7 @@ const getAll = async (
   const startIndex = (page - 1) * limit;
   const query = {
     ...filter,
-    ...buildSearchCondition(options.search, ["dnNumber"]),
+    ...(await buildRefSearch(options.search, ["dnNumber"], filter, [{ model: "SupplierModel", path: "../../model/purchase/supplier-model", fields: ["name", "phone"], on: ["supplierId"] }])),
     ...buildExactFilters(options as Record<string, unknown>, { supplierId: "supplierId", status: "status" }),
   };
 

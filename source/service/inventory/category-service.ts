@@ -1,9 +1,12 @@
+import { checkLengths } from "../../utility/helper/input-guard";
 import { CategoryModel } from "../../model/inventory/category-model";
 import { ProductModel } from "../../model/inventory/product-model";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { categoryDto } from "../../utility/dtos/inventory/category-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/category-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
+
+const CATEGORY_TEXT: Record<string, [string, number]> = { name: ["Name", 100], description: ["Description", 500] };
 
 export interface CategoryListOptions {
   search?: string;
@@ -50,6 +53,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<CategoryResult> => {
+  checkLengths(data, CATEGORY_TEXT);
   const name = (data.name || "").trim();
   const existing = await findDuplicateName(name, scope);
   if (existing) {
@@ -116,6 +120,7 @@ const update = async (
   data: Partial<CreateCategoryInput>,
   filter: Record<string, unknown>
 ): Promise<CategoryResult> => {
+  checkLengths(data, CATEGORY_TEXT);
   const updatePayload: Record<string, unknown> = {};
   if (data.name !== undefined) {
     const name = (data.name || "").trim();

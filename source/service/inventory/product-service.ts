@@ -1,6 +1,6 @@
 import { transactional, runInTransaction } from "../../utility/helper/transaction";
 import { assertUniqueName } from "../../utility/helper/unique-name";
-import { assertInTenant, invalid } from "../../utility/helper/input-guard";
+import { assertInTenant, invalid, checkLengths } from "../../utility/helper/input-guard";
 import { CategoryModel } from "../../model/inventory/category-model";
 import { ProductModel, ProductType } from "../../model/inventory/product-model";
 import { VariantModel } from "../../model/inventory/variant-model";
@@ -9,6 +9,8 @@ import { productDto } from "../../utility/dtos/inventory/product-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/inventory/product-mapper";
 import { buildSearchCondition, buildExactFilters } from "../../utility/helper/list-query";
 import { getStockTotalsByVariantIds } from "../warehouse/stock-level-service";
+
+const PRODUCT_TEXT: Record<string, [string, number]> = { productName: ["Product name", 100] };
 
 const POPULATE_FIELD = "categoryId";
 const POPULATE_SELECT = "name";
@@ -37,6 +39,7 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<ProductResult> => {
+  checkLengths(data, PRODUCT_TEXT);
   await assertInTenant(CategoryModel, data.categoryId, scope, "Category");
   await assertUniqueName(ProductModel, "productName", data.productName, scope, "product");
   const product = await ProductModel.create({
@@ -124,6 +127,7 @@ const update = async (
   data: Partial<CreateProductInput>,
   filter: Record<string, unknown>
 ): Promise<ProductResult> => {
+  checkLengths(data, PRODUCT_TEXT);
   if (data.categoryId !== undefined) {
     const owner = await ProductModel.findOne({ _id: id, ...filter }).select("adminId merchantId").lean();
     if (owner) await assertInTenant(CategoryModel, data.categoryId, owner, "Category");
@@ -171,6 +175,7 @@ const createBulk = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<productDto[]> => {
+  for (const row of rows) checkLengths(row, PRODUCT_TEXT);
   // Every category in the file must belong to this company — the single
   // create path checks it, the bulk one did not.
   for (const categoryId of new Set(rows.map((r) => String(r.categoryId)))) {

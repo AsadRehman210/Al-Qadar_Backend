@@ -2,7 +2,7 @@ import { transactional } from "../../utility/helper/transaction";
 import { BankStatementLineModel } from "../../model/finance/bank-statement-line-model";
 import { BankAccountModel } from "../../model/finance/bank-account-model";
 import { LedgerLineModel } from "../../model/finance/ledger-line-model";
-import { invalid, notInFuture } from "../../utility/helper/input-guard";
+import { invalid, notInFuture, checkLengths, MAX_AMOUNT } from "../../utility/helper/input-guard";
 import { TenantScope } from "../../utility/helper/tenant-scope";
 import { bankStatementLineDto } from "../../utility/dtos/finance/bank-statement-line-dto";
 import { mapDbToDto, mapDbListToDtoList } from "../../utility/mapper/finance/bank-statement-line-mapper";
@@ -30,6 +30,9 @@ const create = async (
   scope: TenantScope,
   createdBy: string
 ): Promise<BankStatementLineResult> => {
+  checkLengths(data, { description: ["Description", 500], reference: ["Reference", 100] });
+  if (Math.abs(Math.round(Number(data.amount) * 100) - Number(data.amount) * 100) > 1e-6) invalid("Amount can have at most 2 decimal places.");
+  if (Math.abs(Number(data.amount)) > MAX_AMOUNT) invalid(`Amount cannot be more than ${MAX_AMOUNT.toLocaleString("en-US")}.`);
   const bankAccount = await BankAccountModel.findOne({
     _id: data.bankAccountId,
     adminId: scope.adminId,
